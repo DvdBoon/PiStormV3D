@@ -1187,6 +1187,16 @@ struct GLcontext_t
 	GLboolean   DrawHasDepth;
 	GLboolean   DepthTestEff;
 
+	/*
+	 * GL_NORMALIZE and GL_LINE_SMOOTH, state only. Normals are always
+	 * normalised by the lighting code and lines are never smoothed, so
+	 * nothing reads these to render; they exist so glEnable/glDisable succeed
+	 * and glIsEnabled/glGet answer what was set. Both start GL_FALSE (the
+	 * context is allocated cleared), as GL 1.1 says.
+	 */
+	GLboolean               Normalize_State;
+	GLboolean               LineSmooth_State;
+
 };
 
 #define     CurrentT  (&(context->Texture[context->TextureNr]))
