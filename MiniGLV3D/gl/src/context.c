@@ -169,9 +169,10 @@
  * enumeration API (W3D_GetScreenmodeList / W3D_ScreenMode), which has no
  * V3D equivalent (V3D isn't a Warp3D driver, it doesn't register mode
  * lists with one), and MGLCreateContextFromID opens a Warp3D context on a
- * mode ID from that list. Both are stubs here rather than an AmigaOS-native mode-enumeration
- * replacement. MGLCreateContext (the explicit-w/h constructor) is fully
- * ported.
+ * mode ID from that list. Here both work on the display database instead:
+ * the modes listed are the CyberGraphX PIXFMT_BGRA32 modes vid_OpenDisplay
+ * can open, and a context from one opens exactly that mode (see the two
+ * functions).
  */
 
 #include "sysinc.h"
@@ -939,6 +940,8 @@ static void vid_CloseDisplay(GLcontext context, GLboolean keep_backend)
  * the same screen, whichever of the two comes first. gl_FramePresent
  * locks fresh immediately before each frame's render instead, and
  * MGLFlushPendingRender unlocks after waiting for that render. */
+static ULONG s_from_id;          /* MGLCreateContextFromID's mode (below) */
+
 static GLboolean vid_OpenDisplay(GLcontext context, int w, int h, GLboolean keep_backend)
 {
 	ULONG modeID;
@@ -974,21 +977,31 @@ static GLboolean vid_OpenDisplay(GLcontext context, int w, int h, GLboolean keep
 	 * CYBRIDATTR_PIXFMT isn't meaningful. */
 	D(("vid_OpenDisplay: searching for a %ldx%ld PIXFMT_BGRA32 ModeID\n", (LONG)w, (LONG)h));
 
-	modeID = NextDisplayInfo(INVALID_ID);
-
-	while (modeID != INVALID_ID)
+	/* MGLCreateContextFromID: that mode, already checked (BGRA32, this
+	 * size); otherwise the first of the size. (Not `modeID != s_from_id` in
+	 * the loop: 0 is a mode ID too, the native LORES_KEY.) Only for the
+	 * create's own open: a resize reopens by size, and the static is the
+	 * library's -- another program's mglResizeContext must not take it. */
+	if (s_from_id != 0 && !keep_backend)
+		modeID = s_from_id;
+	else
 	{
-		if (IsCyberModeID(modeID))
+		modeID = NextDisplayInfo(INVALID_ID);
+
+		while (modeID != INVALID_ID)
 		{
-			ULONG pixfmt = GetCyberIDAttr(CYBRIDATTR_PIXFMT, modeID);
-			ULONG mw = GetCyberIDAttr(CYBRIDATTR_WIDTH, modeID);
-			ULONG mh = GetCyberIDAttr(CYBRIDATTR_HEIGHT, modeID);
+			if (IsCyberModeID(modeID))
+			{
+				ULONG pixfmt = GetCyberIDAttr(CYBRIDATTR_PIXFMT, modeID);
+				ULONG mw = GetCyberIDAttr(CYBRIDATTR_WIDTH, modeID);
+				ULONG mh = GetCyberIDAttr(CYBRIDATTR_HEIGHT, modeID);
 
-			if (pixfmt == PIXFMT_BGRA32 && mw == (ULONG)w && mh == (ULONG)h)
-				break;
+				if (pixfmt == PIXFMT_BGRA32 && mw == (ULONG)w && mh == (ULONG)h)
+					break;
+			}
+
+			modeID = NextDisplayInfo(modeID);
 		}
-
-		modeID = NextDisplayInfo(modeID);
 	}
 
 	if (modeID == INVALID_ID)
@@ -5488,30 +5501,127 @@ void MGLSetState(GLcontext context, const GLenum cap, const GLboolean flag)
 }
 #undef ED
 
-GLint mglGetSupportedScreenModes(MGLScreenModeCallback CallbackFn)
+/* v in decimal at p; the end returned. Not sprintf: the shared library's
+ * runtime has no formatting (its vsprintf writes an empty string). */
+static char *mgl_PutDec(char *p, ULONG v)
 {
-	/* No V3D equivalent of Warp3D's screen-mode enumeration -- see this
-	 * file's header comment. */
-	return MGL_SM_BESTMODE;
+	char t[10];
+	int n = 0;
+
+	do
+	{
+		t[n++] = (char)('0' + v % 10);
+		v /= 10;
+	} while (v != 0 && n < 10);
+	while (n > 0)
+		*p++ = t[--n];
+	return p;
 }
 
+/*
+ * THE SCREEN MODES a fullscreen context can open: the Warp3D original listed
+ * Warp3D's own modes (W3D_GetScreenmodeList), which V3D has none of -- but
+ * vid_OpenDisplay opens any CyberGraphX mode in PIXFMT_BGRA32 at the asked
+ * size, so the display database's BGRA32 modes are exactly what this library
+ * can open. Each goes to CallbackFn until it returns GL_TRUE: that mode's id
+ * is returned, else MGL_SM_BESTMODE (as the original, and RadeonGL).
+ * bit_depth is 32 whatever mglChoosePixelDepth asked: the screen is always
+ * 32-bit here.
+ */
+GLint mglGetSupportedScreenModes(MGLScreenModeCallback CallbackFn)
+{
+	ULONG id;
+	MGLScreenMode m;
+	struct NameInfo ni;
+	char *p;
+	int i;
+
+	if (CallbackFn == NULL)
+		return (GLint)MGL_SM_BESTMODE;
+	for (id = NextDisplayInfo(INVALID_ID); id != INVALID_ID; id = NextDisplayInfo(id))
+	{
+		if (!IsCyberModeID(id) || GetCyberIDAttr(CYBRIDATTR_PIXFMT, id) != PIXFMT_BGRA32
+		    || ModeNotAvailable(id) != 0)
+			continue;
+		memset(&m, 0, sizeof(m));
+		memset(&ni, 0, sizeof(ni));
+		m.id        = (GLint)id;
+		m.width     = (GLint)GetCyberIDAttr(CYBRIDATTR_WIDTH, id);
+		m.height    = (GLint)GetCyberIDAttr(CYBRIDATTR_HEIGHT, id);
+		m.bit_depth = 32;
+		if (GetDisplayInfoData(NULL, (UBYTE *)&ni, sizeof(ni), DTAG_NAME, id) > 0)
+		{
+			for (i = 0; i < MGL_MAX_MODE - 1 && i < DISPLAYNAMELEN && ni.Name[i] != 0; i++)
+				m.mode_name[i] = (char)ni.Name[i];
+			m.mode_name[i] = 0;
+		}
+		if (m.mode_name[0] == 0)
+		{
+			p = mgl_PutDec(m.mode_name, (ULONG)m.width);   /* "WxH": 21 of 80 at most */
+			*p++ = 'x';
+			p = mgl_PutDec(p, (ULONG)m.height);
+			*p = 0;
+		}
+		if (CallbackFn(&m) == GL_TRUE)
+			return (GLint)id;
+	}
+	return (GLint)MGL_SM_BESTMODE;
+}
+
+/* The mode MGLCreateContextFromID asks vid_OpenDisplay for (0: search by
+ * size). Set and cleared around one create, under the caller's lock. */
+
+/*
+ * A context in exactly that mode (*width/*height get its size); the two
+ * blackbox ids as the SDK defines them: MGL_SM_BESTMODE, the best mode for
+ * *width x *height as MGLCreateContext; MGL_SM_WINDOWMODE, a window of that
+ * size on the default public screen. A mode this library cannot open (not
+ * CyberGraphX BGRA32, not available, not in the database) or a create that
+ * fails is refused with 0 x 0. A later mglResizeContext searches by size
+ * again (the first BGRA32 mode of it: on one card the same mode).
+ * mglChooseWindowMode's request is put back afterwards: it holds until the
+ * context is deleted.
+ */
 void *MGLCreateContextFromID(GLint id, GLint *width, GLint *height)
 {
-	/* No V3D equivalent of Warp3D's ID-based context creation -- see this
-	 * file's header comment. MGLCreateContext (explicit w/h) is the real,
-	 * ported path.
-	 *
-	 * REFUSE HONESTLY. Returning NULL alone is not enough: a caller that
-	 * ignores the return value and uses the two outputs would read
-	 * uninitialised stack. Both are always written, so failure is
-	 * 0 x 0 -- a size that cannot be mistaken for a mode and fails visibly at
-	 * glViewport. The current-context global is deliberately NOT touched:
-	 * there is no context to make current, and clearing an existing one would
-	 * turn a failed call into a broken program. */
-	(void)id;
-	if (width)  *width  = 0;
-	if (height) *height = 0;
-	return NULL;
+	ULONG mid = (ULONG)id;
+	GLboolean keep;
+	void *c;
+
+	if (width == NULL || height == NULL)
+	{
+		if (width)  *width  = 0;
+		if (height) *height = 0;
+		return NULL;
+	}
+	keep = g_req.windowMode;
+	if (mid == MGL_SM_BESTMODE || mid == MGL_SM_WINDOWMODE)
+	{
+		if (mid == MGL_SM_WINDOWMODE)
+			g_req.windowMode = GL_TRUE;
+		c = MGLCreateContext(0, 0, *width, *height);
+		if (mid == MGL_SM_WINDOWMODE)
+			g_req.windowMode = keep;
+		if (c == NULL)
+			*width = *height = 0;
+		return c;
+	}
+	if (!IsCyberModeID(mid) || GetCyberIDAttr(CYBRIDATTR_PIXFMT, mid) != PIXFMT_BGRA32
+	    || ModeNotAvailable(mid) != 0)
+	{
+		*width = *height = 0;
+		return NULL;
+	}
+	*width  = (GLint)GetCyberIDAttr(CYBRIDATTR_WIDTH, mid);
+	*height = (GLint)GetCyberIDAttr(CYBRIDATTR_HEIGHT, mid);
+	g_req.windowMode = GL_FALSE;
+	s_from_id = mid;
+	c = MGLCreateContext(0, 0, *width, *height);
+	s_from_id = 0;
+	g_req.windowMode = keep;
+	if (c == NULL)
+		*width = *height = 0;     /* refused: no size that looks like a mode */
+	return c;
 }
 
 void MGLMinTriArea(GLcontext context, GLfloat area)
