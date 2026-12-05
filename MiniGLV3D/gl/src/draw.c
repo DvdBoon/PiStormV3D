@@ -5992,6 +5992,39 @@ int d_DrawElementsVBO(GLcontext context, GLenum mode, GLsizei count, GLenum type
 }
 
 /*
+ * Points and lines under GL_FLAT with per-vertex colours (a vertex colour other
+ * than the current colour, or lighting): a point takes its own colour, drawn
+ * smooth -- one vertex, nothing to interpolate; a line segment its provoking
+ * vertex's, the second of the segment (GL 1.1 table 2.8, the closing segment
+ * of a loop vertex 0), which is the hardware's last: d_FlatHw. They took the
+ * current colour. TRUE when it drew the block.
+ */
+static GLboolean d_FlatPointsLines(GLcontext context, UBYTE v3dprim, int count)
+{
+	MGLVertex *vb = context->VertexBuffer;
+	GLenum shade;
+	int i;
+
+	if (context->ShadeModel != GL_FLAT || count < 1)
+		return GL_FALSE;
+	if (!context->Lighting_State)
+	{
+		for (i = 0; i < count; i++)
+			if (!d_SameColour(&vb[i].color, &context->CurrentColor))
+				break;
+		if (i >= count)
+			return GL_FALSE;
+	}
+	if (v3dprim != V3D_PRIM_POINTS)
+		return d_FlatHw(context, v3dprim, s_seq, count, NULL);
+	shade = context->ShadeModel;
+	context->ShadeModel = GL_SMOOTH;
+	gl_EmitPrimitiveV3D(context, s_seq, count, V3D_PRIM_POINTS, GL_FALSE, count);
+	context->ShadeModel = shade;
+	return GL_TRUE;
+}
+
+/*
  * Points use the real V3D primitive (V3D_PRIM_POINTS) -- unlike the
  * original, which drew a degenerate right-triangle to simulate a point (a
  * Warp3D-era technique, not a hardware necessity here).
@@ -6017,6 +6050,8 @@ void d_DrawPoints(GLcontext context)
 
 	count = d_SeqCount(context);
 	D(("d_DrawPoints: emitting batch of %ld points\n", (LONG)count));
+	if (d_FlatPointsLines(context, V3D_PRIM_POINTS, count))
+		return;
 	gl_EmitPrimitiveV3D(context, s_seq, count, V3D_PRIM_POINTS, GL_FALSE, count);
 }
 
@@ -6049,6 +6084,8 @@ void d_DrawLines(GLcontext context)
 	count = d_SeqCount(context) & ~1;
 	D(("d_DrawLines: emitting batch of %ld unclipped lines (%ld vertices)\n",
 	   (LONG)(count/2), (LONG)count));
+	if (d_FlatPointsLines(context, V3D_PRIM_LINES, count))
+		return;
 	gl_EmitPrimitiveV3D(context, s_seq, count, V3D_PRIM_LINES, GL_FALSE, count);
 }
 
@@ -6403,6 +6440,8 @@ void d_DrawLineStrip(GLcontext context)
 	d_FrameBegin(context);
 
 	count = d_SeqCount(context);
+	if (d_FlatPointsLines(context, V3D_PRIM_LINESTRIP, count))
+		return;
 	gl_EmitPrimitiveV3D(context, s_seq, count, V3D_PRIM_LINESTRIP, GL_FALSE, count);
 }
 
@@ -6431,6 +6470,8 @@ void d_DrawLineLoop(GLcontext context)
 	d_FrameBegin(context);
 
 	count = d_SeqCount(context);
+	if (d_FlatPointsLines(context, V3D_PRIM_LINELOOP, count))
+		return;
 	gl_EmitPrimitiveV3D(context, s_seq, count, V3D_PRIM_LINELOOP, GL_FALSE, count);
 }
 
