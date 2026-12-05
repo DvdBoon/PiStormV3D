@@ -5472,6 +5472,36 @@ static GLboolean d_FlatHw(GLcontext context, UBYTE v3dprim, int *idx, int count,
 	return GL_TRUE;
 }
 
+/* Quads as triangles that end in each quad's provoking vertex, cut along the
+ * other diagonal, in the same winding: the arrays' quads (prim GL_TRIANGLES, six
+ * gathered vertices a quad, v0 v1 v2 v0 v2 v3) as (v0 v1 v3) (v1 v2 v3), the
+ * glBegin quads (GL_QUADS, four a quad) the same, quad strip quad n (2n 2n+1
+ * 2n+3 2n+2) as (2n 2n+1 2n+3) (2n+2 2n 2n+3). The number of indices written to
+ * batch, 0 when nquads quads do not fit. */
+static int d_FlatQuadList(GLenum prim, int nquads, int *batch)
+{
+	int n, k, q, v3;
+
+	if (nquads < 1 || 6 * nquads > MGL_MAXVERTS)
+		return 0;
+	n = 0;
+	for (k = 0; k < nquads; k++)
+	{
+		if (prim == GL_QUAD_STRIP)
+		{
+			q = 2 * k;
+			batch[n++] = q;     batch[n++] = q + 1; batch[n++] = q + 3;
+			batch[n++] = q + 2; batch[n++] = q;     batch[n++] = q + 3;
+			continue;
+		}
+		q  = (prim == GL_QUADS) ? 4 * k : 6 * k;
+		v3 = (prim == GL_QUADS) ? q + 3 : q + 5;
+		batch[n++] = q;     batch[n++] = q + 1; batch[n++] = v3;
+		batch[n++] = q + 1; batch[n++] = q + 2; batch[n++] = v3;
+	}
+	return n;
+}
+
 static int d_FlatSplit(GLcontext context, GLenum prim, int count, v3d_u32 *fixed)
 {
 	static int batch[MGL_MAXVERTS];
@@ -5502,11 +5532,9 @@ static int d_FlatSplit(GLcontext context, GLenum prim, int count, v3d_u32 *fixed
 	/* Several colours: in the hardware (d_FlatHw), whose provoking vertex is
 	 * the last of each triangle -- GL's for triangles, strips and fans. A quad
 	 * is cut along its other diagonal so that both halves end in its provoking
-	 * vertex: the arrays' quads (six gathered vertices a quad, v0 v1 v2 v0 v2
-	 * v3) as (v0 v1 v3) (v1 v2 v3), quad strip quad n (2n 2n+1 2n+3 2n+2) as
-	 * (2n 2n+1 2n+3) (2n+2 2n 2n+3) -- the same winding. Else independent
-	 * triangles, in the order given (GL draws in order: blending and overlaps
-	 * without a depth test show it), a draw for each run of one colour. */
+	 * vertex (d_FlatQuadList). Else independent triangles, in the order given
+	 * (GL draws in order: blending and overlaps without a depth test show it),
+	 * a draw for each run of one colour. */
 	if (prim == GL_TRIANGLE_STRIP && d_FlatHw(context, V3D_PRIM_TRIANGLESTRIP, s_seq, count, NULL))
 		return 1;
 	if (prim == GL_TRIANGLE_FAN && d_FlatHw(context, V3D_PRIM_TRIANGLEFAN, s_seq, count, NULL))
@@ -5515,24 +5543,9 @@ static int d_FlatSplit(GLcontext context, GLenum prim, int count, v3d_u32 *fixed
 	    && d_FlatHw(context, V3D_PRIM_TRIANGLES, s_seq, ntri * 3, NULL))
 		return 1;
 	if (((prim == GL_TRIANGLES && g_mglv3d_flat_quads) || prim == GL_QUAD_STRIP)
-	    && 3 * ntri <= MGL_MAXVERTS && !d_Multitextured(context))
+	    && !d_Multitextured(context))
 	{
-		n = 0;
-		for (t = 0; t + 1 < ntri; t += 2)
-		{
-			int q = (prim == GL_TRIANGLES) ? 6 * (t / 2) : t;
-
-			if (prim == GL_TRIANGLES)
-			{
-				batch[n++] = q;     batch[n++] = q + 1; batch[n++] = q + 5;
-				batch[n++] = q + 1; batch[n++] = q + 2; batch[n++] = q + 5;
-			}
-			else
-			{
-				batch[n++] = q;     batch[n++] = q + 1; batch[n++] = q + 3;
-				batch[n++] = q + 2; batch[n++] = q;     batch[n++] = q + 3;
-			}
-		}
+		n = d_FlatQuadList(prim, ntri / 2, batch);
 		if (n > 0 && d_FlatHw(context, V3D_PRIM_TRIANGLES, batch, n, NULL))
 			return 1;
 	}
@@ -5560,15 +5573,68 @@ static int d_FlatSplit(GLcontext context, GLenum prim, int count, v3d_u32 *fixed
 	return 1;
 }
 
+/* A LIT block under GL_FLAT: each primitive in its provoking vertex's lit colour
+ * (GL 1.1 section 2.13.7), which only the lit vertex shader computes -- so always
+ * in the hardware, the colour varyings flat (d_FlatHw; the lit shaders read the
+ * smooth ones' varyings, s,t,r,g,b,a or r,g,b,a). Triangles, strips and fans as
+ * they come; a polygon as triangles (t+1 t+2 0), each ending in its first vertex,
+ * the same winding; quads cut to end in their provoking vertex (d_FlatQuadList).
+ * It was drawn lit and smooth. FALSE, nothing drawn, for a multitextured draw
+ * (its eight varyings get no flags: drawn smooth as before) or a block too big
+ * to index. */
+static GLboolean d_FlatLit(GLcontext context, GLenum prim, int count)
+{
+	static int batch[MGL_MAXVERTS];
+	int ntri, t, n;
+
+	if (d_Multitextured(context))
+		return GL_FALSE;
+	switch (prim)
+	{
+		case GL_TRIANGLE_STRIP:
+			return d_FlatHw(context, V3D_PRIM_TRIANGLESTRIP, s_seq, count, NULL);
+		case GL_TRIANGLE_FAN:
+			return d_FlatHw(context, V3D_PRIM_TRIANGLEFAN, s_seq, count, NULL);
+		case GL_TRIANGLES:
+			if (!g_mglv3d_flat_quads)
+				return d_FlatHw(context, V3D_PRIM_TRIANGLES, s_seq, (count / 3) * 3, NULL);
+			n = d_FlatQuadList(GL_TRIANGLES, count / 6, batch);
+			break;
+		case GL_QUADS:
+			n = d_FlatQuadList(GL_QUADS, count / 4, batch);
+			break;
+		case GL_QUAD_STRIP:
+			n = d_FlatQuadList(GL_QUAD_STRIP, (count - 2) / 2, batch);
+			break;
+		case GL_POLYGON:
+			ntri = count - 2;
+			if (ntri < 1 || 3 * ntri > MGL_MAXVERTS)
+				return GL_FALSE;
+			n = 0;
+			for (t = 0; t < ntri; t++)
+			{
+				batch[n++] = t + 1;
+				batch[n++] = t + 2;
+				batch[n++] = 0;
+			}
+			break;
+		default:
+			return GL_FALSE;
+	}
+	return (n > 0 && d_FlatHw(context, V3D_PRIM_TRIANGLES, batch, n, NULL)) ? GL_TRUE : GL_FALSE;
+}
+
 /* A block of prim under GL_FLAT, unlit: drawn with each triangle's provoking
- * colour (d_FlatSplit). The current colour's fixed_color is kept: later draws
+ * colour (d_FlatSplit); lit: d_FlatLit. The current colour's fixed_color is kept: later draws
  * read it. TRUE when it drew the block. */
 static GLboolean d_FlatDraw(GLcontext context, GLenum prim, int count, UBYTE v3dprim)
 {
 	v3d_u32 keep, f;
 
-	if (context->ShadeModel != GL_FLAT || context->Lighting_State || count < 3)
+	if (context->ShadeModel != GL_FLAT || count < 3)
 		return GL_FALSE;
+	if (context->Lighting_State)
+		return d_FlatLit(context, prim, count);
 	/* Nothing to look at -- the plain draw, in fixed_color, which
 	 * SetCurrentColor keeps as the current colour: a vertex-array draw
 	 * without a colour array (every vertex gathered in the current colour);
@@ -5608,6 +5674,10 @@ static GLboolean d_FlatLocked(GLcontext context, int nverts, const mglv3d_indexe
 	v3d_u32 keep;
 	int ntri, t, run;
 
+	/* Lit: each triangle in its third index's lit colour, in the hardware
+	 * (d_FlatLit's reason). A lit draw never takes the direct path. */
+	if (context->ShadeModel == GL_FLAT && context->Lighting_State && !g_mglv3d_direct)
+		return d_FlatHw(context, V3D_PRIM_TRIANGLES, s_seq, nverts, ix);
 	/* Without a colour array every vertex has the current colour, which the
 	 * flat draw takes anyway: nothing to look at (GLQuake's world surfaces are
 	 * such draws, thousands of triangles a frame -- scanning them cost 5 %). */
@@ -6579,6 +6649,17 @@ void d_DrawQuads(GLcontext context)
 
 	d_FrameBegin(context);
 
+	/* Lit under GL_FLAT: each quad in its provoking vertex's lit colour, the
+	 * block in one draw (d_FlatLit). Only when it fits, so the per-quad loop
+	 * below never prepares the texture coordinates a second time. */
+	if (context->ShadeModel == GL_FLAT && context->Lighting_State && !d_Multitextured(context)
+	    && d_vcount >= 4 && (d_vcount / 4) * 6 <= MGL_MAXVERTS)
+	{
+		PrepTexCoords(context, 0, (d_vcount / 4) * 4, GL_FALSE);
+		if (d_FlatLit(context, GL_QUADS, (d_vcount / 4) * 4))
+			return;
+	}
+
 	/* Whole quads only: a trailing one, two or three vertices draw
 	 * nothing. */
 	for (i=0; i+3<d_vcount; i+=4)
@@ -6727,6 +6808,12 @@ void d_DrawQuadStrip(GLcontext context)
 	d_FrameBegin(context);
 
 	PrepTexCoords(context, 0, d_vcount, GL_FALSE);
+
+	/* Lit under GL_FLAT: each quad in its provoking vertex's lit colour, the
+	 * strip in one draw (d_FlatLit). */
+	if (context->ShadeModel == GL_FLAT && context->Lighting_State
+	    && d_FlatLit(context, GL_QUAD_STRIP, d_vcount & ~1))
+		return;
 
 	/*
 	 * SMOOTH: the whole strip is ONE native primitive.
