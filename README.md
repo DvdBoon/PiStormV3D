@@ -97,6 +97,7 @@ and why; `-fno-strict-aliasing` in particular is not optional.
 | `MiniGLV3D/gl/` | the GL, GLU and GLUT layer and its headers |
 | `MiniGLV3D/backend/` | the V3D back end: command lists, the shader assembler, textures, memory, job submission |
 | `MiniGLV3D/Makefile` | builds the driver archive, `libminiglv3d.a` |
+| `MiniGLV3D/doc/` | the AutoDoc: `mgl.doc`, every entry point, and `mgl_changes.doc`, its revision history |
 | `minigl-shared-library/` | the shared library around the driver: the library and its dispatch table (`library/`), the client headers (`include/`), the import library's sources (`client/`) and copies of the driver's headers (`third_party/pistorm3d/`) |
 | `backend/include/` | a copy of `MiniGLV3D/backend/include`, which the client header `mgl/vertexbuffer.h` reaches as `../../../backend/include` |
 
