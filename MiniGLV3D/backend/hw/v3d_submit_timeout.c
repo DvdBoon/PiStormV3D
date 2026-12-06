@@ -42,10 +42,18 @@ v3d_u8 v3d_submit_binning(V3DDevice* device, V3DFrame* frame,
 v3d_u32 g_mglv3d_binning_wait_iterations = 0;
 #endif
 
+/* Bounds binning may add while CT0CA keeps moving: a job with many primitives
+ * over many tiles bins for longer than one bound. */
+#ifndef V3D_BINNING_WAIT_EXTENSIONS
+#define V3D_BINNING_WAIT_EXTENSIONS 64UL
+#endif
+
 v3d_wait_result v3d_wait_binning_timeout(V3DDevice* device, V3DFrame* frame, v3d_u8 lastFlush)
 {
     v3d_u8 currentFlushCount;
     v3d_u32 iterations = 0;
+    v3d_u32 ca_mark = V3D_CT0CA;
+    v3d_u32 extensions = 0;
 
     D(("v3d_wait_binning_timeout: starting wait, lastFlush=%ld\n", (LONG)lastFlush));
 
@@ -110,6 +118,17 @@ v3d_wait_result v3d_wait_binning_timeout(V3DDevice* device, V3DFrame* frame, v3d
 
         if (++iterations > V3D_TIMEOUT_ITERATIONS_BINNING)
         {
+            /* CT0CA moved during this bound: still binning. One register
+             * read per bound, none per poll. */
+            v3d_u32 ca_now = V3D_CT0CA;
+
+            if (ca_now != ca_mark && extensions < V3D_BINNING_WAIT_EXTENSIONS)
+            {
+                ca_mark = ca_now;
+                extensions++;
+                iterations = 0;
+                continue;
+            }
             E_FEW(("v3d_wait_binning_timeout: TIMED OUT after %lu iterations, currentFlushCount stuck at %ld (lastFlush was %ld)\n",
                (ULONG)iterations, (LONG)currentFlushCount, (LONG)lastFlush));
             return v3d_wait_result_timed_out;
@@ -164,11 +183,24 @@ int v3d_poll_render(v3d_u8 lastFrame)
     return 0;
 }
 
+/* Bounds a render may add past g_v3d_render_timeout_iterations: while CT1CA
+ * keeps moving, and a few with it standing still, since a render can finish
+ * after a bound with CT1CA unchanged. Only then is it called wedged. */
+#ifndef V3D_RENDER_WAIT_EXTENSIONS
+#define V3D_RENDER_WAIT_EXTENSIONS 64UL
+#endif
+#ifndef V3D_RENDER_WAIT_STILL
+#define V3D_RENDER_WAIT_STILL 8UL
+#endif
+
 v3d_wait_result v3d_wait_render_timeout(v3d_u8 lastFrame)
 {
     v3d_u8 currentFrameCount;
     v3d_u32 status;
     v3d_u32 iterations = 0;
+    v3d_u32 ca_mark = V3D_CT1CA;
+    v3d_u32 extensions = 0;
+    v3d_u32 still = 0;
 
     D(("v3d_wait_render_timeout: starting wait, lastFrame=%ld\n", (LONG)lastFrame));
 
@@ -193,6 +225,22 @@ v3d_wait_result v3d_wait_render_timeout(v3d_u8 lastFrame)
 
         if (++iterations > g_v3d_render_timeout_iterations)
         {
+            /* One register read per bound, none per poll. */
+            v3d_u32 ca_now = V3D_CT1CA;
+
+            if (ca_now != ca_mark && extensions < V3D_RENDER_WAIT_EXTENSIONS)
+            {
+                ca_mark = ca_now;
+                extensions++;
+                iterations = 0;
+                continue;
+            }
+            if (ca_now == ca_mark && still < V3D_RENDER_WAIT_STILL)
+            {
+                still++;
+                iterations = 0;
+                continue;
+            }
 #ifndef MGLV3D_NO_FRAME_CENSUS
             g_mglv3d_render_wait_iterations = iterations;
 #endif

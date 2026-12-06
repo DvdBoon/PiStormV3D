@@ -42,7 +42,7 @@
  */
 
 #define V3D_SPILL_BLOCK_SIZE (256 * 1024)  /* matches MESA's own chosen chunk size */
-#define V3D_MAX_SPILL_BLOCKS 8               /* spill blocks one binning job may take; past it, fail cleanly rather than loop forever. Also the size of V3DFrame's free-block pool. */
+#define V3D_MAX_SPILL_BLOCKS 8               /* the size of V3DFrame's free-block pool; a binning job takes as many spill blocks as it asks for */
 
 /* spill_blocks/spill_count hold the POOL of FREE spill blocks kept for reuse.
  * The blocks in use are on the retire list in v3d_frame.c until the GPU is
@@ -120,8 +120,7 @@ void v3d_frame_retire(V3DDevice* device, V3DFrame* frame);
 /*
  * Hands out one spill block for the binner (from the pool, or newly
  * allocated: 4096-aligned like tile_alloc, and cache-flushed once) and puts
- * it on the retire list. Returns NULL if this binning job already has
- * V3D_MAX_SPILL_BLOCKS, the retire list is full, or the allocation fails --
+ * it on the retire list. Returns NULL only when an allocation fails --
  * caller should treat this as a hard binning failure (see
  * v3d_wait_binning_timeout, v3d_submit_timeout.c). The returned pointer is
  * valid until the next v3d_frame_retire.
