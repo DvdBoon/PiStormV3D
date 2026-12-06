@@ -5115,8 +5115,9 @@ static void gl_EmitPrimitiveV3DEx(GLcontext context, int* indices, int count, UB
 	 * the per-pass residue: its ZERO_ALL_FLAT_SHADE_FLAGS on a pass's first
 	 * draw would undo flags sent before it. */
 	if (s_flat_fs)
-		d_SyncFlatShade(backend, (g_mglv3d_flat_hw && smooth && !multitextured)
-		                         ? (textured ? 0x3CUL : 0x0FUL) : 0UL);
+		d_SyncFlatShade(backend, !(g_mglv3d_flat_hw && smooth) ? 0UL
+		                         : multitextured ? (lit ? 0xF0UL : 0UL)
+		                         : (textured ? 0x3CUL : 0x0FUL));
 
 	/* MESA re-emits TRANSFORM_FEEDBACK_SPECS (enable=false, no specs)
 	 * whenever the primitive type changes (V3D_DIRTY_PRIM_MODE,
@@ -5452,13 +5453,15 @@ static const GLvoid *d_IdxAt(const mglv3d_indexed_draw *ix, int i)
  * vertex buffer in order, or a list that ends each triangle in its provoking
  * vertex), or the locked index list ix (a locked draw keeps its packed
  * positions). The shade model is smooth for that one draw. FALSE, nothing
- * drawn, for a multitextured draw (the callers draw those plainly before).
+ * drawn, for an unlit multitextured draw: its shaders read no colour (the
+ * callers draw it plainly). A lit one reads the lit colour after s0 t0 s1 t1
+ * (the emitter's mask 0xF0).
  */
 static GLboolean d_FlatHw(GLcontext context, UBYTE v3dprim, int *idx, int count, const mglv3d_indexed_draw *ix)
 {
 	GLenum shade = context->ShadeModel;
 
-	if (d_Multitextured(context))
+	if (d_Multitextured(context) && !context->Lighting_State)
 		return GL_FALSE;
 	context->ShadeModel = GL_SMOOTH;
 	g_mglv3d_flat_hw = 1;
@@ -5579,16 +5582,13 @@ static int d_FlatSplit(GLcontext context, GLenum prim, int count, v3d_u32 *fixed
  * smooth ones' varyings, s,t,r,g,b,a or r,g,b,a). Triangles, strips and fans as
  * they come; a polygon as triangles (t+1 t+2 0), each ending in its first vertex,
  * the same winding; quads cut to end in their provoking vertex (d_FlatQuadList).
- * It was drawn lit and smooth. FALSE, nothing drawn, for a multitextured draw
- * (its eight varyings get no flags: drawn smooth as before) or a block too big
- * to index. */
+ * It was drawn lit and smooth. FALSE, nothing drawn, for a block too big to
+ * index. */
 static GLboolean d_FlatLit(GLcontext context, GLenum prim, int count)
 {
 	static int batch[MGL_MAXVERTS];
 	int ntri, t, n;
 
-	if (d_Multitextured(context))
-		return GL_FALSE;
 	switch (prim)
 	{
 		case GL_TRIANGLE_STRIP:
@@ -6693,7 +6693,7 @@ void d_DrawQuads(GLcontext context)
 	/* Lit under GL_FLAT: each quad in its provoking vertex's lit colour, the
 	 * block in one draw (d_FlatLit). Only when it fits, so the per-quad loop
 	 * below never prepares the texture coordinates a second time. */
-	if (context->ShadeModel == GL_FLAT && context->Lighting_State && !d_Multitextured(context)
+	if (context->ShadeModel == GL_FLAT && context->Lighting_State
 	    && d_vcount >= 4 && (d_vcount / 4) * 6 <= MGL_MAXVERTS)
 	{
 		PrepTexCoords(context, 0, (d_vcount / 4) * 4, GL_FALSE);
