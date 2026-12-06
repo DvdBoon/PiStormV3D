@@ -3049,6 +3049,68 @@ static const char* g_fragment_shader_multitexture_assembly[] = {
 };
 
 /*
+ * GL_ALPHA_TEST (GL_GREATER), multitextured, no colour (a draw in white):
+ * g_fragment_shader_multitexture_assembly with the threshold read and discard
+ * on the final alpha, unit 0's times unit 1's, and the passthrough depth
+ * write. Same uniforms as the colour variant: the two TMU config pairs, the
+ * threshold (rf15), the TLB config word. A white draw under the alpha test
+ * keeps four varyings and the colourless vertex shader.
+ */
+static const char* g_fragment_shader_multitexture_alphatest_greater_assembly[] = {
+    /* Unit 0: s0/t0 reconstruction + TMU config, byte-for-byte the same
+     * sequence -- issues the fetch but does NOT wait yet. */
+    "nop ; nop ; ldvary.r0 ; wrtmuc",
+    "nop ; fmul r1, r0, rf0 ; wrtmuc",
+    "fadd rf6, r1, r5 ; nop ; ldvary.r0",
+    "nop ; fmul r1, r0, rf0",
+    "fadd tmut, r1, r5 ; nop",
+    "nop ; nop",
+    "or tmus, rf6, rf6 ; nop", /* triggers unit 0's fetch, queued */
+
+    /* Unit 1: s1/t1 reconstruction + TMU config -- same sequence again,
+     * fresh registers. The doubled thrsw pair goes on THIS fetch's
+     * trigger since it's the shader's last TMU-wait point. */
+    "nop ; nop ; ldvary.r0 ; wrtmuc",
+    "nop ; fmul r1, r0, rf0 ; wrtmuc",
+    "fadd rf17, r1, r5 ; nop ; ldvary.r0",
+    "nop ; fmul r1, r0, rf0",
+    "fadd tmut, r1, r5 ; nop",
+    "nop ; nop",
+    "nop ; nop ; thrsw", /* last-thrsw signal, part 1 of 2 */
+    "nop ; nop ; thrsw",                  /* last-thrsw signal, part 2 of 2 */
+    "or tmus, rf17, rf17 ; nop",          /* triggers unit 1's fetch, queued */
+
+    /* Read both fetches' results, FIFO issue order: unit 0 first, then
+     * unit 1. */
+    "nop ; nop ; ldtmu.rf4",  // unit0 blue_green
+    "nop ; nop ; ldtmu.rf3",  // unit0 red_alpha
+    "nop ; nop ; ldtmu.rf19", // unit1 blue_green
+    "nop ; nop ; ldtmu.rf18", // unit1 red_alpha
+
+    /* Unpack unit 0's texel (the sub/fadd trick). */
+
+    /* Unpack unit 1's texel. */
+    /* ONE INSTRUCTION EACH, NOT TWO. The mul slot has fmov and it takes an
+     * input unpack, so a single mul-slot move does what zeroing a register
+     * and adding the unpacked half did. The add slot has no move-with-unpack
+     * on V3D 4.2 -- mov/fmov are mul-slot only below 7.1 -- which is why the
+     * sub/fadd idiom is here at all. 8 instructions become 4.
+     *
+     * The same fold applies to the decal and replace variants; this one is
+     * done alone so its counter delta is attributable. */
+
+    /* Combine: multiply all 4 channels (GL_MODULATE). */
+
+    "nop ; fmul rf10, rf3.h, rf18.h ; ldunifrf.rf15", // the final alpha (unit 0 x unit 1); the threshold
+    "fcmp.pushc -, rf10, rf15 ; nop", // IFA true means threshold >= alpha (alpha <= threshold)
+    "setmsf.ifa -, 0 ; nop",          // discard when alpha <= threshold
+    "or tlbu, rf10, rf10 ; nop",      // passthrough Z write; consumes the TLB config word
+    "nop ; vfmul tlb, rf4, rf19 ; thrsw", // final thread-end thrsw
+    "nop ; vfmul tlb, rf3, rf18",
+    "nop                   ; nop",
+};
+
+/*
  * LIT, MULTITEXTURED, GL_MODULATE on unit 1. The unlit variant computes
  * texel0 x texel1 and reads no colour at all; this one reads the lit colour as
  * four varyings and multiplies it in, which is GL's rule -- unit 0 modulates
@@ -10278,6 +10340,12 @@ int v3d_assemble_builtin_shaders(V3DDevice* device)
     if (!v3d_assemble_one_shader(&device->deviceInfo, "vertex_multitexture_colour",
                                   g_vertex_shader_multitexture_colour_assembly, V3D_ARRAY_SIZE(g_vertex_shader_multitexture_colour_assembly),
                                   &v3d_shader_variants[V3D_SHADER_VARIANT_VERTEX_MULTITEXTURE_COLOUR]))
+        return FALSE;
+
+    if (!v3d_assemble_one_shader(&device->deviceInfo, "fragment_multitexture_alphatest_greater",
+                                  g_fragment_shader_multitexture_alphatest_greater_assembly,
+                                  V3D_ARRAY_SIZE(g_fragment_shader_multitexture_alphatest_greater_assembly),
+                                  &v3d_shader_variants[V3D_SHADER_VARIANT_FRAGMENT_MULTITEXTURE_ALPHATEST_GREATER]))
         return FALSE;
 
     if (!v3d_assemble_one_shader(&device->deviceInfo, "fragment_multitexture_colour_alphatest_greater",

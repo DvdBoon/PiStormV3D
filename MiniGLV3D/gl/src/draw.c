@@ -751,6 +751,7 @@ static const UBYTE g_shader_variant[V3D_MAX_SHADER_VARIANTS] =
 	V3D_SHADER_VARIANT_COORDINATE_BESWAP,                         /*  96 */
 	V3D_SHADER_VARIANT_VERTEX_MULTITEXTURE_COLOUR,                /*  97 */
 	V3D_SHADER_VARIANT_FRAGMENT_MULTITEXTURE_COLOUR_ALPHATEST_GREATER, /*  98 */
+	V3D_SHADER_VARIANT_FRAGMENT_MULTITEXTURE_ALPHATEST_GREATER,   /*  99 */
 };
 
 static ULONG g_shader_offset[V3D_MAX_SHADER_VARIANTS];   /* byte offset of each shader */
@@ -2629,6 +2630,7 @@ static void gl_EmitPrimitiveV3DEx(GLcontext context, int* indices, int count, UB
 	GLboolean colormaterial;
 	GLboolean mt_colour;
 	GLboolean mt_alphatest;
+	GLboolean lit_mt_greater;   /* lit, multitextured, GL_GREATER: the colour alpha-test shader */
 	GLboolean needs_real_w;
 	GLboolean draw_has_real_w;
 	GLboolean real_w_combined;
@@ -3138,8 +3140,9 @@ static void gl_EmitPrimitiveV3DEx(GLcontext context, int* indices, int count, UB
 	 * AND ITS ALPHA TEST. `alphatest` excludes multitextured draws, and no
 	 * multitexture alpha-test shader existed, so the test was dropped: an
 	 * atlas's clear texels drew. GL_GREATER -- the compare function games use
-	 * for cut-outs -- has a shader now, on the colour path (white colours
-	 * included); the other compare functions still draw untested.
+	 * for cut-outs -- has a shader now, with the colour and without (a draw
+	 * in white keeps the four varyings); the other compare functions still
+	 * draw untested.
 	 *
 	 * GL_MODULATE on both units only, no fog, no clip space or real w: the
 	 * colour shaders are the modulate combine, and the other shapes have
@@ -3151,19 +3154,16 @@ static void gl_EmitPrimitiveV3DEx(GLcontext context, int* indices, int count, UB
 	{
 		mt_alphatest = (context->backend.alpha_test_enable == GL_TRUE &&
 		                context->backend.alpha_func == V3D_ALPHAFUNC_GREATER) ? GL_TRUE : GL_FALSE;
-		if (mt_alphatest)
-			mt_colour = GL_TRUE;
-		else if (g_mglv3d_vb_gather)
+		if (g_mglv3d_vb_gather)
 			/* An array draw: the colour array, or the current colour. */
 			mt_colour = ((context->ClientState & GLCS_COLOR) ||
 			             context->CurrentColor.r != 1.0f || context->CurrentColor.g != 1.0f ||
 			             context->CurrentColor.b != 1.0f || context->CurrentColor.a != 1.0f) ? GL_TRUE : GL_FALSE;
 		else
-			/* A glBegin block or a list block (vertexbuffer_min.c, dlist.c);
-			 * glArrayElement takes its colours from the array without a
-			 * glColor call. */
-			mt_colour = (g_mglv3d_colour_seen ||
-			             (context->UsedArrayElement && (context->ClientState & GLCS_COLOR))) ? GL_TRUE : GL_FALSE;
+			/* A glBegin block or a list block (vertexbuffer_min.c, dlist.c).
+			 * A glArrayElement block is drawn through GLDrawElements, a
+			 * gathered draw: the branch above. */
+			mt_colour = g_mglv3d_colour_seen ? GL_TRUE : GL_FALSE;
 	}
 
 	if (!s_lit_excl_said && context->Lighting_State && !lit)
@@ -3192,6 +3192,14 @@ static void gl_EmitPrimitiveV3DEx(GLcontext context, int* indices, int count, UB
 	 * word for word. */
 	lit_alphatest = (lit && context->backend.alpha_test_enable == GL_TRUE &&
 	                 context->backend.alpha_func != V3D_ALPHAFUNC_ALWAYS) ? GL_TRUE : GL_FALSE;
+	/* A lit multitextured draw under the alpha test: its varyings (four
+	 * texcoords, the lit colour) and its uniforms (the TMU pairs, alpha_ref,
+	 * the TLB word) are what FRAGMENT_MULTITEXTURE_COLOUR_ALPHATEST_GREATER
+	 * reads, so GL_GREATER takes that shader. The other compare functions keep
+	 * FRAGMENT_LIT_MULTITEXTURE, untested -- and without the depth-write flag,
+	 * which that shader has no tlbu for (it wrote no depth at all). */
+	lit_mt_greater = (lit_alphatest && multitextured &&
+	                  context->backend.alpha_func == V3D_ALPHAFUNC_GREATER) ? GL_TRUE : GL_FALSE;
 
 	/* Unit 0's environment, read from the UNIT and not from the bound texture:
 	 * GL 1.1 3.8.9 makes it unit state, so binding a different texture must not
@@ -4823,15 +4831,16 @@ static void gl_EmitPrimitiveV3DEx(GLcontext context, int* indices, int count, UB
 	 * nothing below it. */
 	/* MULTITEXTURE FIRST INSIDE THE LIT ARM. A multitextured draw is also
 	 * `textured`, and lit_alphatest does not exclude it, so without this the
-	 * arms below would hand it a single-texture shader. Its alpha test is
-	 * dropped, as it already is for an unlit multitextured draw -- no
-	 * multitexture alphatest variant exists for either. */
+	 * arms below would hand it a single-texture shader. Under GL_GREATER it
+	 * takes the colour alpha-test shader (lit_mt_greater: its varyings and
+	 * uniforms are the ones that shader reads); the other compare functions
+	 * draw untested, as for an unlit multitextured draw. */
 	/* THE ENVIRONMENT ARM, ahead of everything: 93/94 for a combined draw and
 	 * 91/92 for the flat one. False for every draw in every game, so the chain
 	 * below is reached through a single comparison. */
 	frag_code_offset = (env_add || env_blend)
 	                   ? (combined ? (env_add ? 93 : 94) : (env_add ? 91 : 92)) :
-	                   lit ? (multitextured ? 86 :
+	                   lit ? (multitextured ? (lit_mt_greater ? V3D_SHADER_VARIANT_FRAGMENT_MULTITEXTURE_COLOUR_ALPHATEST_GREATER : 86) :
 	                          smooth_point ? (textured ? 69 : 67) :
 	                          lit_alphatest ? lit_alphatest_code_offset :
 	                          (textured ? (fog ? 53 : 6) : (fog ? 52 : 4))) :
@@ -4857,8 +4866,10 @@ static void gl_EmitPrimitiveV3DEx(GLcontext context, int* indices, int count, UB
 	                    /* An unlit multitextured draw with its vertex colour:
 	                     * the lit pair's fragment half reads the colour as
 	                     * varyings, and its GL_GREATER twin tests the alpha. */
-	                    (mt_colour ?
-	                        (mt_alphatest ? V3D_SHADER_VARIANT_FRAGMENT_MULTITEXTURE_COLOUR_ALPHATEST_GREATER : 86) :
+	                    ((mt_colour || mt_alphatest) ?
+	                        (mt_alphatest ? (mt_colour ? V3D_SHADER_VARIANT_FRAGMENT_MULTITEXTURE_COLOUR_ALPHATEST_GREATER
+	                                                   : V3D_SHADER_VARIANT_FRAGMENT_MULTITEXTURE_ALPHATEST_GREATER)
+	                                      : 86) :
 	                    (multitextured ?
 	                        (multitex_env == 1 ? 16 : (multitex_env == 2 ? 17 : 12)) :
 	                    /* Combined arm FIRST: it must be tested ahead of both
@@ -4895,7 +4906,7 @@ static void gl_EmitPrimitiveV3DEx(GLcontext context, int* indices, int count, UB
 		              (needs_real_w     ? D_SR_NEEDS_REAL_W     : 0) |
 		              (lit              ? D_SR_LIT              : 0) |
 		              (colormaterial    ? D_SR_COLORMATERIAL    : 0) |
-		              ((smooth_untex_alphatest || lit_alphatest) ?
+		              ((smooth_untex_alphatest || (lit_alphatest && (!multitextured || lit_mt_greater))) ?
 		                                  D_SR_SMOOTH_SHAPE_ALPHATEST : 0) |
 		              (direct           ? D_SR_DIRECT           : 0) |
 		              (beswap           ? D_SR_BESWAP           : 0) |
