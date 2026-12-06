@@ -425,6 +425,9 @@ int v3d_context_resize(V3DContext* context, V3DDevice* device, v3d_u16 width, v3
     context->doing_intermediate_pass = 0;
 
     v3d_frame_begin(&context->frame, tilesX, tilesY);
+    /* v3d_frame_end above freed the sacrificial block: allocate it again,
+     * or a resized context would have none when a spill is refused. */
+    (void)v3d_frame_sacrificial_block(device);
     return 0;
 }
 

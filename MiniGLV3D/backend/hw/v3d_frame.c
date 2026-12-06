@@ -151,7 +151,9 @@ static int     s_job_spills = 0;  /* spills given to the current binning job */
 static v3d_mem s_sacrifice;       /* v3d_frame_sacrificial_block's block */
 static int     s_sacrifice_valid = 0;
 
-/* Free memory a new spill block must leave behind. The binner takes blocks
+/* Free memory a new spill block must leave behind (all free memory, not the
+ * largest chunk: whether the block fits is AllocVec's question, and a
+ * fragmented heap must not refuse every block). The binner takes blocks
  * as long as allocations succeed, from the same heap as everything else; a
  * job that would take the Amiga's last memory is refused here instead and
  * finished on the sacrificial block (v3d_wait_binning_timeout), so the
@@ -293,7 +295,7 @@ v3d_mem* v3d_frame_add_spill_block(V3DDevice* device, V3DFrame* frame)
     {
         e->mem = frame->spill_blocks[--frame->spill_count];
     }
-    else if (AvailMem(MEMF_PUBLIC | MEMF_LARGEST) < V3D_SPILL_BLOCK_SIZE + 4096UL + V3D_SPILL_RESERVE
+    else if (AvailMem(MEMF_PUBLIC) < V3D_SPILL_BLOCK_SIZE + 4096UL + V3D_SPILL_RESERVE
              || !alloc_spill_block(device, &e->mem))
     {
         g_mglv3d_bin_spill_fails++;

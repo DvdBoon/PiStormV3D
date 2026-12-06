@@ -112,6 +112,11 @@ v3d_wait_result v3d_wait_binning_timeout(V3DDevice* device, V3DFrame* frame, v3d
                 if (!refused)
                     E_FEW(("v3d_wait_binning_timeout: spill refused -- finishing the job on the sacrificial block, the frame is dropped\n"));
                 refused = 1;
+                /* Giving up (and the no-block return below) leaves the binner
+                 * waiting for memory, as before this handling -- an accepted
+                 * limit: a job still asking after 256 MB of sacrificial
+                 * tile lists, or no block at all. Its blocks stay on the
+                 * retire list: the binner's chunks live in them. */
                 if (++feeds > V3D_SACRIFICE_FEEDS)
                 {
                     E_FEW(("v3d_wait_binning_timeout: still asking after %ld sacrificial blocks -- giving up\n", (LONG)V3D_SACRIFICE_FEEDS));
