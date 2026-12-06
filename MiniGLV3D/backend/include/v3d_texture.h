@@ -286,6 +286,12 @@ int  v3d_texture_park_mem(V3DDevice* device, v3d_mem* mem);
  * size, as textures are on a rename. Returns 0 on success, -1 on failure. */
 int  v3d_mem_pool_alloc(V3DDevice* device, v3d_mem* out, v3d_u32 size);
 
+/* Park a block that nothing will want back -- a deleted texture's, or the
+ * level-0 block a mip-chain promotion left behind: the drain FREES it
+ * instead of keeping it in the recycling pool, which only renames draw
+ * from. Same return as v3d_texture_park_mem. */
+int  v3d_texture_retire_mem(V3DDevice* device, v3d_mem* mem);
+
 /* Everything parked so far may be named by the command list this present
  * submits, so it becomes releasable at the next successful render wait.
  * Call once per present, before any path that can drop the frame
