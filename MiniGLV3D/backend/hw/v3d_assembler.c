@@ -2746,6 +2746,120 @@ static const char* g_vertex_shader_multitexture_assembly[] =
 };
 
 /*
+ * Multitexture with the vertex colour -- vertex side. g_vertex_shader_
+ * multitexture_assembly plus a colour passthrough: r,g,b,a from VPM input
+ * words 7-10 (the third attribute record, after position and the two
+ * texcoord pairs), written straight out as varyings 8-11 after
+ * s0,t0,s1,t1 through rf8, which is free until the screen-x computation --
+ * no register above rf16 is held. That is exactly the varying layout
+ * g_fragment_shader_lit_multitexture_assembly reads (four texcoords,
+ * then the colour), so the unlit multitextured draw that has a colour pairs
+ * with that fragment shader unchanged: a fragment shader cannot tell how its
+ * colour varyings were produced. 11 input words need two VPM input sectors
+ * (draw.c sets vertex_shader_input_vpm_segment_size to 2 for this shape);
+ * 12 output words fit the two output sectors every shape already uses.
+ */
+static const char* g_vertex_shader_multitexture_colour_assembly[] =
+{
+    "or rf3, 0x3f800000, 0x3f800000 ; nop", // w_m = 1.0
+
+    "nop ; nop ; ldunifrf.rf10", // scale_p
+
+    /* Separate Y-axis screen-space scale -- rf16, since rf14/15 are
+     * already taken by s1/t1 in this variant. */
+    "nop ; nop ; ldunifrf.rf16", // scale_p_y
+
+    "ldvpmv_in rf0,  0 ; nop", // x_m
+    "ldvpmv_in rf1,  1 ; nop", // y_m
+    "ldvpmv_in rf2,  2 ; nop", // z_m
+
+    "ldvpmv_in rf11,  3 ; nop", // s0
+    "ldvpmv_in rf12,  4 ; nop", // t0
+    "ldvpmv_in rf14,  5 ; nop", // s1
+    "ldvpmv_in rf15,  6 ; nop", // t1
+    /* The colour is read and written straight through rf8 (free until the
+     * screen-x computation below), as the lit multitexture shader does with
+     * unit 1's pair: no register above rf16 is held. stvpmv addresses its
+     * slot, so writing 8-11 ahead of the position is committed together by
+     * the vpmwt. */
+    "ldvpmv_in rf8,  7 ; nop", // r
+    "stvpmv 8, rf8 ; nop",
+    "ldvpmv_in rf8,  8 ; nop", // g
+    "stvpmv 9, rf8 ; nop",
+    "ldvpmv_in rf8,  9 ; nop", // b
+    "stvpmv 10, rf8 ; nop",
+    "ldvpmv_in rf8, 10 ; nop", // a
+    "stvpmv 11, rf8 ; nop",
+
+    /* Matrix multiply -- byte-for-byte identical to g_vertex_shader_assembly. */
+    "nop ; nop ; ldunif",
+    "nop ; fmul rf4, rf0, r5 ; ldunif",
+    "nop ; fmul r0, rf1, r5",
+    "fadd rf4, rf4, r0 ; nop ; ldunif",
+    "nop ; fmul r0, rf2, r5",
+    "fadd rf4, rf4, r0 ; nop ; ldunif",
+    "nop ; fmul r0, rf3, r5",
+    "fadd rf4, rf4, r0 ; nop ; ldunif",
+    "nop ; fmul rf5, rf0, r5 ; ldunif",
+    "nop ; fmul r0, rf1, r5",
+    "fadd rf5, rf5, r0 ; nop ; ldunif",
+    "nop ; fmul r0, rf2, r5",
+    "fadd rf5, rf5, r0 ; nop ; ldunif",
+    "nop ; fmul r0, rf3, r5",
+    "fadd rf5, rf5, r0 ; nop ; ldunif",
+    "nop ; fmul rf6, rf0, r5 ; ldunif",
+    "nop ; fmul r0, rf1, r5",
+    "fadd rf6, rf6, r0 ; nop ; ldunif",
+    "nop ; fmul r0, rf2, r5",
+    "fadd rf6, rf6, r0 ; nop ; ldunif",
+    "nop ; fmul r0, rf3, r5",
+    "fadd rf6, rf6, r0 ; nop ; ldunif",
+    "nop ; fmul rf7, rf0, r5 ; ldunif",
+    "nop ; fmul r0, rf1, r5",
+    "fadd rf7, rf7, r0 ; nop ; ldunif",
+    "nop ; fmul r0, rf2, r5",
+    "fadd rf7, rf7, r0 ; nop ; ldunif",
+    "nop ; fmul r0, rf3, r5",
+    "fadd recip, rf7, r0 ; nop",
+
+    "nop ; nop",
+    "nop ; fmul r0, rf4, r4",
+    "nop ; fmul r0, r0, rf10",
+    "nop ; fmul rf8, r0, 0x43000000",
+    "fsub r0, r0, r0 ; nop",
+    "fsub r0, r0, rf5 ; nop",
+    "nop ; fmul r0, r0, r4",
+    "nop ; fmul r0, r0, rf16", // scale_p_y, not the shared scale_p
+    "nop ; fmul rf9, r0, 0x43000000",
+    "ftoin rf8, rf8 ; nop",
+    "ftoin rf9, rf9 ; fmul rf13, rf6, r4",
+    /* The Z scale and offset come from the uniform stream
+     * (v3d_my_uniforms.z_scale / .z_offset, draw.c), APPENDED after the 16
+     * matrix values -- so these two reads must stay the LAST ldunif* in this
+     * shader. rf0/rf1 held x_m/y_m and are dead from the end of the matrix
+     * multiply above to the end of the shader, so no new register is needed.
+     * Two instructions of slack before first use; the matrix multiply above
+     * proves one is enough. */
+    "nop ; nop ; ldunifrf.rf0",          // viewport z scale  (context->sz)
+    "nop ; fmul rf13, rf13, rf0 ; ldunifrf.rf1",          // viewport z offset (context->az)
+    "fadd rf13, rf13, rf1 ; nop",
+
+    "stvpmv 0, rf8 ; nop",
+    "stvpmv 1, rf9 ; nop",
+    "stvpmv 2, rf13 ; nop",
+    "stvpmv 3, r4 ; nop",
+    "stvpmv 4, rf11 ; nop", // s0
+    "stvpmv 5, rf12 ; nop", // t0
+    "stvpmv 6, rf14 ; nop", // s1
+    "stvpmv 7, rf15 ; nop", // t1
+
+    "vpmwt -              ; nop",
+    "nop                  ; nop ; thrsw",
+    "nop                  ; nop",
+    "nop                  ; nop",
+};
+
+/*
  * Clip-space (real per-vertex w) counterpart to
  * g_vertex_shader_multitexture_assembly just above -- same change as
  * g_vertex_shader_smooth_textured_clipspace_assembly (see that array's own
@@ -3006,6 +3120,88 @@ static const char* g_fragment_shader_lit_multitexture_assembly[] = {
     "nop ; fmul r0, rf3.h, rf18.h",
     "nop ; fmul rf10, r0, rf27",
 
+    "vfpack tlb, rf7, rf8  ; nop ; thrsw", // final thread-end thrsw
+    "vfpack tlb, rf9, rf10 ; nop",
+    "nop                   ; nop",
+};
+
+/*
+ * GL_ALPHA_TEST (GL_GREATER), multitextured, with the vertex colour.
+ * g_fragment_shader_lit_multitexture_assembly verbatim up to the final
+ * multiply (texel0 x texel1 x colour, rf7-rf10 = blue/green/red/alpha), then
+ * the GL_GREATER discard of g_fragment_shader_textured_smooth_alphatest_
+ * greater_assembly on the FINAL alpha, as GL tests the fragment's alpha after
+ * texturing. Uniforms: the two units' TMU config pairs (the four wrtmuc), the
+ * threshold (rf15, free in this shader), then the TLB config word the tlbu
+ * write consumes -- the order draw.c writes them in.
+ */
+static const char* g_fragment_shader_multitexture_colour_alphatest_greater_assembly[] = {
+    /* Unit 0: s0/t0 reconstruction + TMU config, byte-for-byte the same
+     * sequence -- issues the fetch but does NOT wait yet. */
+    "nop ; nop ; ldvary.r0 ; wrtmuc",
+    "nop ; fmul r1, r0, rf0 ; wrtmuc",
+    "fadd rf6, r1, r5 ; nop ; ldvary.r0",
+    "nop ; fmul r1, r0, rf0",
+    "fadd tmut, r1, r5 ; nop",
+    "nop ; nop",
+    "or tmus, rf6, rf6 ; nop", /* triggers unit 0's fetch, queued */
+
+    /* Unit 1: s1/t1 reconstruction + TMU config -- same sequence again,
+     * fresh registers. The doubled thrsw pair goes on THIS fetch's
+     * trigger since it's the shader's last TMU-wait point. */
+    "nop ; nop ; ldvary.r0 ; wrtmuc",
+    "nop ; fmul r1, r0, rf0 ; wrtmuc",
+    "fadd rf17, r1, r5 ; nop ; ldvary.r0",
+    "nop ; fmul r1, r0, rf0",
+    "fadd tmut, r1, r5 ; nop",
+    /* THE LIT COLOUR, four varyings. ldvary is sequential and the
+     * vertex shader emits the colour after both texcoord pairs, so
+     * these follow on. Read here, with the other varying reads and
+     * before the last-thrsw pair. */
+    "nop ; nop ; ldvary.r0",
+    "nop ; fmul r1, r0, rf0",
+    "fadd rf24, r1, r5 ; nop",
+    "nop ; nop ; ldvary.r0",
+    "nop ; fmul r1, r0, rf0",
+    "fadd rf25, r1, r5 ; nop",
+    "nop ; nop ; ldvary.r0",
+    "nop ; fmul r1, r0, rf0",
+    "fadd rf26, r1, r5 ; nop",
+    "nop ; nop ; ldvary.r0",
+    "nop ; fmul r1, r0, rf0",
+    "fadd rf27, r1, r5 ; nop",
+    "nop ; nop",
+    "nop ; nop ; thrsw", /* last-thrsw signal, part 1 of 2 */
+    "nop ; nop ; thrsw",                  /* last-thrsw signal, part 2 of 2 */
+    "or tmus, rf17, rf17 ; nop",          /* triggers unit 1's fetch, queued */
+
+    /* Read both fetches' results, FIFO issue order: unit 0 first, then
+     * unit 1. */
+    "nop ; nop ; ldtmu.rf4",  // unit0 blue_green
+    "nop ; nop ; ldtmu.rf3",  // unit0 red_alpha
+    "nop ; nop ; ldtmu.rf19", // unit1 blue_green
+    "nop ; fmul r0, rf4.l, rf19.l ; ldtmu.rf18", // unit1 red_alpha
+
+    /* Unpack unit 0's texel (the sub/fadd trick). */
+
+    /* Unpack unit 1's texel. */
+
+    /* Combine: multiply all 4 channels (GL_MODULATE). */
+    "nop ; fmul rf7, r0, rf24",
+    "nop ; fmul r0, rf4.h, rf19.h",
+    "nop ; fmul rf8, r0, rf25",
+    "nop ; fmul r0, rf3.l, rf18.l",
+    "nop ; fmul rf9, r0, rf26",
+    "nop ; fmul r0, rf3.h, rf18.h",
+    "nop ; fmul rf10, r0, rf27 ; ldunifrf.rf15", // alpha; the threshold
+
+    "fcmp.pushc -, rf10, rf15 ; nop", // IFA true means threshold >= alpha (alpha <= threshold)
+    "setmsf.ifa -, 0 ; nop",          // discard when alpha <= threshold; keep when alpha > threshold
+
+    /* Passthrough Z write, as in every alpha-test shader: after the
+     * discard and before the colour vfpacks. Consumes the 0xffffff84 TLB
+     * depth-config word draw.c appends after the threshold. */
+    "or tlbu, rf10, rf10 ; nop",
     "vfpack tlb, rf7, rf8  ; nop ; thrsw", // final thread-end thrsw
     "vfpack tlb, rf9, rf10 ; nop",
     "nop                   ; nop",
@@ -10077,6 +10273,17 @@ int v3d_assemble_builtin_shaders(V3DDevice* device)
     if (!v3d_assemble_one_shader(&device->deviceInfo, "coordinate_beswap",
                                   g_coordinate_shader_beswap_assembly, V3D_ARRAY_SIZE(g_coordinate_shader_beswap_assembly),
                                   &v3d_shader_variants[V3D_SHADER_VARIANT_COORDINATE_BESWAP]))
+        return FALSE;
+
+    if (!v3d_assemble_one_shader(&device->deviceInfo, "vertex_multitexture_colour",
+                                  g_vertex_shader_multitexture_colour_assembly, V3D_ARRAY_SIZE(g_vertex_shader_multitexture_colour_assembly),
+                                  &v3d_shader_variants[V3D_SHADER_VARIANT_VERTEX_MULTITEXTURE_COLOUR]))
+        return FALSE;
+
+    if (!v3d_assemble_one_shader(&device->deviceInfo, "fragment_multitexture_colour_alphatest_greater",
+                                  g_fragment_shader_multitexture_colour_alphatest_greater_assembly,
+                                  V3D_ARRAY_SIZE(g_fragment_shader_multitexture_colour_alphatest_greater_assembly),
+                                  &v3d_shader_variants[V3D_SHADER_VARIANT_FRAGMENT_MULTITEXTURE_COLOUR_ALPHATEST_GREATER]))
         return FALSE;
 
     if (!v3d_assemble_one_shader(&device->deviceInfo, "fragment_untextured",

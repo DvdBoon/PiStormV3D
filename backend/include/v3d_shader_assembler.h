@@ -439,7 +439,16 @@ enum {
     V3D_SHADER_VARIANT_VERTEX_BESWAP,
     V3D_SHADER_VARIANT_COORDINATE_BESWAP,
 
-    V3D_MAX_SHADER_VARIANTS = 97
+    /* An unlit multitextured draw with a vertex colour (GL: unit 0 modulates
+     * the primary colour): the multitexture vertex shader with a colour
+     * passthrough, paired with FRAGMENT_LIT_MULTITEXTURE, which reads the
+     * colour as four varyings; and that fragment shader with the GL_GREATER
+     * alpha test, for a multitextured draw under the alpha test. Appended:
+     * from the byteswap pair on slot n holds variant n, so draw.c names them. */
+    V3D_SHADER_VARIANT_VERTEX_MULTITEXTURE_COLOUR,
+    V3D_SHADER_VARIANT_FRAGMENT_MULTITEXTURE_COLOUR_ALPHATEST_GREATER,
+
+    V3D_MAX_SHADER_VARIANTS = 99
 };
 
 /*
