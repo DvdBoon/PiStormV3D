@@ -19,6 +19,7 @@ $(OBJDIR) $(EXOBJDIR) $(OUTDIR) $(BINDIR) lib:
 	mkdir -p $@
 $(OBJDIR)/%.o: library/%.c | $(OBJDIR)
 	$(CC) $(LIB_CFLAGS) -c $< -o $@
+$(OBJDIR)/dispatch_table_classic.o: library/texture_parameter.h include/libraries/minigl_dispatch.h
 $(OUTDIR)/minigl.library: $(LIB_OBJS) | $(OUTDIR)
 	$(CC) -nostdlib -nostartfiles -nodefaultlibs -noixemul -o $@ -Wl,--start-group $(LIB_OBJS) $(CLASSIC_LIB) -lm -lgcc -Wl,--end-group
 $(EXOBJDIR)/minigl_base.o: client/minigl_base.c | $(EXOBJDIR)

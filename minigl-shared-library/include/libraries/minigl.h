@@ -51,7 +51,7 @@ extern "C"
  * only when the game is rebuilt for a change to its own code -- never because
  * this default moved.
  *
- * 31: this header's MGLDispatchTable has 231 slots and minigl_open.c refuses a
+ * 31: this header's MGLDispatchTable has 232 slots and minigl_open.c refuses a
  * smaller table, so 31.0 is the oldest library a client built against it can
  * run on, and a 30.0 library is refused at OpenLibrary. The dispatch ABI is
  * still 5, so a client built against a 29 or 30 header opens 31.0 as it is

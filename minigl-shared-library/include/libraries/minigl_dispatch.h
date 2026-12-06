@@ -378,7 +378,9 @@ typedef struct MGLDispatchTable {
     void (*GLGetBufferParameteriv)(GLcontext context, GLenum target, GLenum pname, GLint *params);
     GLvoid * (*GLMapBuffer)(GLcontext context, GLenum target, GLenum access);
     GLboolean (*GLUnmapBuffer)(GLcontext context, GLenum target);
-    /* Slots 215-231: framebuffer objects, GL_EXT_framebuffer_object, in the
+    /* Slot 215: match the released MiniGL 30.4 SDK before adding FBOs. */
+    void (*GLTexParameterf)(GLcontext context, GLenum target, GLenum pname, GLfloat param);
+    /* Slots 216-232: framebuffer objects, GL_EXT_framebuffer_object, in the
      * extension's own order. */
     GLboolean (*GLIsRenderbuffer)(GLcontext context, GLuint renderbuffer);
     void (*GLBindRenderbuffer)(GLcontext context, GLenum target, GLuint renderbuffer);
@@ -918,7 +920,7 @@ static __inline__ GLboolean MGLD_glUnmapBuffer(GLenum target)
 #undef glUnmapBufferARB
 #define glUnmapBufferARB MGLD_glUnmapBuffer
 
-/* Framebuffer objects (slots 215-231), GL_EXT_framebuffer_object names. */
+/* Framebuffer objects (slots 216-232), GL_EXT_framebuffer_object names. */
 static __inline__ GLboolean MGLD_glIsRenderbufferEXT(GLuint renderbuffer)
 {
     return MiniGLDispatch->GLIsRenderbuffer(MGLD_CTX, renderbuffer);
@@ -1259,10 +1261,17 @@ static __inline__ void MGLD_glTexImage2D(GLenum target, GLint level, GLint inter
 
 static __inline__ void MGLD_glTexParameterf(GLenum target, GLenum pname, GLfloat param)
 {
-    MiniGLDispatch->GLTexParameteri(MGLD_CTX, target, pname, (GLint)param);
+    MiniGLDispatch->GLTexParameterf(MGLD_CTX, target, pname, param);
 }
 #undef glTexParameterf
 #define glTexParameterf MGLD_glTexParameterf
+
+static __inline__ void MGLD_glTexParameterfv(GLenum target, GLenum pname, const GLfloat *params)
+{
+    MiniGLDispatch->GLTexParameterf(MGLD_CTX, target, pname, params[0]);
+}
+#undef glTexParameterfv
+#define glTexParameterfv MGLD_glTexParameterfv
 
 static __inline__ void MGLD_glTexParameteri(GLenum target, GLenum pname, GLint param)
 {

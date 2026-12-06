@@ -2,6 +2,7 @@
 #include <exec/types.h>
 #include <libraries/minigl_dispatch.h>
 #include "context_access.h"
+#include "texture_parameter.h"
 
 /* Present in backend archives but not declared by every historical header. */
 extern void MGLLockMode(GLcontext context, GLenum lockMode);
@@ -255,6 +256,7 @@ const MGLDispatchTable MiniGLDispatchTable = {
     GLGetBufferParameteriv,
     GLMapBuffer,
     GLUnmapBuffer,
+    Dispatch_GLTexParameterf,
     GLIsRenderbuffer,
     GLBindRenderbuffer,
     GLDeleteRenderbuffers,

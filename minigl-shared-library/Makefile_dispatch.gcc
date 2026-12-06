@@ -20,12 +20,13 @@ EX_CFLAGS = $(COMMON_CFLAGS) -Iinclude
 LIB_OBJS = $(OBJDIR)/minigl_library.o $(OBJDIR)/dispatch_table_pistorm3d.o $(OBJDIR)/debug_output.o $(OBJDIR)/runtime_shim.o $(OBJDIR)/math_shim.o $(OBJDIR)/pistorm3d_stubs.o $(OBJDIR)/memcmp_shim.o
 CLIENT_OBJS = $(EXOBJDIR)/minigl_base.o $(EXOBJDIR)/minigl_open.o $(EXOBJDIR)/minigl_dispatch_stub_gcc.o
 IMPORTLIB = lib/libminigl_dispatch.a
-.PHONY: all clean importlib testprograms
+.PHONY: all clean importlib testprograms check-dispatch-abi
 all: $(OUTDIR)/minigl.library
 $(OBJDIR) $(EXOBJDIR) $(OUTDIR) $(BINDIR) lib:
 	mkdir -p $@
 $(OBJDIR)/%.o: library/%.c | $(OBJDIR)
 	$(CC) $(LIB_CFLAGS) -c $< -o $@
+$(OBJDIR)/dispatch_table_pistorm3d.o: library/texture_parameter.h include/libraries/minigl_dispatch.h
 # -s AT LINK TIME, which drops the symbol table while the linker still emits a
 # complete HUNK_RELOC32. Running m68k-amigaos-strip on the RESULT instead
 # deletes those relocations and the library gurus on open, with a surviving
@@ -56,6 +57,9 @@ importlib: $(IMPORTLIB)
 $(IMPORTLIB): $(CLIENT_OBJS) | lib
 	$(AR) rcs $@ $(CLIENT_OBJS)
 	cp -f $@ lib/libminigl.a
+check-dispatch-abi: $(EXOBJDIR)/test_dispatch_abi.o
+$(EXOBJDIR)/test_dispatch_abi.o: tests/test_dispatch_abi.c $(CLIENT_HDRS) | $(EXOBJDIR)
+	$(CC) $(EX_CFLAGS) -c $< -o $@
 testprograms: importlib | $(BINDIR)
 	$(CC) $(EX_CFLAGS) examples/library_test.c $(IMPORTLIB) -o $(BINDIR)/library_test_dispatch_gcc
 	$(CC) $(EX_CFLAGS) examples/milestone_ballonly_library.c $(IMPORTLIB) -lm -o $(BINDIR)/milestone_ballonly_dispatch_gcc
