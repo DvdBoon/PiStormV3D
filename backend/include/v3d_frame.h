@@ -128,6 +128,23 @@ void v3d_frame_retire(V3DDevice* device, V3DFrame* frame);
 v3d_mem* v3d_frame_add_spill_block(V3DDevice* device, V3DFrame* frame);
 
 /*
+ * When v3d_frame_add_spill_block refuses: one block, allocated at context
+ * creation and kept until v3d_frame_end, that the binner may be handed again
+ * and again so the job runs to its end. Its tile lists are garbage, so the
+ * job's render must never run -- the caller drops the frame. Without it a
+ * refused binner waits for memory for good, and every later job times out
+ * until the Pi is power-cycled. Without one, the job's own last spill block;
+ * NULL only if neither exists and the allocation fails.
+ */
+v3d_mem* v3d_frame_sacrificial_block(V3DDevice* device);
+
+/*
+ * A refused job whose binning has finished and which is dropped, never
+ * rendered: its spill blocks go back to the pool (or are freed) at once.
+ */
+void v3d_frame_job_dropped(V3DDevice* device, V3DFrame* frame);
+
+/*
  * Retires an already-allocated block (state_buf's old backing memory after
  * v3d_cl_claim_grow reallocates it) instead of freeing it immediately: an
  * EARLIER draw call in the frame being built may already have baked an

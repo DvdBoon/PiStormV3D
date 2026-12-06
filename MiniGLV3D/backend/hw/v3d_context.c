@@ -309,6 +309,10 @@ int v3d_context_init(V3DContext* context, V3DDevice* device, v3d_u16 width, v3d_
     context->scratch_stride = 0;
 
     v3d_frame_begin(&context->frame, tilesX, tilesY);
+    /* The sacrificial spill block, while memory allows: needed exactly when
+     * an allocation is refused (v3d_wait_binning_timeout). A failure here is
+     * not fatal; the refused job's own last block serves instead. */
+    (void)v3d_frame_sacrificial_block(device);
 
     context->fixed_color = 0;
     context->zmode = 0;
