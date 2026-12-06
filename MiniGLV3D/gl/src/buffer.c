@@ -115,19 +115,28 @@ static const GLvoid *vbo_LoadSlot(GLcontext context, int slot)
 }
 
 /*
- * glInterleavedArrays sets the vertex, colour and texcoord slots from one
- * pointer at different offsets (vbo_ResolveArray recorded only the base,
- * for the vertex slot). Called after it has stored them: each slot it set
- * from the bound buffer gets its own offset; the others read no buffer.
+ * glInterleavedArrays sets the vertex, colour and texcoord slots -- and the
+ * normal slot, for the formats with a normal -- from one pointer at
+ * different offsets (vbo_ResolveArray recorded only the base, for the
+ * vertex slot). Called after it has stored them: each slot it set from the
+ * bound buffer gets its own offset; the others read no buffer. The normal
+ * slot only when the format set it (GLCS_NORMAL, which glInterleavedArrays
+ * assigns outright): otherwise it is glNormalPointer's, left alone.
  */
 void vbo_RecordInterleaved(GLcontext context)
 {
 	MGLBufferObject *b = vbo_Get(context, context->ArrayBufferBinding);
 	int slot;
 
-	for (slot = VBO_SLOT_VERTEX; slot <= VBO_SLOT_TEXCOORD; slot++)
+	for (slot = VBO_SLOT_VERTEX; slot <= VBO_SLOT_NORMAL; slot++)
 	{
-		const GLubyte *p = vbo_LoadSlot(context, slot);
+		const GLubyte *p;
+
+		if (slot == VBO_SLOT_TEXCOORD1)
+			continue;
+		if (slot == VBO_SLOT_NORMAL && !(context->ClientState & GLCS_NORMAL))
+			continue;
+		p = vbo_LoadSlot(context, slot);
 
 		if (b && p && p >= b->data && p < b->data + b->capacity)
 		{
