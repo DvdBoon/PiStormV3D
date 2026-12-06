@@ -232,8 +232,6 @@ GLuint GLGenLists(GLcontext context, GLsizei range)
 {
     GLuint first, i;
 
-    (void)context;
-
     if (range < 0)
     {
         GLFlagError(context, 1, GL_INVALID_VALUE);
@@ -244,8 +242,14 @@ GLuint GLGenLists(GLcontext context, GLsizei range)
 
     for (first = 1; ; first++)
     {
+        /* No room for the range -- past dl_Grow's 2^20 names, or the table
+         * cannot grow: 0, as GL says, and GL_OUT_OF_MEMORY, as glNewList gives
+         * for a name it cannot hold. */
         if (!dl_Grow(first + (GLuint)range))
+        {
+            GLFlagError(context, 1, GL_OUT_OF_MEMORY);
             return 0;
+        }
 
         for (i = 0; i < (GLuint)range; i++)
             if (s_list[first + i].inuse)
