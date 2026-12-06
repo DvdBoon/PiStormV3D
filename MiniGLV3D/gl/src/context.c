@@ -5499,6 +5499,34 @@ void MGLSetState(GLcontext context, const GLenum cap, const GLboolean flag)
 			break;
 		}
 
+		/* LEGAL GL 1.1 CAPABILITIES THIS DRIVER DOES NOT IMPLEMENT -- the ones
+		 * glIsEnabled answers GL_FALSE for (others.c), except GL_NORMALIZE and
+		 * GL_LINE_SMOOTH. Disabling one changes nothing: it is off, as
+		 * glIsEnabled says, so it is no error. A reset that switches
+		 * everything off must not leave GL_INVALID_ENUM behind for the next
+		 * glGetError -- GLBench's T&L set-up disables GL_TEXTURE_GEN_R, and
+		 * every T&L check then counted as not offered. Enabling one stays
+		 * GL_INVALID_ENUM: it cannot be honoured. */
+		case GL_STENCIL_TEST:
+		case GL_LINE_STIPPLE:
+		case GL_POLYGON_SMOOTH: case GL_POLYGON_STIPPLE:
+		case GL_COLOR_LOGIC_OP: case GL_INDEX_LOGIC_OP:
+		case GL_TEXTURE_1D:    case GL_AUTO_NORMAL:
+		case GL_TEXTURE_GEN_R: case GL_TEXTURE_GEN_Q:
+		case GL_CLIP_PLANE0: case GL_CLIP_PLANE1: case GL_CLIP_PLANE2:
+		case GL_CLIP_PLANE3: case GL_CLIP_PLANE4: case GL_CLIP_PLANE5:
+		case GL_MAP1_COLOR_4: case GL_MAP1_INDEX: case GL_MAP1_NORMAL:
+		case GL_MAP1_TEXTURE_COORD_1: case GL_MAP1_TEXTURE_COORD_2:
+		case GL_MAP1_TEXTURE_COORD_3: case GL_MAP1_TEXTURE_COORD_4:
+		case GL_MAP1_VERTEX_3: case GL_MAP1_VERTEX_4:
+		case GL_MAP2_COLOR_4: case GL_MAP2_INDEX: case GL_MAP2_NORMAL:
+		case GL_MAP2_TEXTURE_COORD_1: case GL_MAP2_TEXTURE_COORD_2:
+		case GL_MAP2_TEXTURE_COORD_3: case GL_MAP2_TEXTURE_COORD_4:
+		case GL_MAP2_VERTEX_3: case GL_MAP2_VERTEX_4:
+			if (flag)
+				GLFlagError(context, 1, GL_INVALID_ENUM);
+			break;
+
 		default:
 			/* A capability this driver does not implement. glGetError reports it
 			 * as GL_INVALID_ENUM; GLFlagError (gl.h) keeps an earlier error the
