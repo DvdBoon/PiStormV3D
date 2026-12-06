@@ -3156,11 +3156,13 @@ static void gl_EmitPrimitiveV3DEx(GLcontext context, int* indices, int count, UB
 	 * come straight from a buffer as the program laid it out -- positions
 	 * (3 floats), the normal of a lit draw, the s,t of a textured one. A
 	 * colour (smooth unlit, colour material), unit 1's texcoords, a real w,
-	 * a texture matrix or a smooth point need the CPU per vertex. */
+	 * a texture matrix or a smooth point need the CPU per vertex. So does a
+	 * lit GL_FLAT draw: each primitive takes its provoking vertex's lit colour
+	 * (d_FlatLit), which the shader's per-vertex lighting does not give. */
 	if (s_vbo)
 	{
 		if (use_clip_space || needs_real_w || ix != NULL || smooth_point || multitextured ||
-		    colormaterial || (!lit && smooth) || (textured && !s_vbo->tex) ||
+		    colormaterial || (!lit && smooth) || (lit && !smooth) || (textured && !s_vbo->tex) ||
 		    (lit && !s_vbo->norm) || v_TexMatrixActive(context, &texmat))
 		{
 			s_vbo->rejected = 1;
