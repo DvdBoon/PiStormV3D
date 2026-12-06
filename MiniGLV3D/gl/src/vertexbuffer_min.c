@@ -340,26 +340,49 @@ void GLLineWidth(GLcontext context, GLfloat width)
  * gl_FrameBegin calls before reusing a CL-buffer slot -- and it also
  * releases the bitmap lock the pipelined render holds between frames.
  *
- * INCOMPLETE: GL requires glFinish to complete all previously ISSUED
- * commands. This covers only the previous frame's still-in-flight pipelined
- * render; the CURRENT frame's accumulated binning list holds draws that have
- * been issued and not yet rendered, and this returns with them still pending.
- * Rendering that bin means arming force_new_pass and calling gl_FrameBegin
- * before this flush (the pass split MGLReadbackBegin uses), and it is not
- * free: every glFinish reached with geometry binned would force an extra
- * render pass. The MGLFlushPendingRender call must stay unconditional even
- * then -- gl_FrameBegin's scratch-allocation failure path returns BEFORE its
- * own flush -- and an application can depend on glFinish releasing the
- * between-frames bitmap lock (one that hands its fullscreen display to
- * another program hangs without it). */
+ * GL 1.1 section 5.5: glFinish returns once every command issued before it
+ * is complete. Waiting for the previous frame's pipelined render alone
+ * leaves the CURRENT frame's binning list -- draws issued but not rendered
+ * -- pending, and a benchmark timing its draws with glFinish times only the
+ * CPU's binning. So when the pass holds geometry, it is rendered here: the
+ * pass split MGLReadbackBegin and a mid-frame glClear use (force_new_pass,
+ * gl_FrameBegin), which renders the pass into scratch_color_mem, waits for
+ * it, and starts a pass that loads that colour and the stored depth, so
+ * drawing carries on on top and the screen never shows a half frame.
+ *
+ * It is not free: a glFinish reached with geometry binned costs an extra
+ * pass (a store and a reload of the drawable). A glFinish after the swap,
+ * the usual place, finds nothing binned and splits nothing --
+ * draw_state_configured is the "this pass holds geometry" test GLClear and
+ * tex_SyncBeforeModify use, and frame_active is needed because
+ * force_new_pass is only cleared inside gl_FrameBegin's frame_active branch
+ * (armed with no frame open it would split at the next draw instead).
+ *
+ * The MGLFlushPendingRender call stays unconditional: gl_FrameBegin's
+ * scratch-allocation failure path returns BEFORE its own flush (the pass
+ * then stays unrendered, as before), and an application can depend on
+ * glFinish releasing the between-frames bitmap lock (one that hands its
+ * fullscreen display to another program hangs without it). */
 void GLFinish(GLcontext context)
 {
 	extern void MGLFlushPendingRender(GLcontext context);
 	extern void gl_FrameEndFBO(GLcontext context);   /* context.c */
+	extern void gl_FrameBegin(GLcontext context);
+	V3DContext *backend = &context->backend;
 
 	/* A framebuffer object's job is rendered and waited for: it is not on
 	 * screen, so finishing it costs no extra pass of the window's. */
 	gl_FrameEndFBO(context);
+
+	/* The window's open frame: its draws so far are rendered by splitting the
+	 * pass, as glReadPixels does (see the comment above). After
+	 * gl_FrameEndFBO an object's job is no longer open, so this is the
+	 * window's frame or nothing. */
+	if (backend->frame_active && backend->draw_state_configured && !context->JobFBO)
+	{
+		backend->force_new_pass = TRUE;
+		gl_FrameBegin(context);
+	}
 	MGLFlushPendingRender(context);
 }
 
