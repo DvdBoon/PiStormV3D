@@ -248,6 +248,12 @@ static void Stub_GLTexEnvfv(GLcontext context, GLenum target, GLenum pname, cons
 static void Stub_GLNormal3fv(GLcontext context, GLfloat *n) { (void)context; (void)n; stub_call("GLNormal3fv"); }
 
 
+static void Stub_GLTexParameterf(GLcontext context, GLenum target, GLenum pname, GLfloat param)
+{
+    (void)context; (void)target; (void)pname; (void)param;
+    stub_call("GLTexParameterf");
+}
+
 const MGLDispatchTable MiniGLDispatchTable = {
     MINIGL_DISPATCH_ABI_VERSION,
     (ULONG)sizeof(MGLDispatchTable),
@@ -472,4 +478,5 @@ const MGLDispatchTable MiniGLDispatchTable = {
     Stub_GLColorMaterial,
     Stub_GLTexEnvfv,
     Stub_GLNormal3fv,
+    .GLTexParameterf = Stub_GLTexParameterf,
 };
