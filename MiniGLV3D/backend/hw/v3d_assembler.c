@@ -1679,7 +1679,7 @@ static const char* g_fragment_shader_untextured_fog_assembly[] = {
     "nop ; nop ; ldunifrf.rf9",  // rf9  = base blue  (uniform 2)
     "nop ; nop ; ldunifrf.rf10", // rf10 = alpha (uniform 3) -- never fogged
     /* Unified fog factor: all three GL modes from uniforms.
-     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf0 = eye distance
+     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf1 = eye distance (the block above)
      * LINEAR sets M=1 with A,B from start/end; EXP sets C=-d*log2(e); EXP2
      * sets D=-d*d*log2(e). Same constants MESA precomputes in
      * st_nir_lower_fog.c. One sequence serves every mode, so a mode change
@@ -1688,13 +1688,24 @@ static const char* g_fragment_shader_untextured_fog_assembly[] = {
      *
      * Only rf3/rf4/rf5 are needed: each uniform is consumed as it arrives and
      * the colour lerp runs one channel at a time. */
+    /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
+     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+    "nop ; nop ; ldunif",                  // U0
+    "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
+    "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
+    "fadd rf1, rf1, r0 ; nop",
+    "fadd rf1, rf1, r5 ; nop",             // the eye distance
+    "fsub r0, r0, r0 ; nop",              // 0 (it holds U1*Z, finite)
+    "fsub r0, r0, rf1 ; nop",
+    "fmax rf1, rf1, r0 ; nop",             // |c|: GL's distance, as Mesa's EYE_PLANE_ABSOLUTE
     "nop ; nop ; ldunifrf.rf3",             // A
     "nop ; nop ; ldunifrf.rf4",             // B
-    "nop ; fmul rf4, rf4, rf0",
+    "nop ; fmul rf4, rf4, rf1",
     "fadd rf3, rf3, rf4 ; nop ; ldunifrf.rf4",             // linear factor
-    "nop ; fmul rf4, rf4, rf0 ; ldunifrf.rf5",
-    "nop ; fmul rf5, rf5, rf0",
-    "nop ; fmul rf5, rf5, rf0",
+    "nop ; fmul rf4, rf4, rf1 ; ldunifrf.rf5",
+    "nop ; fmul rf5, rf5, rf1",
+    "nop ; fmul rf5, rf5, rf1",
     "fadd rf4, rf4, rf5 ; nop",             // C*c + D*c*c
     "or exp, rf4, rf4 ; nop",               // SFU: r4 = 2^x
     "nop ; nop",                            // SFU latency
@@ -3835,7 +3846,7 @@ static const char* g_fragment_shader_textured_fog_assembly[] = {
      * reaches the blend unit unchanged.
      *
      * The stream for this family is
-     *   [TMU][TMU][r][g][b][a][fog A][fog B][fog C][fog D][fog M][fog r][fog g]
+     *   [TMU][TMU][r][g][b][a][U0][U1][U2][fog A][fog B][fog C][fog D][fog M][fog r][fog g]
      *   [fog b]  (+ [alpha_ref][TLB cfg] for the alphatest variants) */
     "nop ; nop ; ldunifrf.rf20",
     "nop ; nop ; ldunifrf.rf21",
@@ -3843,10 +3854,21 @@ static const char* g_fragment_shader_textured_fog_assembly[] = {
     "nop ; fmul rf7, rf4.l, rf20 ; ldunifrf.rf23",
     "nop ; fmul rf8, rf4.h, rf21",  // rf8  = green * glColor
     "nop ; fmul rf9, rf3.l, rf22",  // rf9  = red   * glColor
+    /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
+     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+    "nop ; nop ; ldunif",                  // U0
+    "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
+    "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
+    "fadd rf1, rf1, r0 ; nop",
+    "fadd rf1, rf1, r5 ; nop",             // the eye distance
+    "fsub r0, r0, r0 ; nop",              // 0 (it holds U1*Z, finite)
+    "fsub r0, r0, rf1 ; nop",
+    "fmax rf1, rf1, r0 ; nop",             // |c|: GL's distance, as Mesa's EYE_PLANE_ABSOLUTE
     "nop ; fmul rf10, rf3.h, rf23 ; ldunifrf.rf11", // rf10 = alpha * glColor
 
     /* Unified fog factor: all three GL modes from uniforms.
-     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf0 = eye distance
+     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf1 = eye distance (the block above)
      * LINEAR sets M=1 with A,B from start/end; EXP sets C=-d*log2(e); EXP2
      * sets D=-d*d*log2(e). Same constants MESA precomputes in
      * st_nir_lower_fog.c. One sequence serves every mode, so a mode change
@@ -3856,11 +3878,11 @@ static const char* g_fragment_shader_textured_fog_assembly[] = {
      * Only rf11/rf12/rf13 are needed: each uniform is consumed as it arrives and
      * the colour lerp runs one channel at a time. */
     "nop ; nop ; ldunifrf.rf12",             // B
-    "nop ; fmul rf12, rf12, rf0",
+    "nop ; fmul rf12, rf12, rf1",
     "fadd rf11, rf11, rf12 ; nop ; ldunifrf.rf12",             // linear factor
-    "nop ; fmul rf12, rf12, rf0 ; ldunifrf.rf13",
-    "nop ; fmul rf13, rf13, rf0",
-    "nop ; fmul rf13, rf13, rf0",
+    "nop ; fmul rf12, rf12, rf1 ; ldunifrf.rf13",
+    "nop ; fmul rf13, rf13, rf1",
+    "nop ; fmul rf13, rf13, rf1",
     "fadd rf12, rf12, rf13 ; nop",             // C*c + D*c*c
     "or exp, rf12, rf12 ; nop",               // SFU: r4 = 2^x
     "nop ; nop",                            // SFU latency
@@ -4564,7 +4586,7 @@ static const char* g_fragment_shader_untextured_fog_alphatest_assembly[] = {
     "nop ; nop ; ldunifrf.rf9",  // rf9  = base blue  (uniform 2)
     "nop ; nop ; ldunifrf.rf10", // rf10 = alpha (uniform 3) -- never fogged
     /* Unified fog factor: all three GL modes from uniforms.
-     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf0 = eye distance
+     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf1 = eye distance (the block above)
      * LINEAR sets M=1 with A,B from start/end; EXP sets C=-d*log2(e); EXP2
      * sets D=-d*d*log2(e). Same constants MESA precomputes in
      * st_nir_lower_fog.c. One sequence serves every mode, so a mode change
@@ -4573,13 +4595,24 @@ static const char* g_fragment_shader_untextured_fog_alphatest_assembly[] = {
      *
      * Only rf3/rf4/rf5 are needed: each uniform is consumed as it arrives and
      * the colour lerp runs one channel at a time. */
+    /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
+     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+    "nop ; nop ; ldunif",                  // U0
+    "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
+    "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
+    "fadd rf1, rf1, r0 ; nop",
+    "fadd rf1, rf1, r5 ; nop",             // the eye distance
+    "fsub r0, r0, r0 ; nop",              // 0 (it holds U1*Z, finite)
+    "fsub r0, r0, rf1 ; nop",
+    "fmax rf1, rf1, r0 ; nop",             // |c|: GL's distance, as Mesa's EYE_PLANE_ABSOLUTE
     "nop ; nop ; ldunifrf.rf3",             // A
     "nop ; nop ; ldunifrf.rf4",             // B
-    "nop ; fmul rf4, rf4, rf0",
+    "nop ; fmul rf4, rf4, rf1",
     "fadd rf3, rf3, rf4 ; nop ; ldunifrf.rf4",             // linear factor
-    "nop ; fmul rf4, rf4, rf0 ; ldunifrf.rf5",
-    "nop ; fmul rf5, rf5, rf0",
-    "nop ; fmul rf5, rf5, rf0",
+    "nop ; fmul rf4, rf4, rf1 ; ldunifrf.rf5",
+    "nop ; fmul rf5, rf5, rf1",
+    "nop ; fmul rf5, rf5, rf1",
     "fadd rf4, rf4, rf5 ; nop",             // C*c + D*c*c
     "or exp, rf4, rf4 ; nop",               // SFU: r4 = 2^x
     "nop ; nop",                            // SFU latency
@@ -4652,10 +4685,21 @@ static const char* g_fragment_shader_textured_fog_alphatest_assembly[] = {
     "nop ; fmul rf7, rf4.l, rf5 ; ldunifrf.rf5",
     "nop ; fmul rf8, rf4.h, rf5 ; ldunifrf.rf5",
     "nop ; fmul rf9, rf3.l, rf5 ; ldunifrf.rf5",
+    /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
+     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+    "nop ; nop ; ldunif",                  // U0
+    "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
+    "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
+    "fadd rf1, rf1, r0 ; nop",
+    "fadd rf1, rf1, r5 ; nop",             // the eye distance
+    "fsub r0, r0, r0 ; nop",              // 0 (it holds U1*Z, finite)
+    "fsub r0, r0, rf1 ; nop",
+    "fmax rf1, rf1, r0 ; nop",             // |c|: GL's distance, as Mesa's EYE_PLANE_ABSOLUTE
     "nop ; fmul rf10, rf3.h, rf5 ; ldunifrf.rf11",
 
     /* Unified fog factor: all three GL modes from uniforms.
-     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf0 = eye distance
+     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf1 = eye distance (the block above)
      * LINEAR sets M=1 with A,B from start/end; EXP sets C=-d*log2(e); EXP2
      * sets D=-d*d*log2(e). Same constants MESA precomputes in
      * st_nir_lower_fog.c. One sequence serves every mode, so a mode change
@@ -4665,11 +4709,11 @@ static const char* g_fragment_shader_textured_fog_alphatest_assembly[] = {
      * Only rf11/rf12/rf13 are needed: each uniform is consumed as it arrives and
      * the colour lerp runs one channel at a time. */
     "nop ; nop ; ldunifrf.rf12",             // B
-    "nop ; fmul rf12, rf12, rf0",
+    "nop ; fmul rf12, rf12, rf1",
     "fadd rf11, rf11, rf12 ; nop ; ldunifrf.rf12",             // linear factor
-    "nop ; fmul rf12, rf12, rf0 ; ldunifrf.rf13",
-    "nop ; fmul rf13, rf13, rf0",
-    "nop ; fmul rf13, rf13, rf0",
+    "nop ; fmul rf12, rf12, rf1 ; ldunifrf.rf13",
+    "nop ; fmul rf13, rf13, rf1",
+    "nop ; fmul rf13, rf13, rf1",
     "fadd rf12, rf12, rf13 ; nop",             // C*c + D*c*c
     "or exp, rf12, rf12 ; nop",               // SFU: r4 = 2^x
     "nop ; nop",                            // SFU latency
@@ -4723,7 +4767,7 @@ static const char* g_fragment_shader_untextured_fog_alphatest_greater_assembly[]
     "nop ; nop ; ldunifrf.rf9",  // rf9  = base blue  (uniform 2)
     "nop ; nop ; ldunifrf.rf10", // rf10 = alpha (uniform 3) -- never fogged
     /* Unified fog factor: all three GL modes from uniforms.
-     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf0 = eye distance
+     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf1 = eye distance (the block above)
      * LINEAR sets M=1 with A,B from start/end; EXP sets C=-d*log2(e); EXP2
      * sets D=-d*d*log2(e). Same constants MESA precomputes in
      * st_nir_lower_fog.c. One sequence serves every mode, so a mode change
@@ -4732,13 +4776,24 @@ static const char* g_fragment_shader_untextured_fog_alphatest_greater_assembly[]
      *
      * Only rf3/rf4/rf5 are needed: each uniform is consumed as it arrives and
      * the colour lerp runs one channel at a time. */
+    /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
+     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+    "nop ; nop ; ldunif",                  // U0
+    "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
+    "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
+    "fadd rf1, rf1, r0 ; nop",
+    "fadd rf1, rf1, r5 ; nop",             // the eye distance
+    "fsub r0, r0, r0 ; nop",              // 0 (it holds U1*Z, finite)
+    "fsub r0, r0, rf1 ; nop",
+    "fmax rf1, rf1, r0 ; nop",             // |c|: GL's distance, as Mesa's EYE_PLANE_ABSOLUTE
     "nop ; nop ; ldunifrf.rf3",             // A
     "nop ; nop ; ldunifrf.rf4",             // B
-    "nop ; fmul rf4, rf4, rf0",
+    "nop ; fmul rf4, rf4, rf1",
     "fadd rf3, rf3, rf4 ; nop ; ldunifrf.rf4",             // linear factor
-    "nop ; fmul rf4, rf4, rf0 ; ldunifrf.rf5",
-    "nop ; fmul rf5, rf5, rf0",
-    "nop ; fmul rf5, rf5, rf0",
+    "nop ; fmul rf4, rf4, rf1 ; ldunifrf.rf5",
+    "nop ; fmul rf5, rf5, rf1",
+    "nop ; fmul rf5, rf5, rf1",
     "fadd rf4, rf4, rf5 ; nop",             // C*c + D*c*c
     "or exp, rf4, rf4 ; nop",               // SFU: r4 = 2^x
     "nop ; nop",                            // SFU latency
@@ -4811,10 +4866,21 @@ static const char* g_fragment_shader_textured_fog_alphatest_greater_assembly[] =
     "nop ; fmul rf7, rf4.l, rf5 ; ldunifrf.rf5",
     "nop ; fmul rf8, rf4.h, rf5 ; ldunifrf.rf5",
     "nop ; fmul rf9, rf3.l, rf5 ; ldunifrf.rf5",
+    /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
+     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+    "nop ; nop ; ldunif",                  // U0
+    "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
+    "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
+    "fadd rf1, rf1, r0 ; nop",
+    "fadd rf1, rf1, r5 ; nop",             // the eye distance
+    "fsub r0, r0, r0 ; nop",              // 0 (it holds U1*Z, finite)
+    "fsub r0, r0, rf1 ; nop",
+    "fmax rf1, rf1, r0 ; nop",             // |c|: GL's distance, as Mesa's EYE_PLANE_ABSOLUTE
     "nop ; fmul rf10, rf3.h, rf5 ; ldunifrf.rf11",
 
     /* Unified fog factor: all three GL modes from uniforms.
-     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf0 = eye distance
+     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf1 = eye distance (the block above)
      * LINEAR sets M=1 with A,B from start/end; EXP sets C=-d*log2(e); EXP2
      * sets D=-d*d*log2(e). Same constants MESA precomputes in
      * st_nir_lower_fog.c. One sequence serves every mode, so a mode change
@@ -4824,11 +4890,11 @@ static const char* g_fragment_shader_textured_fog_alphatest_greater_assembly[] =
      * Only rf11/rf12/rf13 are needed: each uniform is consumed as it arrives and
      * the colour lerp runs one channel at a time. */
     "nop ; nop ; ldunifrf.rf12",             // B
-    "nop ; fmul rf12, rf12, rf0",
+    "nop ; fmul rf12, rf12, rf1",
     "fadd rf11, rf11, rf12 ; nop ; ldunifrf.rf12",             // linear factor
-    "nop ; fmul rf12, rf12, rf0 ; ldunifrf.rf13",
-    "nop ; fmul rf13, rf13, rf0",
-    "nop ; fmul rf13, rf13, rf0",
+    "nop ; fmul rf12, rf12, rf1 ; ldunifrf.rf13",
+    "nop ; fmul rf13, rf13, rf1",
+    "nop ; fmul rf13, rf13, rf1",
     "fadd rf12, rf12, rf13 ; nop",             // C*c + D*c*c
     "or exp, rf12, rf12 ; nop",               // SFU: r4 = 2^x
     "nop ; nop",                            // SFU latency
@@ -4882,7 +4948,7 @@ static const char* g_fragment_shader_untextured_fog_alphatest_less_assembly[] = 
     "nop ; nop ; ldunifrf.rf9",  // rf9  = base blue  (uniform 2)
     "nop ; nop ; ldunifrf.rf10", // rf10 = alpha (uniform 3) -- never fogged
     /* Unified fog factor: all three GL modes from uniforms.
-     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf0 = eye distance
+     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf1 = eye distance (the block above)
      * LINEAR sets M=1 with A,B from start/end; EXP sets C=-d*log2(e); EXP2
      * sets D=-d*d*log2(e). Same constants MESA precomputes in
      * st_nir_lower_fog.c. One sequence serves every mode, so a mode change
@@ -4891,13 +4957,24 @@ static const char* g_fragment_shader_untextured_fog_alphatest_less_assembly[] = 
      *
      * Only rf3/rf4/rf5 are needed: each uniform is consumed as it arrives and
      * the colour lerp runs one channel at a time. */
+    /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
+     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+    "nop ; nop ; ldunif",                  // U0
+    "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
+    "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
+    "fadd rf1, rf1, r0 ; nop",
+    "fadd rf1, rf1, r5 ; nop",             // the eye distance
+    "fsub r0, r0, r0 ; nop",              // 0 (it holds U1*Z, finite)
+    "fsub r0, r0, rf1 ; nop",
+    "fmax rf1, rf1, r0 ; nop",             // |c|: GL's distance, as Mesa's EYE_PLANE_ABSOLUTE
     "nop ; nop ; ldunifrf.rf3",             // A
     "nop ; nop ; ldunifrf.rf4",             // B
-    "nop ; fmul rf4, rf4, rf0",
+    "nop ; fmul rf4, rf4, rf1",
     "fadd rf3, rf3, rf4 ; nop ; ldunifrf.rf4",             // linear factor
-    "nop ; fmul rf4, rf4, rf0 ; ldunifrf.rf5",
-    "nop ; fmul rf5, rf5, rf0",
-    "nop ; fmul rf5, rf5, rf0",
+    "nop ; fmul rf4, rf4, rf1 ; ldunifrf.rf5",
+    "nop ; fmul rf5, rf5, rf1",
+    "nop ; fmul rf5, rf5, rf1",
     "fadd rf4, rf4, rf5 ; nop",             // C*c + D*c*c
     "or exp, rf4, rf4 ; nop",               // SFU: r4 = 2^x
     "nop ; nop",                            // SFU latency
@@ -4970,10 +5047,21 @@ static const char* g_fragment_shader_textured_fog_alphatest_less_assembly[] = {
     "nop ; fmul rf7, rf4.l, rf5 ; ldunifrf.rf5",
     "nop ; fmul rf8, rf4.h, rf5 ; ldunifrf.rf5",
     "nop ; fmul rf9, rf3.l, rf5 ; ldunifrf.rf5",
+    /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
+     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+    "nop ; nop ; ldunif",                  // U0
+    "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
+    "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
+    "fadd rf1, rf1, r0 ; nop",
+    "fadd rf1, rf1, r5 ; nop",             // the eye distance
+    "fsub r0, r0, r0 ; nop",              // 0 (it holds U1*Z, finite)
+    "fsub r0, r0, rf1 ; nop",
+    "fmax rf1, rf1, r0 ; nop",             // |c|: GL's distance, as Mesa's EYE_PLANE_ABSOLUTE
     "nop ; fmul rf10, rf3.h, rf5 ; ldunifrf.rf11",
 
     /* Unified fog factor: all three GL modes from uniforms.
-     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf0 = eye distance
+     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf1 = eye distance (the block above)
      * LINEAR sets M=1 with A,B from start/end; EXP sets C=-d*log2(e); EXP2
      * sets D=-d*d*log2(e). Same constants MESA precomputes in
      * st_nir_lower_fog.c. One sequence serves every mode, so a mode change
@@ -4983,11 +5071,11 @@ static const char* g_fragment_shader_textured_fog_alphatest_less_assembly[] = {
      * Only rf11/rf12/rf13 are needed: each uniform is consumed as it arrives and
      * the colour lerp runs one channel at a time. */
     "nop ; nop ; ldunifrf.rf12",             // B
-    "nop ; fmul rf12, rf12, rf0",
+    "nop ; fmul rf12, rf12, rf1",
     "fadd rf11, rf11, rf12 ; nop ; ldunifrf.rf12",             // linear factor
-    "nop ; fmul rf12, rf12, rf0 ; ldunifrf.rf13",
-    "nop ; fmul rf13, rf13, rf0",
-    "nop ; fmul rf13, rf13, rf0",
+    "nop ; fmul rf12, rf12, rf1 ; ldunifrf.rf13",
+    "nop ; fmul rf13, rf13, rf1",
+    "nop ; fmul rf13, rf13, rf1",
     "fadd rf12, rf12, rf13 ; nop",             // C*c + D*c*c
     "or exp, rf12, rf12 ; nop",               // SFU: r4 = 2^x
     "nop ; nop",                            // SFU latency
@@ -5041,7 +5129,7 @@ static const char* g_fragment_shader_untextured_fog_alphatest_equal_assembly[] =
     "nop ; nop ; ldunifrf.rf9",  // rf9  = base blue  (uniform 2)
     "nop ; nop ; ldunifrf.rf10", // rf10 = alpha (uniform 3) -- never fogged
     /* Unified fog factor: all three GL modes from uniforms.
-     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf0 = eye distance
+     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf1 = eye distance (the block above)
      * LINEAR sets M=1 with A,B from start/end; EXP sets C=-d*log2(e); EXP2
      * sets D=-d*d*log2(e). Same constants MESA precomputes in
      * st_nir_lower_fog.c. One sequence serves every mode, so a mode change
@@ -5050,13 +5138,24 @@ static const char* g_fragment_shader_untextured_fog_alphatest_equal_assembly[] =
      *
      * Only rf3/rf4/rf5 are needed: each uniform is consumed as it arrives and
      * the colour lerp runs one channel at a time. */
+    /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
+     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+    "nop ; nop ; ldunif",                  // U0
+    "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
+    "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
+    "fadd rf1, rf1, r0 ; nop",
+    "fadd rf1, rf1, r5 ; nop",             // the eye distance
+    "fsub r0, r0, r0 ; nop",              // 0 (it holds U1*Z, finite)
+    "fsub r0, r0, rf1 ; nop",
+    "fmax rf1, rf1, r0 ; nop",             // |c|: GL's distance, as Mesa's EYE_PLANE_ABSOLUTE
     "nop ; nop ; ldunifrf.rf3",             // A
     "nop ; nop ; ldunifrf.rf4",             // B
-    "nop ; fmul rf4, rf4, rf0",
+    "nop ; fmul rf4, rf4, rf1",
     "fadd rf3, rf3, rf4 ; nop ; ldunifrf.rf4",             // linear factor
-    "nop ; fmul rf4, rf4, rf0 ; ldunifrf.rf5",
-    "nop ; fmul rf5, rf5, rf0",
-    "nop ; fmul rf5, rf5, rf0",
+    "nop ; fmul rf4, rf4, rf1 ; ldunifrf.rf5",
+    "nop ; fmul rf5, rf5, rf1",
+    "nop ; fmul rf5, rf5, rf1",
     "fadd rf4, rf4, rf5 ; nop",             // C*c + D*c*c
     "or exp, rf4, rf4 ; nop",               // SFU: r4 = 2^x
     "nop ; nop",                            // SFU latency
@@ -5129,10 +5228,21 @@ static const char* g_fragment_shader_textured_fog_alphatest_equal_assembly[] = {
     "nop ; fmul rf7, rf4.l, rf5 ; ldunifrf.rf5",
     "nop ; fmul rf8, rf4.h, rf5 ; ldunifrf.rf5",
     "nop ; fmul rf9, rf3.l, rf5 ; ldunifrf.rf5",
+    /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
+     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+    "nop ; nop ; ldunif",                  // U0
+    "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
+    "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
+    "fadd rf1, rf1, r0 ; nop",
+    "fadd rf1, rf1, r5 ; nop",             // the eye distance
+    "fsub r0, r0, r0 ; nop",              // 0 (it holds U1*Z, finite)
+    "fsub r0, r0, rf1 ; nop",
+    "fmax rf1, rf1, r0 ; nop",             // |c|: GL's distance, as Mesa's EYE_PLANE_ABSOLUTE
     "nop ; fmul rf10, rf3.h, rf5 ; ldunifrf.rf11",
 
     /* Unified fog factor: all three GL modes from uniforms.
-     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf0 = eye distance
+     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf1 = eye distance (the block above)
      * LINEAR sets M=1 with A,B from start/end; EXP sets C=-d*log2(e); EXP2
      * sets D=-d*d*log2(e). Same constants MESA precomputes in
      * st_nir_lower_fog.c. One sequence serves every mode, so a mode change
@@ -5142,11 +5252,11 @@ static const char* g_fragment_shader_textured_fog_alphatest_equal_assembly[] = {
      * Only rf11/rf12/rf13 are needed: each uniform is consumed as it arrives and
      * the colour lerp runs one channel at a time. */
     "nop ; nop ; ldunifrf.rf12",             // B
-    "nop ; fmul rf12, rf12, rf0",
+    "nop ; fmul rf12, rf12, rf1",
     "fadd rf11, rf11, rf12 ; nop ; ldunifrf.rf12",             // linear factor
-    "nop ; fmul rf12, rf12, rf0 ; ldunifrf.rf13",
-    "nop ; fmul rf13, rf13, rf0",
-    "nop ; fmul rf13, rf13, rf0",
+    "nop ; fmul rf12, rf12, rf1 ; ldunifrf.rf13",
+    "nop ; fmul rf13, rf13, rf1",
+    "nop ; fmul rf13, rf13, rf1",
     "fadd rf12, rf12, rf13 ; nop",             // C*c + D*c*c
     "or exp, rf12, rf12 ; nop",               // SFU: r4 = 2^x
     "nop ; nop",                            // SFU latency
@@ -5200,7 +5310,7 @@ static const char* g_fragment_shader_untextured_fog_alphatest_lequal_assembly[] 
     "nop ; nop ; ldunifrf.rf9",  // rf9  = base blue  (uniform 2)
     "nop ; nop ; ldunifrf.rf10", // rf10 = alpha (uniform 3) -- never fogged
     /* Unified fog factor: all three GL modes from uniforms.
-     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf0 = eye distance
+     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf1 = eye distance (the block above)
      * LINEAR sets M=1 with A,B from start/end; EXP sets C=-d*log2(e); EXP2
      * sets D=-d*d*log2(e). Same constants MESA precomputes in
      * st_nir_lower_fog.c. One sequence serves every mode, so a mode change
@@ -5209,13 +5319,24 @@ static const char* g_fragment_shader_untextured_fog_alphatest_lequal_assembly[] 
      *
      * Only rf3/rf4/rf5 are needed: each uniform is consumed as it arrives and
      * the colour lerp runs one channel at a time. */
+    /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
+     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+    "nop ; nop ; ldunif",                  // U0
+    "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
+    "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
+    "fadd rf1, rf1, r0 ; nop",
+    "fadd rf1, rf1, r5 ; nop",             // the eye distance
+    "fsub r0, r0, r0 ; nop",              // 0 (it holds U1*Z, finite)
+    "fsub r0, r0, rf1 ; nop",
+    "fmax rf1, rf1, r0 ; nop",             // |c|: GL's distance, as Mesa's EYE_PLANE_ABSOLUTE
     "nop ; nop ; ldunifrf.rf3",             // A
     "nop ; nop ; ldunifrf.rf4",             // B
-    "nop ; fmul rf4, rf4, rf0",
+    "nop ; fmul rf4, rf4, rf1",
     "fadd rf3, rf3, rf4 ; nop ; ldunifrf.rf4",             // linear factor
-    "nop ; fmul rf4, rf4, rf0 ; ldunifrf.rf5",
-    "nop ; fmul rf5, rf5, rf0",
-    "nop ; fmul rf5, rf5, rf0",
+    "nop ; fmul rf4, rf4, rf1 ; ldunifrf.rf5",
+    "nop ; fmul rf5, rf5, rf1",
+    "nop ; fmul rf5, rf5, rf1",
     "fadd rf4, rf4, rf5 ; nop",             // C*c + D*c*c
     "or exp, rf4, rf4 ; nop",               // SFU: r4 = 2^x
     "nop ; nop",                            // SFU latency
@@ -5288,10 +5409,21 @@ static const char* g_fragment_shader_textured_fog_alphatest_lequal_assembly[] = 
     "nop ; fmul rf7, rf4.l, rf5 ; ldunifrf.rf5",
     "nop ; fmul rf8, rf4.h, rf5 ; ldunifrf.rf5",
     "nop ; fmul rf9, rf3.l, rf5 ; ldunifrf.rf5",
+    /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
+     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+    "nop ; nop ; ldunif",                  // U0
+    "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
+    "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
+    "fadd rf1, rf1, r0 ; nop",
+    "fadd rf1, rf1, r5 ; nop",             // the eye distance
+    "fsub r0, r0, r0 ; nop",              // 0 (it holds U1*Z, finite)
+    "fsub r0, r0, rf1 ; nop",
+    "fmax rf1, rf1, r0 ; nop",             // |c|: GL's distance, as Mesa's EYE_PLANE_ABSOLUTE
     "nop ; fmul rf10, rf3.h, rf5 ; ldunifrf.rf11",
 
     /* Unified fog factor: all three GL modes from uniforms.
-     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf0 = eye distance
+     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf1 = eye distance (the block above)
      * LINEAR sets M=1 with A,B from start/end; EXP sets C=-d*log2(e); EXP2
      * sets D=-d*d*log2(e). Same constants MESA precomputes in
      * st_nir_lower_fog.c. One sequence serves every mode, so a mode change
@@ -5301,11 +5433,11 @@ static const char* g_fragment_shader_textured_fog_alphatest_lequal_assembly[] = 
      * Only rf11/rf12/rf13 are needed: each uniform is consumed as it arrives and
      * the colour lerp runs one channel at a time. */
     "nop ; nop ; ldunifrf.rf12",             // B
-    "nop ; fmul rf12, rf12, rf0",
+    "nop ; fmul rf12, rf12, rf1",
     "fadd rf11, rf11, rf12 ; nop ; ldunifrf.rf12",             // linear factor
-    "nop ; fmul rf12, rf12, rf0 ; ldunifrf.rf13",
-    "nop ; fmul rf13, rf13, rf0",
-    "nop ; fmul rf13, rf13, rf0",
+    "nop ; fmul rf12, rf12, rf1 ; ldunifrf.rf13",
+    "nop ; fmul rf13, rf13, rf1",
+    "nop ; fmul rf13, rf13, rf1",
     "fadd rf12, rf12, rf13 ; nop",             // C*c + D*c*c
     "or exp, rf12, rf12 ; nop",               // SFU: r4 = 2^x
     "nop ; nop",                            // SFU latency
@@ -5359,7 +5491,7 @@ static const char* g_fragment_shader_untextured_fog_alphatest_notequal_assembly[
     "nop ; nop ; ldunifrf.rf9",  // rf9  = base blue  (uniform 2)
     "nop ; nop ; ldunifrf.rf10", // rf10 = alpha (uniform 3) -- never fogged
     /* Unified fog factor: all three GL modes from uniforms.
-     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf0 = eye distance
+     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf1 = eye distance (the block above)
      * LINEAR sets M=1 with A,B from start/end; EXP sets C=-d*log2(e); EXP2
      * sets D=-d*d*log2(e). Same constants MESA precomputes in
      * st_nir_lower_fog.c. One sequence serves every mode, so a mode change
@@ -5368,13 +5500,24 @@ static const char* g_fragment_shader_untextured_fog_alphatest_notequal_assembly[
      *
      * Only rf3/rf4/rf5 are needed: each uniform is consumed as it arrives and
      * the colour lerp runs one channel at a time. */
+    /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
+     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+    "nop ; nop ; ldunif",                  // U0
+    "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
+    "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
+    "fadd rf1, rf1, r0 ; nop",
+    "fadd rf1, rf1, r5 ; nop",             // the eye distance
+    "fsub r0, r0, r0 ; nop",              // 0 (it holds U1*Z, finite)
+    "fsub r0, r0, rf1 ; nop",
+    "fmax rf1, rf1, r0 ; nop",             // |c|: GL's distance, as Mesa's EYE_PLANE_ABSOLUTE
     "nop ; nop ; ldunifrf.rf3",             // A
     "nop ; nop ; ldunifrf.rf4",             // B
-    "nop ; fmul rf4, rf4, rf0",
+    "nop ; fmul rf4, rf4, rf1",
     "fadd rf3, rf3, rf4 ; nop ; ldunifrf.rf4",             // linear factor
-    "nop ; fmul rf4, rf4, rf0 ; ldunifrf.rf5",
-    "nop ; fmul rf5, rf5, rf0",
-    "nop ; fmul rf5, rf5, rf0",
+    "nop ; fmul rf4, rf4, rf1 ; ldunifrf.rf5",
+    "nop ; fmul rf5, rf5, rf1",
+    "nop ; fmul rf5, rf5, rf1",
     "fadd rf4, rf4, rf5 ; nop",             // C*c + D*c*c
     "or exp, rf4, rf4 ; nop",               // SFU: r4 = 2^x
     "nop ; nop",                            // SFU latency
@@ -5447,10 +5590,21 @@ static const char* g_fragment_shader_textured_fog_alphatest_notequal_assembly[] 
     "nop ; fmul rf7, rf4.l, rf5 ; ldunifrf.rf5",
     "nop ; fmul rf8, rf4.h, rf5 ; ldunifrf.rf5",
     "nop ; fmul rf9, rf3.l, rf5 ; ldunifrf.rf5",
+    /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
+     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+    "nop ; nop ; ldunif",                  // U0
+    "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
+    "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
+    "fadd rf1, rf1, r0 ; nop",
+    "fadd rf1, rf1, r5 ; nop",             // the eye distance
+    "fsub r0, r0, r0 ; nop",              // 0 (it holds U1*Z, finite)
+    "fsub r0, r0, rf1 ; nop",
+    "fmax rf1, rf1, r0 ; nop",             // |c|: GL's distance, as Mesa's EYE_PLANE_ABSOLUTE
     "nop ; fmul rf10, rf3.h, rf5 ; ldunifrf.rf11",
 
     /* Unified fog factor: all three GL modes from uniforms.
-     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf0 = eye distance
+     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf1 = eye distance (the block above)
      * LINEAR sets M=1 with A,B from start/end; EXP sets C=-d*log2(e); EXP2
      * sets D=-d*d*log2(e). Same constants MESA precomputes in
      * st_nir_lower_fog.c. One sequence serves every mode, so a mode change
@@ -5460,11 +5614,11 @@ static const char* g_fragment_shader_textured_fog_alphatest_notequal_assembly[] 
      * Only rf11/rf12/rf13 are needed: each uniform is consumed as it arrives and
      * the colour lerp runs one channel at a time. */
     "nop ; nop ; ldunifrf.rf12",             // B
-    "nop ; fmul rf12, rf12, rf0",
+    "nop ; fmul rf12, rf12, rf1",
     "fadd rf11, rf11, rf12 ; nop ; ldunifrf.rf12",             // linear factor
-    "nop ; fmul rf12, rf12, rf0 ; ldunifrf.rf13",
-    "nop ; fmul rf13, rf13, rf0",
-    "nop ; fmul rf13, rf13, rf0",
+    "nop ; fmul rf12, rf12, rf1 ; ldunifrf.rf13",
+    "nop ; fmul rf13, rf13, rf1",
+    "nop ; fmul rf13, rf13, rf1",
     "fadd rf12, rf12, rf13 ; nop",             // C*c + D*c*c
     "or exp, rf12, rf12 ; nop",               // SFU: r4 = 2^x
     "nop ; nop",                            // SFU latency
@@ -5518,7 +5672,7 @@ static const char* g_fragment_shader_untextured_fog_alphatest_never_assembly[] =
     "nop ; nop ; ldunifrf.rf9",  // rf9  = base blue  (uniform 2)
     "nop ; nop ; ldunifrf.rf10", // rf10 = alpha (uniform 3) -- never fogged
     /* Unified fog factor: all three GL modes from uniforms.
-     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf0 = eye distance
+     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf1 = eye distance (the block above)
      * LINEAR sets M=1 with A,B from start/end; EXP sets C=-d*log2(e); EXP2
      * sets D=-d*d*log2(e). Same constants MESA precomputes in
      * st_nir_lower_fog.c. One sequence serves every mode, so a mode change
@@ -5527,13 +5681,24 @@ static const char* g_fragment_shader_untextured_fog_alphatest_never_assembly[] =
      *
      * Only rf3/rf4/rf5 are needed: each uniform is consumed as it arrives and
      * the colour lerp runs one channel at a time. */
+    /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
+     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+    "nop ; nop ; ldunif",                  // U0
+    "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
+    "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
+    "fadd rf1, rf1, r0 ; nop",
+    "fadd rf1, rf1, r5 ; nop",             // the eye distance
+    "fsub r0, r0, r0 ; nop",              // 0 (it holds U1*Z, finite)
+    "fsub r0, r0, rf1 ; nop",
+    "fmax rf1, rf1, r0 ; nop",             // |c|: GL's distance, as Mesa's EYE_PLANE_ABSOLUTE
     "nop ; nop ; ldunifrf.rf3",             // A
     "nop ; nop ; ldunifrf.rf4",             // B
-    "nop ; fmul rf4, rf4, rf0",
+    "nop ; fmul rf4, rf4, rf1",
     "fadd rf3, rf3, rf4 ; nop ; ldunifrf.rf4",             // linear factor
-    "nop ; fmul rf4, rf4, rf0 ; ldunifrf.rf5",
-    "nop ; fmul rf5, rf5, rf0",
-    "nop ; fmul rf5, rf5, rf0",
+    "nop ; fmul rf4, rf4, rf1 ; ldunifrf.rf5",
+    "nop ; fmul rf5, rf5, rf1",
+    "nop ; fmul rf5, rf5, rf1",
     "fadd rf4, rf4, rf5 ; nop",             // C*c + D*c*c
     "or exp, rf4, rf4 ; nop",               // SFU: r4 = 2^x
     "nop ; nop",                            // SFU latency
@@ -5605,10 +5770,21 @@ static const char* g_fragment_shader_textured_fog_alphatest_never_assembly[] = {
     "nop ; fmul rf7, rf4.l, rf5 ; ldunifrf.rf5",
     "nop ; fmul rf8, rf4.h, rf5 ; ldunifrf.rf5",
     "nop ; fmul rf9, rf3.l, rf5 ; ldunifrf.rf5",
+    /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
+     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+    "nop ; nop ; ldunif",                  // U0
+    "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
+    "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
+    "fadd rf1, rf1, r0 ; nop",
+    "fadd rf1, rf1, r5 ; nop",             // the eye distance
+    "fsub r0, r0, r0 ; nop",              // 0 (it holds U1*Z, finite)
+    "fsub r0, r0, rf1 ; nop",
+    "fmax rf1, rf1, r0 ; nop",             // |c|: GL's distance, as Mesa's EYE_PLANE_ABSOLUTE
     "nop ; fmul rf10, rf3.h, rf5 ; ldunifrf.rf11",
 
     /* Unified fog factor: all three GL modes from uniforms.
-     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf0 = eye distance
+     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf1 = eye distance (the block above)
      * LINEAR sets M=1 with A,B from start/end; EXP sets C=-d*log2(e); EXP2
      * sets D=-d*d*log2(e). Same constants MESA precomputes in
      * st_nir_lower_fog.c. One sequence serves every mode, so a mode change
@@ -5618,11 +5794,11 @@ static const char* g_fragment_shader_textured_fog_alphatest_never_assembly[] = {
      * Only rf11/rf12/rf13 are needed: each uniform is consumed as it arrives and
      * the colour lerp runs one channel at a time. */
     "nop ; nop ; ldunifrf.rf12",             // B
-    "nop ; fmul rf12, rf12, rf0",
+    "nop ; fmul rf12, rf12, rf1",
     "fadd rf11, rf11, rf12 ; nop ; ldunifrf.rf12",             // linear factor
-    "nop ; fmul rf12, rf12, rf0 ; ldunifrf.rf13",
-    "nop ; fmul rf13, rf13, rf0",
-    "nop ; fmul rf13, rf13, rf0",
+    "nop ; fmul rf12, rf12, rf1 ; ldunifrf.rf13",
+    "nop ; fmul rf13, rf13, rf1",
+    "nop ; fmul rf13, rf13, rf1",
     "fadd rf12, rf12, rf13 ; nop",             // C*c + D*c*c
     "or exp, rf12, rf12 ; nop",               // SFU: r4 = 2^x
     "nop ; nop",                            // SFU latency
@@ -5695,7 +5871,7 @@ static const char* g_fragment_shader_untextured_smooth_fog_assembly[] = {
     "nop ; nop ; ldunifrf.rf24", // consume col[2], unused
     "nop ; nop ; ldunifrf.rf24", // consume col[3], unused
     /* Unified fog factor: all three GL modes from uniforms.
-     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf0 = eye distance
+     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf1 = eye distance (the block above)
      * LINEAR sets M=1 with A,B from start/end; EXP sets C=-d*log2(e); EXP2
      * sets D=-d*d*log2(e). Same constants MESA precomputes in
      * st_nir_lower_fog.c. One sequence serves every mode, so a mode change
@@ -5704,13 +5880,24 @@ static const char* g_fragment_shader_untextured_smooth_fog_assembly[] = {
      *
      * Only rf3/rf4/rf5 are needed: each uniform is consumed as it arrives and
      * the colour lerp runs one channel at a time. */
+    /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
+     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+    "nop ; nop ; ldunif",                  // U0
+    "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
+    "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
+    "fadd rf1, rf1, r0 ; nop",
+    "fadd rf1, rf1, r5 ; nop",             // the eye distance
+    "fsub r0, r0, r0 ; nop",              // 0 (it holds U1*Z, finite)
+    "fsub r0, r0, rf1 ; nop",
+    "fmax rf1, rf1, r0 ; nop",             // |c|: GL's distance, as Mesa's EYE_PLANE_ABSOLUTE
     "nop ; nop ; ldunifrf.rf3",             // A
     "nop ; nop ; ldunifrf.rf4",             // B
-    "nop ; fmul rf4, rf4, rf0",
+    "nop ; fmul rf4, rf4, rf1",
     "fadd rf3, rf3, rf4 ; nop ; ldunifrf.rf4",             // linear factor
-    "nop ; fmul rf4, rf4, rf0 ; ldunifrf.rf5",
-    "nop ; fmul rf5, rf5, rf0",
-    "nop ; fmul rf5, rf5, rf0",
+    "nop ; fmul rf4, rf4, rf1 ; ldunifrf.rf5",
+    "nop ; fmul rf5, rf5, rf1",
+    "nop ; fmul rf5, rf5, rf1",
     "fadd rf4, rf4, rf5 ; nop",             // C*c + D*c*c
     "or exp, rf4, rf4 ; nop",               // SFU: r4 = 2^x
     "nop ; nop",                            // SFU latency
@@ -5958,13 +6145,24 @@ static const char* g_fragment_shader_untextured_smooth_fog_alphatest_assembly[] 
     "nop ; nop ; ldunifrf.rf24",
     "nop ; nop ; ldunifrf.rf24",
     "nop ; nop ; ldunifrf.rf24",
+    /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
+     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+    "nop ; nop ; ldunif",                  // U0
+    "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
+    "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
+    "fadd rf1, rf1, r0 ; nop",
+    "fadd rf1, rf1, r5 ; nop",             // the eye distance
+    "fsub r0, r0, r0 ; nop",              // 0 (it holds U1*Z, finite)
+    "fsub r0, r0, rf1 ; nop",
+    "fmax rf1, rf1, r0 ; nop",             // |c|: GL's distance, as Mesa's EYE_PLANE_ABSOLUTE
     "nop ; nop ; ldunifrf.rf3",
     "nop ; nop ; ldunifrf.rf4",
-    "nop ; fmul rf4, rf4, rf0",
+    "nop ; fmul rf4, rf4, rf1",
     "fadd rf3, rf3, rf4 ; nop ; ldunifrf.rf4",
-    "nop ; fmul rf4, rf4, rf0 ; ldunifrf.rf5",
-    "nop ; fmul rf5, rf5, rf0",
-    "nop ; fmul rf5, rf5, rf0",
+    "nop ; fmul rf4, rf4, rf1 ; ldunifrf.rf5",
+    "nop ; fmul rf5, rf5, rf1",
+    "nop ; fmul rf5, rf5, rf1",
     "fadd rf4, rf4, rf5 ; nop",
     "or exp, rf4, rf4 ; nop",
     "nop ; nop",
@@ -6012,13 +6210,24 @@ static const char* g_fragment_shader_untextured_smooth_fog_alphatest_greater_ass
     "nop ; nop ; ldunifrf.rf24",
     "nop ; nop ; ldunifrf.rf24",
     "nop ; nop ; ldunifrf.rf24",
+    /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
+     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+    "nop ; nop ; ldunif",                  // U0
+    "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
+    "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
+    "fadd rf1, rf1, r0 ; nop",
+    "fadd rf1, rf1, r5 ; nop",             // the eye distance
+    "fsub r0, r0, r0 ; nop",              // 0 (it holds U1*Z, finite)
+    "fsub r0, r0, rf1 ; nop",
+    "fmax rf1, rf1, r0 ; nop",             // |c|: GL's distance, as Mesa's EYE_PLANE_ABSOLUTE
     "nop ; nop ; ldunifrf.rf3",
     "nop ; nop ; ldunifrf.rf4",
-    "nop ; fmul rf4, rf4, rf0",
+    "nop ; fmul rf4, rf4, rf1",
     "fadd rf3, rf3, rf4 ; nop ; ldunifrf.rf4",
-    "nop ; fmul rf4, rf4, rf0 ; ldunifrf.rf5",
-    "nop ; fmul rf5, rf5, rf0",
-    "nop ; fmul rf5, rf5, rf0",
+    "nop ; fmul rf4, rf4, rf1 ; ldunifrf.rf5",
+    "nop ; fmul rf5, rf5, rf1",
+    "nop ; fmul rf5, rf5, rf1",
     "fadd rf4, rf4, rf5 ; nop",
     "or exp, rf4, rf4 ; nop",
     "nop ; nop",
@@ -6066,13 +6275,24 @@ static const char* g_fragment_shader_untextured_smooth_fog_alphatest_less_assemb
     "nop ; nop ; ldunifrf.rf24",
     "nop ; nop ; ldunifrf.rf24",
     "nop ; nop ; ldunifrf.rf24",
+    /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
+     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+    "nop ; nop ; ldunif",                  // U0
+    "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
+    "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
+    "fadd rf1, rf1, r0 ; nop",
+    "fadd rf1, rf1, r5 ; nop",             // the eye distance
+    "fsub r0, r0, r0 ; nop",              // 0 (it holds U1*Z, finite)
+    "fsub r0, r0, rf1 ; nop",
+    "fmax rf1, rf1, r0 ; nop",             // |c|: GL's distance, as Mesa's EYE_PLANE_ABSOLUTE
     "nop ; nop ; ldunifrf.rf3",
     "nop ; nop ; ldunifrf.rf4",
-    "nop ; fmul rf4, rf4, rf0",
+    "nop ; fmul rf4, rf4, rf1",
     "fadd rf3, rf3, rf4 ; nop ; ldunifrf.rf4",
-    "nop ; fmul rf4, rf4, rf0 ; ldunifrf.rf5",
-    "nop ; fmul rf5, rf5, rf0",
-    "nop ; fmul rf5, rf5, rf0",
+    "nop ; fmul rf4, rf4, rf1 ; ldunifrf.rf5",
+    "nop ; fmul rf5, rf5, rf1",
+    "nop ; fmul rf5, rf5, rf1",
     "fadd rf4, rf4, rf5 ; nop",
     "or exp, rf4, rf4 ; nop",
     "nop ; nop",
@@ -6120,13 +6340,24 @@ static const char* g_fragment_shader_untextured_smooth_fog_alphatest_equal_assem
     "nop ; nop ; ldunifrf.rf24",
     "nop ; nop ; ldunifrf.rf24",
     "nop ; nop ; ldunifrf.rf24",
+    /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
+     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+    "nop ; nop ; ldunif",                  // U0
+    "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
+    "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
+    "fadd rf1, rf1, r0 ; nop",
+    "fadd rf1, rf1, r5 ; nop",             // the eye distance
+    "fsub r0, r0, r0 ; nop",              // 0 (it holds U1*Z, finite)
+    "fsub r0, r0, rf1 ; nop",
+    "fmax rf1, rf1, r0 ; nop",             // |c|: GL's distance, as Mesa's EYE_PLANE_ABSOLUTE
     "nop ; nop ; ldunifrf.rf3",
     "nop ; nop ; ldunifrf.rf4",
-    "nop ; fmul rf4, rf4, rf0",
+    "nop ; fmul rf4, rf4, rf1",
     "fadd rf3, rf3, rf4 ; nop ; ldunifrf.rf4",
-    "nop ; fmul rf4, rf4, rf0 ; ldunifrf.rf5",
-    "nop ; fmul rf5, rf5, rf0",
-    "nop ; fmul rf5, rf5, rf0",
+    "nop ; fmul rf4, rf4, rf1 ; ldunifrf.rf5",
+    "nop ; fmul rf5, rf5, rf1",
+    "nop ; fmul rf5, rf5, rf1",
     "fadd rf4, rf4, rf5 ; nop",
     "or exp, rf4, rf4 ; nop",
     "nop ; nop",
@@ -6174,13 +6405,24 @@ static const char* g_fragment_shader_untextured_smooth_fog_alphatest_lequal_asse
     "nop ; nop ; ldunifrf.rf24",
     "nop ; nop ; ldunifrf.rf24",
     "nop ; nop ; ldunifrf.rf24",
+    /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
+     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+    "nop ; nop ; ldunif",                  // U0
+    "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
+    "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
+    "fadd rf1, rf1, r0 ; nop",
+    "fadd rf1, rf1, r5 ; nop",             // the eye distance
+    "fsub r0, r0, r0 ; nop",              // 0 (it holds U1*Z, finite)
+    "fsub r0, r0, rf1 ; nop",
+    "fmax rf1, rf1, r0 ; nop",             // |c|: GL's distance, as Mesa's EYE_PLANE_ABSOLUTE
     "nop ; nop ; ldunifrf.rf3",
     "nop ; nop ; ldunifrf.rf4",
-    "nop ; fmul rf4, rf4, rf0",
+    "nop ; fmul rf4, rf4, rf1",
     "fadd rf3, rf3, rf4 ; nop ; ldunifrf.rf4",
-    "nop ; fmul rf4, rf4, rf0 ; ldunifrf.rf5",
-    "nop ; fmul rf5, rf5, rf0",
-    "nop ; fmul rf5, rf5, rf0",
+    "nop ; fmul rf4, rf4, rf1 ; ldunifrf.rf5",
+    "nop ; fmul rf5, rf5, rf1",
+    "nop ; fmul rf5, rf5, rf1",
     "fadd rf4, rf4, rf5 ; nop",
     "or exp, rf4, rf4 ; nop",
     "nop ; nop",
@@ -6228,13 +6470,24 @@ static const char* g_fragment_shader_untextured_smooth_fog_alphatest_notequal_as
     "nop ; nop ; ldunifrf.rf24",
     "nop ; nop ; ldunifrf.rf24",
     "nop ; nop ; ldunifrf.rf24",
+    /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
+     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+    "nop ; nop ; ldunif",                  // U0
+    "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
+    "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
+    "fadd rf1, rf1, r0 ; nop",
+    "fadd rf1, rf1, r5 ; nop",             // the eye distance
+    "fsub r0, r0, r0 ; nop",              // 0 (it holds U1*Z, finite)
+    "fsub r0, r0, rf1 ; nop",
+    "fmax rf1, rf1, r0 ; nop",             // |c|: GL's distance, as Mesa's EYE_PLANE_ABSOLUTE
     "nop ; nop ; ldunifrf.rf3",
     "nop ; nop ; ldunifrf.rf4",
-    "nop ; fmul rf4, rf4, rf0",
+    "nop ; fmul rf4, rf4, rf1",
     "fadd rf3, rf3, rf4 ; nop ; ldunifrf.rf4",
-    "nop ; fmul rf4, rf4, rf0 ; ldunifrf.rf5",
-    "nop ; fmul rf5, rf5, rf0",
-    "nop ; fmul rf5, rf5, rf0",
+    "nop ; fmul rf4, rf4, rf1 ; ldunifrf.rf5",
+    "nop ; fmul rf5, rf5, rf1",
+    "nop ; fmul rf5, rf5, rf1",
     "fadd rf4, rf4, rf5 ; nop",
     "or exp, rf4, rf4 ; nop",
     "nop ; nop",
@@ -6282,13 +6535,24 @@ static const char* g_fragment_shader_untextured_smooth_fog_alphatest_never_assem
     "nop ; nop ; ldunifrf.rf24",
     "nop ; nop ; ldunifrf.rf24",
     "nop ; nop ; ldunifrf.rf24",
+    /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
+     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+    "nop ; nop ; ldunif",                  // U0
+    "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
+    "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
+    "fadd rf1, rf1, r0 ; nop",
+    "fadd rf1, rf1, r5 ; nop",             // the eye distance
+    "fsub r0, r0, r0 ; nop",              // 0 (it holds U1*Z, finite)
+    "fsub r0, r0, rf1 ; nop",
+    "fmax rf1, rf1, r0 ; nop",             // |c|: GL's distance, as Mesa's EYE_PLANE_ABSOLUTE
     "nop ; nop ; ldunifrf.rf3",
     "nop ; nop ; ldunifrf.rf4",
-    "nop ; fmul rf4, rf4, rf0",
+    "nop ; fmul rf4, rf4, rf1",
     "fadd rf3, rf3, rf4 ; nop ; ldunifrf.rf4",
-    "nop ; fmul rf4, rf4, rf0 ; ldunifrf.rf5",
-    "nop ; fmul rf5, rf5, rf0",
-    "nop ; fmul rf5, rf5, rf0",
+    "nop ; fmul rf4, rf4, rf1 ; ldunifrf.rf5",
+    "nop ; fmul rf5, rf5, rf1",
+    "nop ; fmul rf5, rf5, rf1",
     "fadd rf4, rf4, rf5 ; nop",
     "or exp, rf4, rf4 ; nop",
     "nop ; nop",
@@ -6349,9 +6613,20 @@ static const char* g_fragment_shader_textured_smooth_fog_assembly[] = {
     "nop ; fmul r1, r0, rf0",   // r1 = a/w * w
     "fadd rf23, r1, r5 ; fmul rf7, rf4.l, rf20", // rf23 = true vertex alpha
     "nop ; fmul rf9, rf3.l, rf22",  // ch2 = texel ch2 * vertex blue  (TLB slot 2)
+    /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
+     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+    "nop ; nop ; ldunif",                  // U0
+    "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
+    "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
+    "fadd rf1, rf1, r0 ; nop",
+    "fadd rf1, rf1, r5 ; nop",             // the eye distance
+    "fsub r0, r0, r0 ; nop",              // 0 (it holds U1*Z, finite)
+    "fsub r0, r0, rf1 ; nop",
+    "fmax rf1, rf1, r0 ; nop",             // |c|: GL's distance, as Mesa's EYE_PLANE_ABSOLUTE
     "nop ; fmul rf10, rf3.h, rf23 ; ldunifrf.rf11", // ch3 = texel ch3 * vertex alpha (TLB slot 3)
     /* Unified fog factor: all three GL modes from uniforms.
-     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf0 = eye distance
+     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf1 = eye distance (the block above)
      * LINEAR sets M=1 with A,B from start/end; EXP sets C=-d*log2(e); EXP2
      * sets D=-d*d*log2(e). Same constants MESA precomputes in
      * st_nir_lower_fog.c. One sequence serves every mode, so a mode change
@@ -6361,11 +6636,11 @@ static const char* g_fragment_shader_textured_smooth_fog_assembly[] = {
      * Only rf11/rf12/rf13 are needed: each uniform is consumed as it arrives and
      * the colour lerp runs one channel at a time. */
     "nop ; nop ; ldunifrf.rf12",             // B
-    "nop ; fmul rf12, rf12, rf0",
+    "nop ; fmul rf12, rf12, rf1",
     "fadd rf11, rf11, rf12 ; nop ; ldunifrf.rf12",             // linear factor
-    "nop ; fmul rf12, rf12, rf0 ; ldunifrf.rf13",
-    "nop ; fmul rf13, rf13, rf0",
-    "nop ; fmul rf13, rf13, rf0",
+    "nop ; fmul rf12, rf12, rf1 ; ldunifrf.rf13",
+    "nop ; fmul rf13, rf13, rf1",
+    "nop ; fmul rf13, rf13, rf1",
     "fadd rf12, rf12, rf13 ; nop",             // C*c + D*c*c
     "or exp, rf12, rf12 ; nop",               // SFU: r4 = 2^x
     "nop ; nop",                            // SFU latency
@@ -6420,9 +6695,20 @@ static const char* g_fragment_shader_textured_smooth_fog_alphatest_assembly[] = 
     "nop ; fmul r1, r0, rf0",   // r1 = a/w * w
     "fadd rf23, r1, r5 ; fmul rf7, rf4.l, rf20", // rf23 = true vertex alpha
     "nop ; fmul rf9, rf3.l, rf22",  // ch2 = texel ch2 * vertex blue  (TLB slot 2)
+    /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
+     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+    "nop ; nop ; ldunif",                  // U0
+    "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
+    "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
+    "fadd rf1, rf1, r0 ; nop",
+    "fadd rf1, rf1, r5 ; nop",             // the eye distance
+    "fsub r0, r0, r0 ; nop",              // 0 (it holds U1*Z, finite)
+    "fsub r0, r0, rf1 ; nop",
+    "fmax rf1, rf1, r0 ; nop",             // |c|: GL's distance, as Mesa's EYE_PLANE_ABSOLUTE
     "nop ; fmul rf10, rf3.h, rf23 ; ldunifrf.rf11", // ch3 = texel ch3 * vertex alpha (TLB slot 3)
     /* Unified fog factor: all three GL modes from uniforms.
-     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf0 = eye distance
+     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf1 = eye distance (the block above)
      * LINEAR sets M=1 with A,B from start/end; EXP sets C=-d*log2(e); EXP2
      * sets D=-d*d*log2(e). Same constants MESA precomputes in
      * st_nir_lower_fog.c. One sequence serves every mode, so a mode change
@@ -6432,11 +6718,11 @@ static const char* g_fragment_shader_textured_smooth_fog_alphatest_assembly[] = 
      * Only rf11/rf12/rf13 are needed: each uniform is consumed as it arrives and
      * the colour lerp runs one channel at a time. */
     "nop ; nop ; ldunifrf.rf12",             // B
-    "nop ; fmul rf12, rf12, rf0",
+    "nop ; fmul rf12, rf12, rf1",
     "fadd rf11, rf11, rf12 ; nop ; ldunifrf.rf12",             // linear factor
-    "nop ; fmul rf12, rf12, rf0 ; ldunifrf.rf13",
-    "nop ; fmul rf13, rf13, rf0",
-    "nop ; fmul rf13, rf13, rf0",
+    "nop ; fmul rf12, rf12, rf1 ; ldunifrf.rf13",
+    "nop ; fmul rf13, rf13, rf1",
+    "nop ; fmul rf13, rf13, rf1",
     "fadd rf12, rf12, rf13 ; nop",             // C*c + D*c*c
     "or exp, rf12, rf12 ; nop",               // SFU: r4 = 2^x
     "nop ; nop",                            // SFU latency
@@ -6502,9 +6788,20 @@ static const char* g_fragment_shader_textured_smooth_fog_alphatest_greater_assem
     "nop ; fmul r1, r0, rf0",   // r1 = a/w * w
     "fadd rf23, r1, r5 ; fmul rf7, rf4.l, rf20", // rf23 = true vertex alpha
     "nop ; fmul rf9, rf3.l, rf22",  // ch2 = texel ch2 * vertex blue  (TLB slot 2)
+    /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
+     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+    "nop ; nop ; ldunif",                  // U0
+    "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
+    "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
+    "fadd rf1, rf1, r0 ; nop",
+    "fadd rf1, rf1, r5 ; nop",             // the eye distance
+    "fsub r0, r0, r0 ; nop",              // 0 (it holds U1*Z, finite)
+    "fsub r0, r0, rf1 ; nop",
+    "fmax rf1, rf1, r0 ; nop",             // |c|: GL's distance, as Mesa's EYE_PLANE_ABSOLUTE
     "nop ; fmul rf10, rf3.h, rf23 ; ldunifrf.rf11", // ch3 = texel ch3 * vertex alpha (TLB slot 3)
     /* Unified fog factor: all three GL modes from uniforms.
-     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf0 = eye distance
+     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf1 = eye distance (the block above)
      * LINEAR sets M=1 with A,B from start/end; EXP sets C=-d*log2(e); EXP2
      * sets D=-d*d*log2(e). Same constants MESA precomputes in
      * st_nir_lower_fog.c. One sequence serves every mode, so a mode change
@@ -6514,11 +6811,11 @@ static const char* g_fragment_shader_textured_smooth_fog_alphatest_greater_assem
      * Only rf11/rf12/rf13 are needed: each uniform is consumed as it arrives and
      * the colour lerp runs one channel at a time. */
     "nop ; nop ; ldunifrf.rf12",             // B
-    "nop ; fmul rf12, rf12, rf0",
+    "nop ; fmul rf12, rf12, rf1",
     "fadd rf11, rf11, rf12 ; nop ; ldunifrf.rf12",             // linear factor
-    "nop ; fmul rf12, rf12, rf0 ; ldunifrf.rf13",
-    "nop ; fmul rf13, rf13, rf0",
-    "nop ; fmul rf13, rf13, rf0",
+    "nop ; fmul rf12, rf12, rf1 ; ldunifrf.rf13",
+    "nop ; fmul rf13, rf13, rf1",
+    "nop ; fmul rf13, rf13, rf1",
     "fadd rf12, rf12, rf13 ; nop",             // C*c + D*c*c
     "or exp, rf12, rf12 ; nop",               // SFU: r4 = 2^x
     "nop ; nop",                            // SFU latency
@@ -6584,9 +6881,20 @@ static const char* g_fragment_shader_textured_smooth_fog_alphatest_less_assembly
     "nop ; fmul r1, r0, rf0",   // r1 = a/w * w
     "fadd rf23, r1, r5 ; fmul rf7, rf4.l, rf20", // rf23 = true vertex alpha
     "nop ; fmul rf9, rf3.l, rf22",  // ch2 = texel ch2 * vertex blue  (TLB slot 2)
+    /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
+     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+    "nop ; nop ; ldunif",                  // U0
+    "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
+    "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
+    "fadd rf1, rf1, r0 ; nop",
+    "fadd rf1, rf1, r5 ; nop",             // the eye distance
+    "fsub r0, r0, r0 ; nop",              // 0 (it holds U1*Z, finite)
+    "fsub r0, r0, rf1 ; nop",
+    "fmax rf1, rf1, r0 ; nop",             // |c|: GL's distance, as Mesa's EYE_PLANE_ABSOLUTE
     "nop ; fmul rf10, rf3.h, rf23 ; ldunifrf.rf11", // ch3 = texel ch3 * vertex alpha (TLB slot 3)
     /* Unified fog factor: all three GL modes from uniforms.
-     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf0 = eye distance
+     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf1 = eye distance (the block above)
      * LINEAR sets M=1 with A,B from start/end; EXP sets C=-d*log2(e); EXP2
      * sets D=-d*d*log2(e). Same constants MESA precomputes in
      * st_nir_lower_fog.c. One sequence serves every mode, so a mode change
@@ -6596,11 +6904,11 @@ static const char* g_fragment_shader_textured_smooth_fog_alphatest_less_assembly
      * Only rf11/rf12/rf13 are needed: each uniform is consumed as it arrives and
      * the colour lerp runs one channel at a time. */
     "nop ; nop ; ldunifrf.rf12",             // B
-    "nop ; fmul rf12, rf12, rf0",
+    "nop ; fmul rf12, rf12, rf1",
     "fadd rf11, rf11, rf12 ; nop ; ldunifrf.rf12",             // linear factor
-    "nop ; fmul rf12, rf12, rf0 ; ldunifrf.rf13",
-    "nop ; fmul rf13, rf13, rf0",
-    "nop ; fmul rf13, rf13, rf0",
+    "nop ; fmul rf12, rf12, rf1 ; ldunifrf.rf13",
+    "nop ; fmul rf13, rf13, rf1",
+    "nop ; fmul rf13, rf13, rf1",
     "fadd rf12, rf12, rf13 ; nop",             // C*c + D*c*c
     "or exp, rf12, rf12 ; nop",               // SFU: r4 = 2^x
     "nop ; nop",                            // SFU latency
@@ -6666,9 +6974,20 @@ static const char* g_fragment_shader_textured_smooth_fog_alphatest_equal_assembl
     "nop ; fmul r1, r0, rf0",   // r1 = a/w * w
     "fadd rf23, r1, r5 ; fmul rf7, rf4.l, rf20", // rf23 = true vertex alpha
     "nop ; fmul rf9, rf3.l, rf22",  // ch2 = texel ch2 * vertex blue  (TLB slot 2)
+    /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
+     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+    "nop ; nop ; ldunif",                  // U0
+    "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
+    "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
+    "fadd rf1, rf1, r0 ; nop",
+    "fadd rf1, rf1, r5 ; nop",             // the eye distance
+    "fsub r0, r0, r0 ; nop",              // 0 (it holds U1*Z, finite)
+    "fsub r0, r0, rf1 ; nop",
+    "fmax rf1, rf1, r0 ; nop",             // |c|: GL's distance, as Mesa's EYE_PLANE_ABSOLUTE
     "nop ; fmul rf10, rf3.h, rf23 ; ldunifrf.rf11", // ch3 = texel ch3 * vertex alpha (TLB slot 3)
     /* Unified fog factor: all three GL modes from uniforms.
-     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf0 = eye distance
+     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf1 = eye distance (the block above)
      * LINEAR sets M=1 with A,B from start/end; EXP sets C=-d*log2(e); EXP2
      * sets D=-d*d*log2(e). Same constants MESA precomputes in
      * st_nir_lower_fog.c. One sequence serves every mode, so a mode change
@@ -6678,11 +6997,11 @@ static const char* g_fragment_shader_textured_smooth_fog_alphatest_equal_assembl
      * Only rf11/rf12/rf13 are needed: each uniform is consumed as it arrives and
      * the colour lerp runs one channel at a time. */
     "nop ; nop ; ldunifrf.rf12",             // B
-    "nop ; fmul rf12, rf12, rf0",
+    "nop ; fmul rf12, rf12, rf1",
     "fadd rf11, rf11, rf12 ; nop ; ldunifrf.rf12",             // linear factor
-    "nop ; fmul rf12, rf12, rf0 ; ldunifrf.rf13",
-    "nop ; fmul rf13, rf13, rf0",
-    "nop ; fmul rf13, rf13, rf0",
+    "nop ; fmul rf12, rf12, rf1 ; ldunifrf.rf13",
+    "nop ; fmul rf13, rf13, rf1",
+    "nop ; fmul rf13, rf13, rf1",
     "fadd rf12, rf12, rf13 ; nop",             // C*c + D*c*c
     "or exp, rf12, rf12 ; nop",               // SFU: r4 = 2^x
     "nop ; nop",                            // SFU latency
@@ -6748,9 +7067,20 @@ static const char* g_fragment_shader_textured_smooth_fog_alphatest_lequal_assemb
     "nop ; fmul r1, r0, rf0",   // r1 = a/w * w
     "fadd rf23, r1, r5 ; fmul rf7, rf4.l, rf20", // rf23 = true vertex alpha
     "nop ; fmul rf9, rf3.l, rf22",  // ch2 = texel ch2 * vertex blue  (TLB slot 2)
+    /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
+     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+    "nop ; nop ; ldunif",                  // U0
+    "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
+    "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
+    "fadd rf1, rf1, r0 ; nop",
+    "fadd rf1, rf1, r5 ; nop",             // the eye distance
+    "fsub r0, r0, r0 ; nop",              // 0 (it holds U1*Z, finite)
+    "fsub r0, r0, rf1 ; nop",
+    "fmax rf1, rf1, r0 ; nop",             // |c|: GL's distance, as Mesa's EYE_PLANE_ABSOLUTE
     "nop ; fmul rf10, rf3.h, rf23 ; ldunifrf.rf11", // ch3 = texel ch3 * vertex alpha (TLB slot 3)
     /* Unified fog factor: all three GL modes from uniforms.
-     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf0 = eye distance
+     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf1 = eye distance (the block above)
      * LINEAR sets M=1 with A,B from start/end; EXP sets C=-d*log2(e); EXP2
      * sets D=-d*d*log2(e). Same constants MESA precomputes in
      * st_nir_lower_fog.c. One sequence serves every mode, so a mode change
@@ -6760,11 +7090,11 @@ static const char* g_fragment_shader_textured_smooth_fog_alphatest_lequal_assemb
      * Only rf11/rf12/rf13 are needed: each uniform is consumed as it arrives and
      * the colour lerp runs one channel at a time. */
     "nop ; nop ; ldunifrf.rf12",             // B
-    "nop ; fmul rf12, rf12, rf0",
+    "nop ; fmul rf12, rf12, rf1",
     "fadd rf11, rf11, rf12 ; nop ; ldunifrf.rf12",             // linear factor
-    "nop ; fmul rf12, rf12, rf0 ; ldunifrf.rf13",
-    "nop ; fmul rf13, rf13, rf0",
-    "nop ; fmul rf13, rf13, rf0",
+    "nop ; fmul rf12, rf12, rf1 ; ldunifrf.rf13",
+    "nop ; fmul rf13, rf13, rf1",
+    "nop ; fmul rf13, rf13, rf1",
     "fadd rf12, rf12, rf13 ; nop",             // C*c + D*c*c
     "or exp, rf12, rf12 ; nop",               // SFU: r4 = 2^x
     "nop ; nop",                            // SFU latency
@@ -6830,9 +7160,20 @@ static const char* g_fragment_shader_textured_smooth_fog_alphatest_notequal_asse
     "nop ; fmul r1, r0, rf0",   // r1 = a/w * w
     "fadd rf23, r1, r5 ; fmul rf7, rf4.l, rf20", // rf23 = true vertex alpha
     "nop ; fmul rf9, rf3.l, rf22",  // ch2 = texel ch2 * vertex blue  (TLB slot 2)
+    /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
+     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+    "nop ; nop ; ldunif",                  // U0
+    "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
+    "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
+    "fadd rf1, rf1, r0 ; nop",
+    "fadd rf1, rf1, r5 ; nop",             // the eye distance
+    "fsub r0, r0, r0 ; nop",              // 0 (it holds U1*Z, finite)
+    "fsub r0, r0, rf1 ; nop",
+    "fmax rf1, rf1, r0 ; nop",             // |c|: GL's distance, as Mesa's EYE_PLANE_ABSOLUTE
     "nop ; fmul rf10, rf3.h, rf23 ; ldunifrf.rf11", // ch3 = texel ch3 * vertex alpha (TLB slot 3)
     /* Unified fog factor: all three GL modes from uniforms.
-     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf0 = eye distance
+     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf1 = eye distance (the block above)
      * LINEAR sets M=1 with A,B from start/end; EXP sets C=-d*log2(e); EXP2
      * sets D=-d*d*log2(e). Same constants MESA precomputes in
      * st_nir_lower_fog.c. One sequence serves every mode, so a mode change
@@ -6842,11 +7183,11 @@ static const char* g_fragment_shader_textured_smooth_fog_alphatest_notequal_asse
      * Only rf11/rf12/rf13 are needed: each uniform is consumed as it arrives and
      * the colour lerp runs one channel at a time. */
     "nop ; nop ; ldunifrf.rf12",             // B
-    "nop ; fmul rf12, rf12, rf0",
+    "nop ; fmul rf12, rf12, rf1",
     "fadd rf11, rf11, rf12 ; nop ; ldunifrf.rf12",             // linear factor
-    "nop ; fmul rf12, rf12, rf0 ; ldunifrf.rf13",
-    "nop ; fmul rf13, rf13, rf0",
-    "nop ; fmul rf13, rf13, rf0",
+    "nop ; fmul rf12, rf12, rf1 ; ldunifrf.rf13",
+    "nop ; fmul rf13, rf13, rf1",
+    "nop ; fmul rf13, rf13, rf1",
     "fadd rf12, rf12, rf13 ; nop",             // C*c + D*c*c
     "or exp, rf12, rf12 ; nop",               // SFU: r4 = 2^x
     "nop ; nop",                            // SFU latency
@@ -6912,9 +7253,20 @@ static const char* g_fragment_shader_textured_smooth_fog_alphatest_never_assembl
     "nop ; fmul r1, r0, rf0",   // r1 = a/w * w
     "fadd rf23, r1, r5 ; fmul rf7, rf4.l, rf20", // rf23 = true vertex alpha
     "nop ; fmul rf9, rf3.l, rf22",  // ch2 = texel ch2 * vertex blue  (TLB slot 2)
+    /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
+     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+    "nop ; nop ; ldunif",                  // U0
+    "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
+    "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
+    "fadd rf1, rf1, r0 ; nop",
+    "fadd rf1, rf1, r5 ; nop",             // the eye distance
+    "fsub r0, r0, r0 ; nop",              // 0 (it holds U1*Z, finite)
+    "fsub r0, r0, rf1 ; nop",
+    "fmax rf1, rf1, r0 ; nop",             // |c|: GL's distance, as Mesa's EYE_PLANE_ABSOLUTE
     "nop ; fmul rf10, rf3.h, rf23 ; ldunifrf.rf11", // ch3 = texel ch3 * vertex alpha (TLB slot 3)
     /* Unified fog factor: all three GL modes from uniforms.
-     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf0 = eye distance
+     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf1 = eye distance (the block above)
      * LINEAR sets M=1 with A,B from start/end; EXP sets C=-d*log2(e); EXP2
      * sets D=-d*d*log2(e). Same constants MESA precomputes in
      * st_nir_lower_fog.c. One sequence serves every mode, so a mode change
@@ -6924,11 +7276,11 @@ static const char* g_fragment_shader_textured_smooth_fog_alphatest_never_assembl
      * Only rf11/rf12/rf13 are needed: each uniform is consumed as it arrives and
      * the colour lerp runs one channel at a time. */
     "nop ; nop ; ldunifrf.rf12",             // B
-    "nop ; fmul rf12, rf12, rf0",
+    "nop ; fmul rf12, rf12, rf1",
     "fadd rf11, rf11, rf12 ; nop ; ldunifrf.rf12",             // linear factor
-    "nop ; fmul rf12, rf12, rf0 ; ldunifrf.rf13",
-    "nop ; fmul rf13, rf13, rf0",
-    "nop ; fmul rf13, rf13, rf0",
+    "nop ; fmul rf12, rf12, rf1 ; ldunifrf.rf13",
+    "nop ; fmul rf13, rf13, rf1",
+    "nop ; fmul rf13, rf13, rf1",
     "fadd rf12, rf12, rf13 ; nop",             // C*c + D*c*c
     "or exp, rf12, rf12 ; nop",               // SFU: r4 = 2^x
     "nop ; nop",                            // SFU latency
@@ -7009,9 +7361,20 @@ static const char* g_fragment_shader_multitexture_fog_assembly[] = {
     "nop ; fmul rf7, rf4.l, rf19.l ; ldtmu.rf18", // unit1 red_alpha
     "nop ; fmul rf8, rf4.h, rf19.h",
     "nop ; fmul rf9, rf3.l, rf18.l",
+    /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
+     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+    "nop ; nop ; ldunif",                  // U0
+    "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
+    "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
+    "fadd rf1, rf1, r0 ; nop",
+    "fadd rf1, rf1, r5 ; nop",             // the eye distance
+    "fsub r0, r0, r0 ; nop",              // 0 (it holds U1*Z, finite)
+    "fsub r0, r0, rf1 ; nop",
+    "fmax rf1, rf1, r0 ; nop",             // |c|: GL's distance, as Mesa's EYE_PLANE_ABSOLUTE
     "nop ; fmul rf10, rf3.h, rf18.h ; ldunifrf.rf11",
     /* Unified fog factor: all three GL modes from uniforms.
-     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf0 = eye distance
+     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf1 = eye distance (the block above)
      * LINEAR sets M=1 with A,B from start/end; EXP sets C=-d*log2(e); EXP2
      * sets D=-d*d*log2(e). Same constants MESA precomputes in
      * st_nir_lower_fog.c. One sequence serves every mode, so a mode change
@@ -7021,11 +7384,11 @@ static const char* g_fragment_shader_multitexture_fog_assembly[] = {
      * Only rf11/rf12/rf13 are needed: each uniform is consumed as it arrives and
      * the colour lerp runs one channel at a time. */
     "nop ; nop ; ldunifrf.rf12",             // B
-    "nop ; fmul rf12, rf12, rf0",
+    "nop ; fmul rf12, rf12, rf1",
     "fadd rf11, rf11, rf12 ; nop ; ldunifrf.rf12",             // linear factor
-    "nop ; fmul rf12, rf12, rf0 ; ldunifrf.rf13",
-    "nop ; fmul rf13, rf13, rf0",
-    "nop ; fmul rf13, rf13, rf0",
+    "nop ; fmul rf12, rf12, rf1 ; ldunifrf.rf13",
+    "nop ; fmul rf13, rf13, rf1",
+    "nop ; fmul rf13, rf13, rf1",
     "fadd rf12, rf12, rf13 ; nop",             // C*c + D*c*c
     "or exp, rf12, rf12 ; nop",               // SFU: r4 = 2^x
     "nop ; nop",                            // SFU latency
@@ -7156,9 +7519,20 @@ static const char* g_fragment_shader_multitexture_decal_fog_assembly[] = {
     "fadd rf8, rf8, r0 ; nop",
     "fsub r0, rf18.l, rf9 ; nop",
     "nop ; fmul r0, r0, rf18.h",
+    /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
+     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+    "nop ; nop ; ldunif",                  // U0
+    "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
+    "nop ; fmul rf5, rf2, r5 ; ldunif",     // U1*Z; U2
+    "fadd rf1, rf1, rf5 ; nop",
+    "fadd rf1, rf1, r5 ; nop",             // the eye distance
+    "fsub rf5, rf5, rf5 ; nop",              // 0 (it holds U1*Z, finite)
+    "fsub rf5, rf5, rf1 ; nop",
+    "fmax rf1, rf1, rf5 ; nop",             // |c|: GL's distance, as Mesa's EYE_PLANE_ABSOLUTE
     "fadd rf9, rf9, r0 ; nop ; ldunifrf.rf11",
     /* Unified fog factor: all three GL modes from uniforms.
-     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf0 = eye distance
+     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf1 = eye distance (the block above)
      * LINEAR sets M=1 with A,B from start/end; EXP sets C=-d*log2(e); EXP2
      * sets D=-d*d*log2(e). Same constants MESA precomputes in
      * st_nir_lower_fog.c. One sequence serves every mode, so a mode change
@@ -7168,11 +7542,11 @@ static const char* g_fragment_shader_multitexture_decal_fog_assembly[] = {
      * Only rf11/rf12/rf13 are needed: each uniform is consumed as it arrives and
      * the colour lerp runs one channel at a time. */
     "nop ; nop ; ldunifrf.rf12",             // B
-    "nop ; fmul rf12, rf12, rf0",
+    "nop ; fmul rf12, rf12, rf1",
     "fadd rf11, rf11, rf12 ; nop ; ldunifrf.rf12",             // linear factor
-    "nop ; fmul rf12, rf12, rf0 ; ldunifrf.rf13",
-    "nop ; fmul rf13, rf13, rf0",
-    "nop ; fmul rf13, rf13, rf0",
+    "nop ; fmul rf12, rf12, rf1 ; ldunifrf.rf13",
+    "nop ; fmul rf13, rf13, rf1",
+    "nop ; fmul rf13, rf13, rf1",
     "fadd rf12, rf12, rf13 ; nop",             // C*c + D*c*c
     "or exp, rf12, rf12 ; nop",               // SFU: r4 = 2^x
     "nop ; nop",                            // SFU latency
@@ -7238,9 +7612,20 @@ static const char* g_fragment_shader_multitexture_replace_fog_assembly[] = {
     "or rf7, rf20, rf20 ; nop",
     "or rf8, rf21, rf21 ; nop",
     "or rf9, rf22, rf22 ; nop",
+    /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
+     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+    "nop ; nop ; ldunif",                  // U0
+    "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
+    "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
+    "fadd rf1, rf1, r0 ; nop",
+    "fadd rf1, rf1, r5 ; nop",             // the eye distance
+    "fsub r0, r0, r0 ; nop",              // 0 (it holds U1*Z, finite)
+    "fsub r0, r0, rf1 ; nop",
+    "fmax rf1, rf1, r0 ; nop",             // |c|: GL's distance, as Mesa's EYE_PLANE_ABSOLUTE
     "or rf10, rf23, rf23 ; nop ; ldunifrf.rf11",
     /* Unified fog factor: all three GL modes from uniforms.
-     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf0 = eye distance
+     *     f = M*(A + B*c) + (1-M) * 2^(C*c + D*c*c),   c = rf1 = eye distance (the block above)
      * LINEAR sets M=1 with A,B from start/end; EXP sets C=-d*log2(e); EXP2
      * sets D=-d*d*log2(e). Same constants MESA precomputes in
      * st_nir_lower_fog.c. One sequence serves every mode, so a mode change
@@ -7250,11 +7635,11 @@ static const char* g_fragment_shader_multitexture_replace_fog_assembly[] = {
      * Only rf11/rf12/rf13 are needed: each uniform is consumed as it arrives and
      * the colour lerp runs one channel at a time. */
     "nop ; nop ; ldunifrf.rf12",             // B
-    "nop ; fmul rf12, rf12, rf0",
+    "nop ; fmul rf12, rf12, rf1",
     "fadd rf11, rf11, rf12 ; nop ; ldunifrf.rf12",             // linear factor
-    "nop ; fmul rf12, rf12, rf0 ; ldunifrf.rf13",
-    "nop ; fmul rf13, rf13, rf0",
-    "nop ; fmul rf13, rf13, rf0",
+    "nop ; fmul rf12, rf12, rf1 ; ldunifrf.rf13",
+    "nop ; fmul rf13, rf13, rf1",
+    "nop ; fmul rf13, rf13, rf1",
     "fadd rf12, rf12, rf13 ; nop",             // C*c + D*c*c
     "or exp, rf12, rf12 ; nop",               // SFU: r4 = 2^x
     "nop ; nop",                            // SFU latency

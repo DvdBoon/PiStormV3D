@@ -4468,7 +4468,7 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 		 * modulate by these same four words (v3d_assembler.c), ahead of their
 		 * own, so neither `alphatest` nor `fog` is excluded here. The stream
 		 * for a flat textured fogged draw is
-		 *   [TMU][TMU][r][g][b][a][fog x5][fog colour x3](+[alpha_ref][TLB cfg])
+		 *   [TMU][TMU][r][g][b][a][eye U0,U1,U2][fog x5][fog colour x3](+[alpha_ref][TLB cfg])
 		 * and the shaders read it in exactly that order.
 		 *
 		 * What is excluded, and must stay excluded: `multitextured` feeds its
@@ -4585,7 +4585,44 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 		 *         D = -d*d*log2(e).
 		 * M = 1 for LINEAR, 0 otherwise; the unused coefficients are zeroed
 		 * so the other branch contributes nothing rather than garbage. */
-		FLOAT* fu = (FLOAT*)v3d_cl_claim_fast(&context->device, sm, sb, 8 * sizeof(float), &backend->frame);
+		/* AND THREE MORE IN FRONT: the eye distance c is U0*W + U1*Z + U2 in the
+		 * shaders (W = clip w, Z = window z, both in the fragment's payload),
+		 * from the projection's last row. A perspective projection has
+		 * w = P43*z + P44, so c = -z = (P44 - W)/P43: U0 = -1/P43, U2 = P44/P43
+		 * -- the usual P43 = -1, P44 = 0 gives c = W, as before. glOrtho has
+		 * P43 = 0 and w = P44 (W is the same for every fragment), so c comes
+		 * from the window z: Z = z_ndc*sz + az and z_ndc = (P33*z + P34)/P44
+		 * give U1 = -P44/(sz*P33), U2 = (P34 + az*P44/sz)/P33. GL takes the
+		 * fog distance in eye coordinates, and under glOrtho W carried none of
+		 * it: every fragment fogged by the same factor (GLLight's ortho fog
+		 * cases, GLBench's fill.fog.*). */
+		FLOAT* fu = (FLOAT*)v3d_cl_claim_fast(&context->device, sm, sb, 11 * sizeof(float), &backend->frame);
+		{
+			const float* pm = context->Projection[context->ProjectionNr].v;
+			float u0 = 1.0f, u1 = 0.0f, u2 = 0.0f;
+
+			/* Only for a last row (and, under glOrtho, a third row) without x
+			 * and y terms: a camera transform on the projection stack mixes
+			 * eye x and y into w and z, and the formulas would scale c by
+			 * 1/P43. Such a projection keeps c = W, the clip depth. The
+			 * shaders take |c|, so a mirrored projection (P43 > 0) fogs too. */
+			if (pm[11] != 0.0f && pm[3] == 0.0f && pm[7] == 0.0f)
+			{
+				u0 = -1.0f / pm[11];
+				u2 = pm[15] / pm[11];
+			}
+			else if (pm[11] == 0.0f && pm[10] != 0.0f && context->sz != 0.0f &&
+			         pm[3] == 0.0f && pm[7] == 0.0f && pm[2] == 0.0f && pm[6] == 0.0f)
+			{
+				u0 = 0.0f;
+				u1 = -pm[15] / (context->sz * pm[10]);
+				u2 = (pm[14] + context->az * pm[15] / context->sz) / pm[10];
+			}
+			swap_float32_into(&fu[0], u0);
+			swap_float32_into(&fu[1], u1);
+			swap_float32_into(&fu[2], u2);
+			fu += 3;
+		}
 
 		/* The words are memoized on the fog parameters and FPCR (s_fogm). */
 		if (d_FogMemoCopy((ULONG*)fu, backend, sb->start, fpcr))
