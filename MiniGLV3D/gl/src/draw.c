@@ -4599,14 +4599,24 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 		FLOAT* fu = (FLOAT*)v3d_cl_claim_fast(&context->device, sm, sb, 11 * sizeof(float), &backend->frame);
 		{
 			const float* pm = context->Projection[context->ProjectionNr].v;
+			const float* mv = CurrentMV->v;
 			float u0 = 1.0f, u1 = 0.0f, u2 = 0.0f;
+			/* The formulas read eye z off W or Z, which holds only when the
+			 * modelview is affine (last row 0 0 0 1) and the vertices have
+			 * w = 1: a program that loads its perspective into GL_MODELVIEW
+			 * under an identity projection, or draws with glVertex4f, keeps
+			 * c = W, as before. */
+			int plain = (mv[3] == 0.0f && mv[7] == 0.0f && mv[11] == 0.0f && mv[15] == 1.0f &&
+			             !(g_mglv3d_vb_gather == 0 ? context->VBRealW : g_mglv3d_vb_gather == 2));
 
 			/* Only for a last row (and, under glOrtho, a third row) without x
 			 * and y terms: a camera transform on the projection stack mixes
 			 * eye x and y into w and z, and the formulas would scale c by
 			 * 1/P43. Such a projection keeps c = W, the clip depth. The
 			 * shaders take |c|, so a mirrored projection (P43 > 0) fogs too. */
-			if (pm[11] != 0.0f && pm[3] == 0.0f && pm[7] == 0.0f)
+			if (!plain)
+				;
+			else if (pm[11] != 0.0f && pm[3] == 0.0f && pm[7] == 0.0f)
 			{
 				u0 = -1.0f / pm[11];
 				u2 = pm[15] / pm[11];
