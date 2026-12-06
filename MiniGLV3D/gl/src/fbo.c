@@ -959,7 +959,7 @@ GLboolean fbo_ReadBegin(GLcontext context, GLint x, GLint y, GLsizei w, GLsizei 
 	v3d_texture_load_rgba8_level0(tex, (int)x, (int)y, (int)w, (int)h, buf, (v3d_u32)w * 4);
 
 	/* An RGB image reads alpha 1, whatever the job stored. */
-	if (tex->no_alpha)
+	if (tex->no_alpha == V3D_TEXBASE_NOALPHA)
 	{
 		ULONG i, n = (ULONG)w * (ULONG)h;
 		for (i = 0; i < n; i++)

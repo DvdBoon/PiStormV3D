@@ -1174,9 +1174,29 @@ static int tex_InternalFormatNoAlpha(GLint internalformat)
 		case GL_RGB5:
 		case GL_RGB8:
 		case MGL_UNSIGNED_SHORT_5_6_5:
-			return 1;
+		case GL_LUMINANCE:
+		case 0x803F:                 /* GL_LUMINANCE4 */
+		case GL_LUMINANCE8:
+		case 0x8041:                 /* GL_LUMINANCE12 */
+		case 0x8042:                 /* GL_LUMINANCE16 */
+			return V3D_TEXBASE_NOALPHA;
+		case GL_INTENSITY:
+		case 0x804A:                 /* GL_INTENSITY4 */
+		case GL_INTENSITY8:
+		case 0x804C:                 /* GL_INTENSITY12 */
+		case 0x804D:                 /* GL_INTENSITY16 */
+			return V3D_TEXBASE_INTENSITY;
+		case GL_ALPHA:
+		case 0x803B:                 /* GL_ALPHA4 */
+		case GL_ALPHA8:
+		case 0x803D:                 /* GL_ALPHA12 */
+		case 0x803E:                 /* GL_ALPHA16 */
+			return V3D_TEXBASE_ALPHA;
 	}
-	return 0;
+	/* 1 and 2 stay RGBA: this header's history used them for GL_ALPHA and
+	 * GL_ALPHA8 (see tex_GLFormatToSrcFmt), so their meaning is not safe to
+	 * guess. */
+	return V3D_TEXBASE_RGBA;
 }
 
 /* An RGB or RGBA base internalformat, which EXT_framebuffer_object calls
@@ -1256,7 +1276,7 @@ static void *tex_ConvertToRGBA8(GLcontext context, const GLubyte *pixels, int wi
 	int skipRows   = context->CurUnpackSkipRows;
 	/* Strip alpha only where there is any to strip -- see
 	 * tex_InternalFormatNoAlpha. */
-	int opaque = (no_alpha && tex_SrcCarriesAlpha(srcfmt)) ? 1 : 0;
+	int opaque = (no_alpha == V3D_TEXBASE_NOALPHA && tex_SrcCarriesAlpha(srcfmt)) ? 1 : 0;
 	v3d_u32 *scratch;
 	const GLubyte *src;
 	int y;
@@ -1323,6 +1343,25 @@ static void *tex_ConvertToRGBA8(GLcontext context, const GLubyte *pixels, int wi
 
 				while (n--)
 					*d++ |= 0x000000ffUL;
+			}
+			/* INTENSITY: alpha takes the red (I) -- R is the high byte of
+			 * each word here. ALPHA: R, G and B white, as the A8 expansion
+			 * stores them, whatever the source's colour. */
+			else if (no_alpha == V3D_TEXBASE_INTENSITY)
+			{
+				v3d_u32 *d = scratch + (y * width);
+				int n = width;
+
+				for (; n--; d++)
+					*d = (*d & 0xffffff00UL) | (*d >> 24);
+			}
+			else if (no_alpha == V3D_TEXBASE_ALPHA)
+			{
+				v3d_u32 *d = scratch + (y * width);
+				int n = width;
+
+				while (n--)
+					*d++ |= 0xffffff00UL;
 			}
 		}
 		src += srcRowBytes;
