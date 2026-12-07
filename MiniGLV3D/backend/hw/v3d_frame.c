@@ -120,35 +120,38 @@ v3d_u32 g_mglv3d_retire_leaks = 0;
 
 /* RETIRE LIST -- blocks the GPU may still read: spill blocks
  * handed to the binner, and state_buf blocks replaced by v3d_cl_claim_grow.
- * Each carries the sequence number of the job that uses it (s_build_seq when
- * it was added); v3d_frame_retire releases it once a render wait for that job
+ * Each carries the number of the job that uses it (its context's
+ * jobs_submitted + 1 when it was added); v3d_frame_retire releases it once a render wait for that job
  * or a later one has SUCCEEDED -- the texture park list's rule and place
  * (v3d_texture_drain_parked, MGLFlushPendingRender).
  *
  * Why a sequence tag and not "everything on the list": the frame being BUILT
  * adds deferred blocks, and MGLFlushPendingRender can run mid-build (GLFinish,
  * readback); those blocks belong to a job not yet submitted and must stay.
- * A dropped frame never increments s_build_seq, so its blocks simply retire
+ * A dropped frame never increments jobs_submitted, so its blocks simply retire
  * with the next submitted job -- nothing names them, so that is safe.
  *
  * Process-global and never reset, like g_v3d_cl_generation and the texture
- * park list: the driver is single-context, and v3d_frame_end empties the list
- * at teardown. The list grows on demand: a binning job takes every spill
+ * park list; v3d_frame_end removes the dying context's entries (below). The list grows on demand: a binning job takes every spill
  * block it asks for, since a refused one leaves the binner waiting for
  * memory and every later job stuck. */
 typedef struct {
-    v3d_mem mem;
-    v3d_u32 seq;
-    int     is_spill;
+    v3d_mem   mem;
+    v3d_u32   seq;
+    int       is_spill;
+    V3DFrame* owner;     /* the context's frame whose job uses it */
 } v3d_retire_entry;
 
+/* SEVERAL CONTEXTS: the list is shared, its entries are not. Each carries its
+ * context's V3DFrame and that context's job number (V3DFrame.jobs_submitted),
+ * and only that context's own render wait releases it -- a wait proves only
+ * the waiting context's submissions finished, and a teardown frees only the
+ * dying context's blocks (the array itself only once it is empty). With one
+ * context this is the old behaviour. */
 static v3d_retire_entry* s_retire = 0;
 static int     s_retire_cap = 0;
 static int     s_retire_count = 0;
-static v3d_u32 s_build_seq = 1;   /* job the blocks being added now belong to */
-static v3d_u32 s_render_seq = 0;  /* last job whose render was submitted */
-static int     s_job_spills = 0;  /* spills given to the current binning job */
-static v3d_mem s_sacrifice;       /* v3d_frame_sacrificial_block's block */
+static v3d_mem s_sacrifice;       /* v3d_frame_sacrificial_block's block, shared by every context */
 static int     s_sacrifice_valid = 0;
 
 /* Free memory a new spill block must leave behind (all free memory, not the
@@ -216,18 +219,25 @@ void v3d_frame_begin(V3DFrame* frame, v3d_u32 tilesX, v3d_u32 tilesY)
     frame->tilesX = tilesX;
     frame->tilesY = tilesY;
     frame->spill_count = 0;
-    s_job_spills = 0;
+    frame->job_spills = 0;
 }
 
 void v3d_frame_end(V3DDevice* device, V3DFrame* frame)
 {
-    int i;
-    for (i = 0; i < s_retire_count; i++)
+    int i = 0;
+    while (i < s_retire_count)
     {
-        v3d_mem_free(device, &s_retire[i].mem);
+        if (s_retire[i].owner == frame)
+        {
+            v3d_mem_free(device, &s_retire[i].mem);
+            s_retire[i] = s_retire[--s_retire_count];   /* swap-remove; re-test slot i */
+            continue;
+        }
+        i++;
     }
-    s_retire_count = 0;
-    if (s_retire)
+    /* The array only when no context has an entry left: another context's
+     * in-flight blocks live in it. */
+    if (s_retire && s_retire_count == 0)
     {
         struct ExecBase* const SysBase = device->sysbase;
         FreeVec(s_retire);
@@ -239,8 +249,10 @@ void v3d_frame_end(V3DDevice* device, V3DFrame* frame)
         v3d_mem_free(device, &frame->spill_blocks[i]);
     }
     frame->spill_count = 0;
-    s_job_spills = 0;
-    if (s_sacrifice_valid)
+    frame->job_spills = 0;
+    /* The sacrificial block is shared by every context: freed, like the
+     * array above, only when no context has an entry left. */
+    if (s_sacrifice_valid && s_retire_count == 0)
     {
         v3d_mem_free(device, &s_sacrifice);
         s_sacrifice_valid = 0;
@@ -249,14 +261,12 @@ void v3d_frame_end(V3DDevice* device, V3DFrame* frame)
 
 void v3d_frame_binning_job_begin(V3DFrame* frame)
 {
-    (void)frame;
-    s_job_spills = 0;
+    frame->job_spills = 0;
 }
 
 void v3d_frame_render_submitted(V3DFrame* frame)
 {
-    (void)frame;
-    s_render_seq = s_build_seq++;
+    frame->jobs_submitted++;
 }
 
 void v3d_frame_retire(V3DDevice* device, V3DFrame* frame)
@@ -264,7 +274,7 @@ void v3d_frame_retire(V3DDevice* device, V3DFrame* frame)
     int i = 0;
     while (i < s_retire_count)
     {
-        if ((int)(s_retire[i].seq - s_render_seq) <= 0)
+        if (s_retire[i].owner == frame && (int)(s_retire[i].seq - frame->jobs_submitted) <= 0)
         {
             v3d_mem m = s_retire[i].mem;
             int spill = s_retire[i].is_spill;
@@ -301,10 +311,11 @@ v3d_mem* v3d_frame_add_spill_block(V3DDevice* device, V3DFrame* frame)
         g_mglv3d_bin_spill_fails++;
         return 0;
     }
-    e->seq = s_build_seq;
+    e->seq = frame->jobs_submitted + 1;
     e->is_spill = 1;
+    e->owner = frame;
     s_retire_count++;
-    s_job_spills++;
+    frame->job_spills++;
     g_mglv3d_bin_spills++;
     return &e->mem;
 }
@@ -314,8 +325,11 @@ v3d_mem* v3d_frame_sacrificial_block(V3DDevice* device)
     if (s_sacrifice_valid)
         return &s_sacrifice;
     /* None (its allocation at context creation failed): this job's last
-     * spill block will do -- the job is dropped, nothing renders from it. */
-    if (s_job_spills > 0 && s_retire_count > 0 && s_retire[s_retire_count - 1].is_spill)
+     * spill block will do -- the job is dropped, nothing renders from it.
+     * During a binning wait only the refusing job appends, so the list's last
+     * entry is its own if its context has spills in this job. */
+    if (s_retire_count > 0 && s_retire[s_retire_count - 1].is_spill
+        && s_retire[s_retire_count - 1].owner && s_retire[s_retire_count - 1].owner->job_spills > 0)
         return &s_retire[s_retire_count - 1].mem;
     if (!alloc_spill_block(device, &s_sacrifice))
         return 0;
@@ -325,13 +339,14 @@ v3d_mem* v3d_frame_sacrificial_block(V3DDevice* device)
 
 void v3d_frame_job_dropped(V3DDevice* device, V3DFrame* frame)
 {
-    /* This job's spill blocks are the last s_job_spills entries: during a
-     * binning wait only v3d_frame_add_spill_block appends, and nothing
-     * removes. The binner has finished and the job is never rendered, so
+    /* This job's spill blocks are this context's last job_spills entries:
+     * during a binning wait only v3d_frame_add_spill_block appends, and
+     * nothing removes. The binner has finished and the job is never rendered, so
      * nothing reads them again -- left on the retire list they would wait
      * for a render that never comes, and near the reserve the next heavy job
      * could not allocate. */
-    while (s_job_spills > 0 && s_retire_count > 0 && s_retire[s_retire_count - 1].is_spill)
+    while (frame->job_spills > 0 && s_retire_count > 0 && s_retire[s_retire_count - 1].is_spill
+           && s_retire[s_retire_count - 1].owner == frame)
     {
         v3d_mem m = s_retire[--s_retire_count].mem;
 
@@ -339,14 +354,13 @@ void v3d_frame_job_dropped(V3DDevice* device, V3DFrame* frame)
             frame->spill_blocks[frame->spill_count++] = m;
         else
             v3d_mem_free(device, &m);
-        s_job_spills--;
+        frame->job_spills--;
     }
-    s_job_spills = 0;
+    frame->job_spills = 0;
 }
 
 void v3d_frame_defer_free(V3DFrame* frame, v3d_mem* mem)
 {
-    (void)frame;
     if (!retire_reserve())
     {
         g_mglv3d_retire_leaks++;
@@ -355,7 +369,8 @@ void v3d_frame_defer_free(V3DFrame* frame, v3d_mem* mem)
         return;
     }
     s_retire[s_retire_count].mem = *mem;
-    s_retire[s_retire_count].seq = s_build_seq;
+    s_retire[s_retire_count].seq = frame->jobs_submitted + 1;
     s_retire[s_retire_count].is_spill = 0;
+    s_retire[s_retire_count].owner = frame;
     s_retire_count++;
 }

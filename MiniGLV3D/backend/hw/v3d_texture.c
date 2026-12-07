@@ -474,6 +474,7 @@ typedef struct {
     v3d_mem mem;
     v3d_u8  submitted;   /* 1 once a CL that may name this block has been submitted */
     v3d_u8  release;     /* 1: freed at the drain, never pooled (v3d_texture_retire_mem) */
+    V3DDevice* owner;    /* the context (its device) whose command lists may name it */
 } v3d_parked_mem;
 
 static v3d_parked_mem s_park[V3D_TEX_PARK_MAX];
@@ -532,7 +533,7 @@ int v3d_mem_pool_alloc(V3DDevice* device, v3d_mem* out, v3d_u32 size)
     return tex_pool_alloc(device, out, size);
 }
 
-static int tex_park(v3d_mem* mem, v3d_u8 release)
+static int tex_park(V3DDevice* device, v3d_mem* mem, v3d_u8 release)
 {
     if (!mem->hostptr)
         return 0;                    /* nothing to park */
@@ -542,6 +543,7 @@ static int tex_park(v3d_mem* mem, v3d_u8 release)
     s_park[s_park_count].mem = *mem;
     s_park[s_park_count].submitted = 0;
     s_park[s_park_count].release = release;
+    s_park[s_park_count].owner = device;
     s_park_count++;
 
     /* The caller no longer owns the block; zeroing here makes a stray
@@ -555,8 +557,7 @@ static int tex_park(v3d_mem* mem, v3d_u8 release)
 
 int v3d_texture_park_mem(V3DDevice* device, v3d_mem* mem)
 {
-    (void)device;
-    return tex_park(mem, 0);
+    return tex_park(device, mem, 0);
 }
 
 /* THE POOL IS FOR SAME-SIZE RECREATIONS ONLY. tex_pool_alloc is called by
@@ -569,16 +570,19 @@ int v3d_texture_park_mem(V3DDevice* device, v3d_mem* mem)
  * sake and freed at the drain. */
 int v3d_texture_retire_mem(V3DDevice* device, v3d_mem* mem)
 {
-    (void)device;
-    return tex_park(mem, 1);
+    return tex_park(device, mem, 1);
 }
 
-void v3d_texture_parked_mark_submitted(void)
+/* SEVERAL CONTEXTS: only the presenting context's own blocks become
+ * submitted, and only its own render wait drains them (below) -- one
+ * context's wait says nothing about another's command lists. */
+void v3d_texture_parked_mark_submitted(V3DDevice* device)
 {
     int i;
 
     for (i = 0; i < s_park_count; i++)
-        s_park[i].submitted = 1;
+        if (s_park[i].owner == device)
+            s_park[i].submitted = 1;
 }
 
 void v3d_texture_drain_parked(V3DDevice* device)
@@ -590,7 +594,7 @@ void v3d_texture_drain_parked(V3DDevice* device)
         /* Parked but NOT yet submitted: the CL naming it has not gone to the
          * hardware, so this block is still live for a draw in the frame being
          * built right now. MGLFlushPendingRender can run in that state. */
-        if (!s_park[i].submitted)
+        if (!s_park[i].submitted || s_park[i].owner != device)
         {
             i++;
             continue;
@@ -611,9 +615,18 @@ void v3d_texture_drain_parked_all(V3DDevice* device)
 {
     int i;
 
-    for (i = 0; i < s_park_count; i++)
-        v3d_mem_free(device, &s_park[i].mem);
-    s_park_count = 0;
+    /* The dying context's parked blocks; another context's stay parked. */
+    i = 0;
+    while (i < s_park_count)
+    {
+        if (s_park[i].owner == device)
+        {
+            v3d_mem_free(device, &s_park[i].mem);
+            s_park[i] = s_park[--s_park_count];
+            continue;
+        }
+        i++;
+    }
 
     for (i = 0; i < s_pool_count; i++)
         v3d_mem_free(device, &s_pool[i]);
