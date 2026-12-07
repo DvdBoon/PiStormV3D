@@ -2066,32 +2066,37 @@ mgl.lib/mglChooseVertexBufferSize
 		creating it.
 		
 		INPUTS
-		size - number of entries in the vertex buffer. Set this to a
-		value equal to, or larger than your "longest" primitive, i.e. the
-		biggest number of glVertex() calls between one glBegin() and its
-		glEnd(). glColor and glTexCoord calls do not count; they only set
-		state that the next glVertex latches.
+		size - the number of entries the vertex buffer starts with. A
+		glBegin/glEnd block longer than that grows it (see NOTES), so this
+		only spares the growth when the longest block is known. glColor and
+		glTexCoord calls do not count; they only set state that the next
+		glVertex latches.
 		
 		NOTES
 		THE DEFAULT IS 1024, not the 30 or 40 base MiniGL's documentation
 		states. It is sized for the clipping headroom that batching needs,
 		and 1024 is where a larger value stops helping the gather:
-		chunk_cap is min(VertexBufferSize, MGL_MAXVERTS). Above it only a
-		display list's capacity still grows.
+		chunk_cap is min(VertexBufferSize, MGL_MAXVERTS). Above it a larger
+		start only spares the buffers growing.
 		
-		OVERFLOW IS SILENT. Nothing checks the vertex count against the
-		size, and no GL error is produced.
+		THE BUFFERS GROW WITH THE BLOCK. When a glBegin/glEnd block reaches
+		the end, the vertex buffer and every buffer sized with it double, up
+		to MGL_VB_GROW_MAX (65536, <mgl/gl.h>), and the grown size stays for
+		the context's life. Past that, or when the memory is not there, a
+		vertex is dropped with GL_OUT_OF_MEMORY. A size chosen above
+		MGL_VB_GROW_MAX is used as it is and never grows.
 		
-		It also sizes A DISPLAY LIST's capacity. A list here is a
-		captured vertex batch, so a glBegin/glEnd block larger than this
-		is truncated at capture time exactly as it would be when drawn
-		directly, with nothing to distinguish that from success.
+		A DISPLAY LIST holds what the vertex buffer held. A list here is a
+		captured vertex batch, so a glBegin/glEnd block past the largest
+		buffer is truncated at capture exactly as it would be when drawn
+		directly, with GL_OUT_OF_MEMORY flagged.
 		
 		It sizes several allocations at once, all per entry: the vertex
 		buffer, the normal buffer, the element index and its two texcoord
 		snapshots, the draw sequence buffer, and a 64-byte-per-entry
-		working buffer. A large value is not free -- glutInit asks for
-		65536, which is deliberate and costs several megabytes.
+		working buffer; all but the working buffer grow together. A large
+		value is not free -- glutInit asks for 65536, which is deliberate
+		and costs several megabytes.
 		
 		SEEALSO
 		glBegin(), glEnd(), glVertex(), glNewList(), MGLCreateContext()
@@ -3691,8 +3696,9 @@ mgl.lib/glGetFloatv
 		the two disagree by design.
 
 		GL_CURRENT_NORMAL is answered from the normal buffer rather than from
-		a scalar: the current normal is the most recent glNormal3f inside the
-		current block, and slot 0 otherwise. It is worth reading -- what a
+		a scalar: the current normal is the most recent glNormal3f, inside a
+		block or between blocks, or the one glBegin carried down to slot 0
+		when none has been made since. It is worth reading -- what a
 		program inherits from a preceding glut or glu shape is a current
 		normal, and sphere-map texgen reads it.
 
@@ -5299,8 +5305,12 @@ mgl.lib/glTexParameteri
 
 		There is no glGetTexParameter, so none of it can be read back.
 
-		glTexParameterf, glTexParameteriv and glTexParameterfv are macros
-		over this same function.
+		glTexParameteriv is a macro over this same function, and so are
+		glTexParameterf and glTexParameterfv in a program built with the
+		driver. Through the shared library glTexParameterf has a dispatch
+		slot of its own, and glTexParameterfv calls it with params[0]: a
+		value that is NaN, infinite or outside the GLint range records
+		GL_INVALID_ENUM, and any other is truncated to GLint and set here.
 
 		SEEALSO
 		glTexImage2D(), glTexEnvi(), glBindTexture()
@@ -5506,13 +5516,13 @@ mgl.lib/glArrayElement
 		refuses with GL_INVALID_OPERATION when GL_VERTEX_ARRAY is off and
 		silently drops the draw when no position array is bound.
 		
-		A run longer than the vertex buffer (mglChooseVertexBufferSize,
-		default 256) is refused one slot at a time with GL_OUT_OF_MEMORY and
-		those indices are lost.
+		A run longer than the vertex buffer grows it, as glVertex4f does, up
+		to MGL_VB_GROW_MAX; past that each further index is refused with
+		GL_OUT_OF_MEMORY and lost.
 		
-		No normal is recorded or gathered. The gather hardcodes the vertex's
-		normal index to 0, so an array-sourced vertex cannot be lit per vertex
-		and cannot be sphere-mapped per vertex; see glDrawElements.
+		No normal is recorded. The run's normals come from glDrawElements'
+		gather: GL_NORMAL_ARRAY's when it is enabled and given a pointer,
+		otherwise the current normal for every vertex; see glDrawElements.
 		
 		Only the unit 0 texture coordinate is snapshotted. Unit 1 has no
 		per-slot snapshot and is gathered as zero unless its own coordinate
@@ -5549,10 +5559,10 @@ mgl.lib/glBegin
 		       GL_QUAD_STRIP or GL_POLYGON.
 		
 		NOTES
-		CAPACITY. The block can hold at most as many vertices as the vertex
-		buffer, which is 256 by default and is set by
-		mglChooseVertexBufferSize before context creation. Every vertex past
-		that limit is dropped and flags GL_OUT_OF_MEMORY.
+		CAPACITY. The block grows the vertex buffer as it needs to, from
+		mglChooseVertexBufferSize's size (1024 by default) up to
+		MGL_VB_GROW_MAX, 65536. Every vertex past that is dropped and flags
+		GL_OUT_OF_MEMORY.
 		
 		An unrecognised mode flags GL_INVALID_ENUM and leaves no draw
 		function selected, so the matching glEnd discards the block.
@@ -6104,8 +6114,8 @@ mgl.lib/glDrawArrays
 		NORMALS come from the normal array when GL_NORMAL_ARRAY is enabled
 		and glNormalPointer has been given one; the gather then reads a normal
 		per vertex, so array-sourced geometry can be lit and sphere-mapped per
-		vertex. Without that array every gathered vertex takes normal slot 0,
-		one normal for the whole draw.
+		vertex. Without that array every gathered vertex takes the current
+		normal, one normal for the whole draw.
 		
 		Texture coordinates are gathered as s and t only. Q is forced to 1.0,
 		so a 3- or 4-component texture coordinate array's r and q have no
@@ -6155,7 +6165,7 @@ mgl.lib/glDrawElements
 		NORMALS come from the normal array, for the same reason as
 		glDrawArrays: the gather reads one per vertex when GL_NORMAL_ARRAY is
 		enabled and a pointer has been given, and otherwise every gathered
-		vertex takes normal slot 0.
+		vertex takes the current normal.
 		
 		The lock fast path DECLINES, and the ordinary gather runs instead,
 		when an index falls outside the locked range, when the locked range is
@@ -6355,8 +6365,8 @@ mgl.lib/glEnd
 		simply finds an empty buffer and returns, where GL requires
 		GL_INVALID_OPERATION.
 		
-		A block longer than the vertex buffer was already truncated by the
-		glVertex calls that overflowed, each of which flagged
+		A block longer than MGL_VB_GROW_MAX vertices was already truncated
+		by the glVertex calls past it, each of which flagged
 		GL_OUT_OF_MEMORY; glEnd draws what fitted.
 		
 		SEEALSO
@@ -7220,12 +7230,11 @@ mgl.lib/glNewList
 		drawn as it is reached.
 		
 		CAPACITY IS THE VERTEX BUFFER. A capture can only hold what the
-		vertex buffer held, so a block longer than the buffer is truncated
-		at capture exactly as it would be when drawn directly. The
-		overflowing glVertex calls flag GL_OUT_OF_MEMORY, but nothing else
-		distinguishes a truncated list from a complete one. A large list
-		needs mglChooseVertexBufferSize before the context is created; the
-		GLUT startup here already asks for 65536.
+		vertex buffer held; it grows with the block up to MGL_VB_GROW_MAX
+		(65536), and a longer block is truncated at capture exactly as it
+		would be when drawn directly. The glVertex calls past the limit
+		flag GL_OUT_OF_MEMORY, but nothing else distinguishes a truncated
+		list from a complete one.
 		
 		Both list 0 and a negative or unknown mode are refused, with
 		GL_INVALID_VALUE and GL_INVALID_ENUM respectively. A glNewList while
@@ -7274,9 +7283,11 @@ mgl.lib/glNormal3f
 		is carried into slot 0 for the next one, and the initial value is GL's
 		(0,0,1).
 		
-		The buffer holds one normal per vertex-buffer slot. Overflow flags
-		GL_OUT_OF_MEMORY and the normal is dropped, so subsequent vertices
-		keep the previous one.
+		The buffer holds one normal per vertex-buffer slot and grows with it
+		inside a block; past MGL_VB_GROW_MAX the normal is dropped with
+		GL_OUT_OF_MEMORY, so subsequent vertices keep the previous one.
+		Outside a block the normal replaces the current one in place, so any
+		number of calls between draws takes no room.
 		
 		glNormal3fv has an entry point and a dispatch slot of its own, so both
 		linkages reach the same function and its NULL guard. See glNormal3fv().
@@ -7284,8 +7295,8 @@ mgl.lib/glNormal3f
 		forms exists.
 		
 		An array draw takes its normals from GL_NORMAL_ARRAY when that array
-		is enabled and bound; otherwise every gathered vertex points at slot
-		0, so the normal set here applies to the whole draw. See
+		is enabled and bound; otherwise every gathered vertex points at the
+		current normal, so the normal set here applies to the whole draw. See
 		glNormalPointer().
 
 		SEEALSO
@@ -7367,8 +7378,8 @@ mgl.lib/glNormalPointer
 		to be enabled.
 		
 		THE CURRENT NORMAL IS CLOBBERED. A gathered normal is written into the
-		vertex's own normal-buffer slot, and slot 0 doubles as the current
-		normal, so the first vertex of the draw overwrites it. GL 1.1 specifies
+		vertex's own normal-buffer slot, and the current normal lives in one
+		of those slots, so the draw may overwrite it. GL 1.1 specifies
 		exactly this: the current normal is undefined after a DrawArrays or
 		DrawElements executed with GL_NORMAL_ARRAY enabled. Set the normal
 		again with glNormal3f before relying on it.
@@ -7736,11 +7747,11 @@ mgl.lib/glVertex4f
 		x, y, z, w - the position, in object coordinates
 		
 		NOTES
-		THE BLOCK IS BOUNDED. A vertex past the end of the vertex buffer
-		is refused with GL_OUT_OF_MEMORY and dropped. The buffer is 256
-		entries by default; use mglChooseVertexBufferSize before creating
-		the context. Without this check a large block walks off the
-		malloc'd allocation with no diagnostic.
+		THE BLOCK GROWS THE BUFFER. A vertex that reaches the end of the
+		vertex buffer doubles it and every buffer sized with it, up to
+		MGL_VB_GROW_MAX (65536); past that, or when the memory is not there,
+		the vertex is refused with GL_OUT_OF_MEMORY and dropped. The buffer
+		starts at mglChooseVertexBufferSize's size, 1024 by default.
 		
 		The colour is stamped into every vertex regardless of the shade model,
 		so that a GL_FLAT primitive whose colour changed part-way through one
@@ -9200,7 +9211,7 @@ mgl.lib/gluQuadricDrawStyle
 		THE WIRE STYLES CLAMP stacks AND loops, which GLU_FILL does not.
 		FILL opens one strip per stack, so those counts drive the NUMBER
 		of blocks; a point column and a vertical line strip are stacks+1
-		vertices in ONE block, and a block past the vertex buffer is
+		vertices in ONE block, and a block past MGL_VB_GROW_MAX vertices is
 		dropped with GL_OUT_OF_MEMORY. Both are clamped to the same bound
 		as slices.
 		
@@ -9362,13 +9373,13 @@ mgl.lib/gluCylinder
 		one, so both the normal and the traversal are flipped to keep the
 		wall facing outwards under GL_CULL_FACE.
 		
-		slices is CLAMPED, silently, to (VertexBufferSize - 1)/2 - 1,
-		because a strip ring is 2*(slices+1) vertices and the vertex buffer
-		drops everything past its end while flagging GL_OUT_OF_MEMORY; the
-		extra one is the normal buffer, see glu_MaxSlices. That bound is
-		510 at the 1024-entry default and 32766 after glutInit, which asks
-		for 65536 entries. GLU clamps to 239 for its own cache reasons,
-		which this no longer needs to undercut: 480 vertices fit.
+		slices is CLAMPED, silently, to (MGL_VB_GROW_MAX - 1)/2 - 1, 32766,
+		because a strip ring is 2*(slices+1) vertices and the vertex buffer,
+		which grows up to MGL_VB_GROW_MAX, drops everything past that while
+		flagging GL_OUT_OF_MEMORY; the extra one is the normal buffer, see
+		glu_MaxSlices. A buffer chosen larger with mglChooseVertexBufferSize
+		raises the bound with it. GLU clamps to 239 for its own cache
+		reasons, which this does not need to undercut.
 		
 		The CURRENT NORMAL on return is the last column's side normal,
 		(0, f*height/L, f*(base-top)/L) with L = hypot(base-top, height)
@@ -9420,9 +9431,9 @@ mgl.lib/gluSphere
 		A radius of exactly zero also draws its degenerate figure, and
 		still leaves a current normal behind.
 		
-		slices is CLAMPED silently to (VertexBufferSize - 1)/2 - 1: 510 at
-		the 1024-entry default, 32766 after glutInit's 65536. stacks is NOT
-		clamped, because each stack is its own strip.
+		slices is CLAMPED silently to (MGL_VB_GROW_MAX - 1)/2 - 1, 32766, as
+		for gluCylinder. stacks is NOT clamped, because each stack is its
+		own strip.
 		
 		The CURRENT NORMAL on return is load-bearing and it is
 		TEXTURE-DEPENDENT, exactly as in GLU. Untextured, the last strip
@@ -9482,8 +9493,8 @@ mgl.lib/gluDisk
 		stays +z, so a GL_CULL_FACE application would see an entirely
 		back-facing disc.
 		
-		slices is CLAMPED silently to VertexBufferSize/2 - 1, as for the
-		other two surfaces.
+		slices is CLAMPED silently to the same bound as the other two
+		surfaces, (MGL_VB_GROW_MAX - 1)/2 - 1.
 		
 		ONE NORMAL FOR THE WHOLE SURFACE, emitted before anything is
 		drawn and never respecified, so the CURRENT NORMAL on return is
@@ -9534,12 +9545,11 @@ mgl.lib/glutInit
 		If MGLInit fails this prints a message and calls exit(20); it does
 		not return a failure to the caller.
 		
-		It calls mglChooseVertexBufferSize(65536), because immediate-mode
-		GLUT code routinely emits more than the 1024-entry default in one
-		glBegin block and the excess is silently dropped with
-		GL_OUT_OF_MEMORY flagged. That costs roughly 11.5 MB across the
-		vertex, w and normal buffers and the element arrays. A caller that
-		wants a different size must call mglChooseVertexBufferSize itself
+		It calls mglChooseVertexBufferSize(65536), MGL_VB_GROW_MAX, so a
+		GLUT program starts at the size the buffers would otherwise grow to
+		and never grows them. That costs roughly 11.5 MB across the vertex,
+		w and normal buffers and the element arrays. A caller that wants a
+		different starting size must call mglChooseVertexBufferSize itself
 		AFTER glutInit and BEFORE glutCreateWindow, which is where the
 		context, and therefore the buffer, is created.
 		
@@ -10525,11 +10535,11 @@ mgl.lib/glutSolidTorus
 		set is the same torus either way, the traversal direction is not.
 		
 		SIDES IS CLAMPED to the largest a quad strip can carry. A band is
-		2*(sides+1) vertices, and a vertex past the vertex buffer is dropped with
+		2*(sides+1) vertices, and a vertex past MGL_VB_GROW_MAX is dropped with
 		GL_OUT_OF_MEMORY flagged, so without the clamp a large sides would
 		produce a torus with holes in it. The bound is glu_MaxSlices(), shared
-		with the GLU quadrics rather than recomputed, and read from the live
-		context because mglChooseVertexBufferSize can enlarge it.
+		with the GLU quadrics rather than recomputed: MGL_VB_GROW_MAX's, or
+		that of a larger buffer chosen with mglChooseVertexBufferSize.
 
 		RINGS IS DELIBERATELY NOT CLAMPED. Every ring is its own
 		glBegin block, so more rings cost more blocks and never more

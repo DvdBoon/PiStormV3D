@@ -205,8 +205,8 @@ static __attribute__((noinline)) void GatherVertexFromIndex(GLcontext context, i
 
 	/* GL_NORMAL_ARRAY, indexed by the SAME srcIndex the position used -- see
 	 * GatherVertexFromArray (vertexarray.c) for why the gathered normal goes
-	 * into NormalBuffer[dstIndex] and why slot 0 may be overwritten. Without
-	 * the array this stays 0, so an unlit indexed draw is unchanged. */
+	 * into NormalBuffer[dstIndex], and why the vertex otherwise points at the
+	 * current normal, NormalBuffer[NormalBufferPointer]. */
 	if ((context->ClientState & GLCS_NORMAL) && context->NormalArrayPointer != NULL)
 	{
 		const GLfloat *nsrc = (const GLfloat *)((const GLubyte *)context->NormalArrayPointer
@@ -219,7 +219,7 @@ static __attribute__((noinline)) void GatherVertexFromIndex(GLcontext context, i
 	}
 	else
 	{
-		dst->normal = 0;
+		dst->normal = context->NormalBufferPointer;
 	}
 	/* Real per-pixel Q perspective correction: same as vertexarray.c's
 	 * GatherVertexFromArray -- array-mode vertices never go through

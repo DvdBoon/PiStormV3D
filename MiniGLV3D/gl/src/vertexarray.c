@@ -741,15 +741,15 @@ static __attribute__((noinline)) void GatherVertexFromArray(GLcontext context, i
 	 * NormalBuffer is allocated at VertexBufferSize, the same bound dstIndex
 	 * already respects.
 	 *
-	 * Slot 0 doubles as the CURRENT normal (GLBegin copies the last pushed one
-	 * down into it), so the dstIndex==0 vertex overwrites it. That is what GL
-	 * 1.1 specifies: the current normal is undefined after a DrawArrays or
-	 * DrawElements that had GL_NORMAL_ARRAY enabled.
+	 * The CURRENT normal is NormalBuffer[NormalBufferPointer], so a gathered
+	 * normal may overwrite it. That is what GL 1.1 specifies: the current
+	 * normal is undefined after a DrawArrays or DrawElements that had
+	 * GL_NORMAL_ARRAY enabled.
 	 *
-	 * Without the array this stays 0 exactly as before, which is what keeps the
-	 * whole feature behind the lit switch: draw.c only reads NormalBuffer when
-	 * its D_SR_LIT shape bit is set, so an unlit array draw pays nothing here
-	 * beyond the branch.
+	 * Without the array the vertex points at the current normal, as
+	 * GLVertex4f's do -- set by glNormal3f outside a block (slot 1) or left by
+	 * the last one inside it. draw.c only reads NormalBuffer when its D_SR_LIT
+	 * shape bit is set, so an unlit array draw pays nothing here.
 	 */
 	if ((context->ClientState & GLCS_NORMAL) && context->NormalArrayPointer != NULL)
 	{
@@ -763,7 +763,7 @@ static __attribute__((noinline)) void GatherVertexFromArray(GLcontext context, i
 	}
 	else
 	{
-		dst->normal = 0;
+		dst->normal = context->NormalBufferPointer;
 	}
 	/* Real per-pixel Q perspective correction: array-mode vertices never go
 	 * through GLTexCoord4f, so `.q` here would otherwise be whatever stale
@@ -893,8 +893,8 @@ static __attribute__((noinline)) void GatherVertexFromArray(GLcontext context, i
  * gather stores for it, so the loops test nothing per vertex.
  *
  * Every field something reads gets the generic gather's bits: floats are
- * copied as integers, w and q are 1.0f (0x3F800000), normal is 0, and byte
- * colours come from g_ub2f. The generic gather moves a float position through
+ * copied as integers, w and q are 1.0f (0x3F800000), normal is the current
+ * normal's index (read once, in gf_decode), and byte colours come from g_ub2f. The generic gather moves a float position through
  * the FPU, which differs from the raw copy only for a signalling NaN (quieted)
  * or, on an FPU that flushes to zero, a denormal. .bx/.by/.bz/.bw are not
  * written: the CPU clipping path (hclip.c/aclip.c, v_Transform) is what reads
@@ -910,6 +910,7 @@ typedef struct
 	GLint pos_stride, col_stride, tex0_stride, tex1_stride;
 	int pos_int, col_kind;
 	ULONG col_const[4], tex0_const[2];	/* the stride-0 sources */
+	GLuint normal;				/* NormalBufferPointer: every vertex's normal index */
 } gf_layout;
 
 static const ULONG s_gf_zero2[2] = { 0, 0 };	/* unit 1 off: u1 = v1 = 0.0f */
@@ -936,6 +937,7 @@ static int gf_decode(GLcontext context, gf_layout *L, int elem_snapshots)
 	 */
 	if ((context->ClientState & GLCS_NORMAL) && context->NormalArrayPointer != NULL)
 		return 0;
+	L->normal = context->NormalBufferPointer;   /* the current normal, as the generic gather */
 
 	/*
 	 * MGL_ARRAY_TRANSFORMATIONS off means the arrays are LITTLE-ENDIAN floats
@@ -1023,7 +1025,7 @@ static int gf_decode(GLcontext context, gf_layout *L, int elem_snapshots)
 /* One vertex. pos_int and col_kind are constants at every call, so each
  * instance of the loops below is straight-line code. */
 static __inline__ __attribute__((always_inline)) void gf_vertex(MGLVertex *d, const GLubyte *p, const GLubyte *c,
-                                                                const GLubyte *t0, const GLubyte *t1,
+                                                                const GLubyte *t0, const GLubyte *t1, const GLuint nrm,
                                                                 const int pos_int, const int col_kind)
 {
 	if (pos_int)
@@ -1040,7 +1042,7 @@ static __inline__ __attribute__((always_inline)) void gf_vertex(MGLVertex *d, co
 	}
 	*(ULONG *)&d->v.w = 0x3F800000UL;	/* 1.0f */
 	*(ULONG *)&d->q = 0x3F800000UL;
-	d->normal = 0;
+	d->normal = nrm;
 
 	if (col_kind == GF_COL_F4)
 	{
@@ -1081,10 +1083,11 @@ static __inline__ __attribute__((always_inline)) void gf_run(const gf_layout *L,
 	const GLubyte *c  = L->col  + src * cs;
 	const GLubyte *t0 = L->tex0 + src * t0s;
 	const GLubyte *t1 = L->tex1 + src * t1s;
+	const GLuint nrm = L->normal;
 
 	for (; n > 0; n--)
 	{
-		gf_vertex(d, p, c, t0, t1, pos_int, col_kind);
+		gf_vertex(d, p, c, t0, t1, nrm, pos_int, col_kind);
 		d++;
 		p += ps;
 		c += cs;
@@ -1099,12 +1102,13 @@ static __inline__ __attribute__((always_inline)) void gf_run_indexed(const gf_la
 {
 	const GLint ps = L->pos_stride, cs = L->col_stride, t0s = L->tex0_stride, t1s = L->tex1_stride;
 	const GLubyte *p = L->pos, *c = L->col, *t0 = L->tex0, *t1 = L->tex1;
+	const GLuint nrm = L->normal;
 
 	for (; n > 0; n--)
 	{
 		int s = *idx++;
 
-		gf_vertex(d, p + s * ps, c + s * cs, t0 + s * t0s, t1 + s * t1s, pos_int, col_kind);
+		gf_vertex(d, p + s * ps, c + s * cs, t0 + s * t0s, t1 + s * t1s, nrm, pos_int, col_kind);
 		d++;
 	}
 }

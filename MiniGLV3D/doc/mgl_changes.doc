@@ -22,7 +22,7 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
-	1.25 (20261207) - 3 AREAS, one revision for the day.
+	1.25 (20261207) - 6 AREAS, one revision for the day.
 	
 	                  GLFINISH RENDERS THE DRAWS BINNED SO FAR. Everything issued before it is complete
 	                  when it returns, as GL 1.1 requires: a frame holding geometry is split the way
@@ -36,6 +36,23 @@ mgl.lib/--changelog--
 	                  GLREADPIXELS AND GLFINISH NO LONGER SAY A GLFINISH BEFORE A READBACK BLOCKS.
 	                  Nothing measured that. Both now say only that it is not needed, since
 	                  glReadPixels performs its own wait.
+	
+	                  GLTEXPARAMETERF HAS A DISPATCH SLOT OF ITS OWN. glTexParameteri's NOTES say so:
+	                  through the shared library glTexParameterf and glTexParameterfv refuse a value
+	                  that is NaN, infinite or outside GLint with GL_INVALID_ENUM before the integer
+	                  call; built with the driver they remain macros over glTexParameteri.
+	
+	                  A GLBEGIN/GLEND BLOCK GROWS THE VERTEX BUFFERS instead of losing what does not fit.
+	                  mglChooseVertexBufferSize, glBegin, glEnd, glVertex4f, glArrayElement, glNormal3f,
+	                  glNewList, glutInit, the GLU surfaces and glutSolidTorus say so: the buffers double
+	                  up to MGL_VB_GROW_MAX (65536), the slice clamps take that as their bound, and the
+	                  default the entries quoted as 256 is 1024.
+	
+	                  AN ARRAY DRAW WITHOUT GL_NORMAL_ARRAY TAKES THE CURRENT NORMAL. glNormal3f set
+	                  outside a block, or the last one of a glBegin/glEnd block, now reaches a lit or
+	                  sphere-mapped glDrawArrays, glDrawElements or glArrayElement run; it read slot 0,
+	                  which only glBegin fills. glGetFloatv, glArrayElement, glDrawArrays,
+	                  glDrawElements, glNormal3f and glNormalPointer say so.
 	
 	1.24 (20261206) - LOCKED GL_TRIANGLES, one revision for the day.
 	
