@@ -1356,7 +1356,7 @@ static void gl_EmitCullBlendState(GLcontext context, GLboolean smooth, GLboolean
 		 * the enable plus the six BLEND_CFG fields (only meaningful when on). */
 		bsrc = (UBYTE)backend->blend_srcmode;
 		bdst = (UBYTE)backend->blend_dstmode;
-		if (context->Target565)
+		if (context->Target565 && !context->DrawFBO)   /* an object is RGBA8, with alpha */
 		{
 			bsrc = gl_BlendNoDstAlpha(bsrc, 1);
 			bdst = gl_BlendNoDstAlpha(bdst, 0);
