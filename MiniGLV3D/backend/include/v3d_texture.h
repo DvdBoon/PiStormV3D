@@ -373,9 +373,10 @@ void v3d_texture_upload_rgba8_subimage(V3DDevice* device, V3DTexture* tex, v3d_u
                                         const void* src, v3d_u32 srcStride,
                                         int xoffset, int yoffset, int width, int height);
 
-/* Level 0's UIF column height in UIF blocks as the TMU reads it: the image's
- * own blocks, plus ub_pad only for UIF_XOR, the one tiling
- * v3d_texture_emit_state hands ub_pad to. 0 for the other tilings. */
+/* Level 0's UIF column height in UIF blocks as the TMU reads it: its padded
+ * height, ub_pad included, for UIF_XOR and UIF_NO_XOR alike (the TMU pads a
+ * UIF_NO_XOR level too, though v3d_texture_emit_state hands it no ub_pad).
+ * 0 for the other tilings. */
 v3d_u32 v3d_texture_level0_ub(const V3DTexture* tex);
 
 /* Level 0's box (x,y,width,height) untiled into dst as RGBA8 rows of
