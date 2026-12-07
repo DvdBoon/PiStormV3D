@@ -1800,6 +1800,11 @@ void GLTexSubImage2DNoMIP(GLcontext context, GLenum target, GLint level, GLint x
 		    ((xoffset + width) > lvl_w) || ((yoffset + height) > lvl_h)) return;
 	}
 
+	/* No source, nothing to write -- and no read from address 0, which is the
+	 * Amiga's chip RAM, CIAs and custom-chip registers over the real bus
+	 * (glTexImage2D's NULL case defines the level instead). */
+	if (pixels == NULL) return;
+
 	/* THE SAME THREE-TERM FAST PATH GLTexImage2DNoMIP HAS, and it needs all
 	 * three terms. The uploader takes a const source with its own stride and
 	 * addresses it from the box origin, so a tightly packed RGBA8 buffer is
