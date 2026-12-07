@@ -22,7 +22,7 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
-	1.25 (20261207) - 9 AREAS, one revision for the day.
+	1.25 (20261207) - 11 AREAS, one revision for the day.
 	
 	                  GLFINISH RENDERS THE DRAWS BINNED SO FAR. Everything issued before it is complete
 	                  when it returns, as GL 1.1 requires: a frame holding geometry is split the way
@@ -68,6 +68,15 @@ mgl.lib/--changelog--
 	                  them and glIsEnabled answers; neither changes rendering. MGLSetState, glEnable,
 	                  glIsEnabled, glLineWidth, glLightfv and --info-- say so, and no longer call either
 	                  name absent from <mgl/gl.h>.
+	
+	                  GLGET ANSWERS THE DISPLAY-LIST NAMES. glGetBooleanv: GL_LIST_INDEX, GL_LIST_MODE,
+	                  GL_LIST_BASE and GL_MAX_LIST_NESTING are in the table every glGet reads.
+	
+	                  WIDER TEXEL TYPES, TEXTURE MEMORY, LIST NAMES. glTexImage2D and glTexSubImage2D
+	                  convert GL_FLOAT, GL_BYTE, GL_SHORT, GL_INT and the unsigned 16/32-bit types to
+	                  bytes, and refuse any other type with GL_INVALID_ENUM; glPixelStorei keeps
+	                  GL_UNPACK_SWAP_BYTES per context. MGLTexMemStat reports the textures' memory.
+	                  glNewList, glGenLists and glDeleteLists stop at 2^20 names.
 	
 	1.24 (20261206) - LOCKED GL_TRIANGLES, one revision for the day.
 	

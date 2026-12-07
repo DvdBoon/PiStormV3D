@@ -1759,28 +1759,23 @@ mgl.lib/MGLTexMemStat
 		MGLTexMemStat( GLcontext, GLint *, GLint * )
 		
 		FUNCTION
-		This function requests information about the library's texture
-		scratch allocator.
+		This function reports the memory the context's textures take.
 		
 		INPUTS
 		context - the rendering context. gl.h also defines
 		mglTexMemStat(Current, Peak).
-		current - pointer to a GLint that will be filled with the number
-		of bytes currently held by that allocator. May be NULL.
+		current - pointer to a GLint that will be filled with the bytes
+		the resident textures' blocks take, mip levels included, plus any
+		conversion scratch in use. May be NULL.
 		peak - pointer to a GLint that will be filled with the highest
-		number of bytes it has held at one time. May be NULL.
+		value current has had when asked. May be NULL.
 		
 		NOTES
-		IT DOES NOT REPORT TEXTURE MEMORY. The counters belong to the
-		original's small CPU-side byte-accounting allocator, and the only
-		thing this driver allocates through it is the scratch buffer used
-		to convert an application's pixels to RGBA8 -- freed as soon as
-		the upload is done. The memory the textures actually occupy is
-		owned by the backend texture objects and is not counted at all.
-		
-		So an application holding many megabytes of resident textures
-		normally reads a current of 0 between uploads, and a peak that
-		reflects its single largest texture rather than its total.
+		THE COUNT IS TAKEN AT THE CALL: the texture table is walked and every
+		texture's block summed, so it is a stats query, not something to
+		call every frame. A texture deleted this frame and still parked for
+		the GPU is no longer counted. The peak only covers the moments the
+		call was made.
 		
 		The counters are library-wide statics, not per context, so two
 		contexts open at once share them. They are reset when a context
@@ -3584,6 +3579,11 @@ mgl.lib/glGetBooleanv
 		GL_DEPTH_WRITEMASK answers glDepthMask's field, which is also the
 		field glEnable(GL_DEPTH_WRITEMASK) writes -- see glEnable().
 
+		DISPLAY LISTS: GL_LIST_INDEX and GL_LIST_MODE answer the list being
+		compiled and its mode, 0 outside glNewList/glEndList; GL_LIST_BASE
+		answers 0, there being no glListBase; GL_MAX_LIST_NESTING (0x0B31,
+		which <mgl/gl.h> does not name) answers 64, GL's minimum.
+
 		FRAMEBUFFER OBJECTS: GL_FRAMEBUFFER_BINDING_EXT and
 		GL_RENDERBUFFER_BINDING_EXT answer the bound names,
 		GL_MAX_RENDERBUFFER_SIZE_EXT 4096 and GL_MAX_COLOR_ATTACHMENTS_EXT 1.
@@ -4283,9 +4283,11 @@ mgl.lib/glPixelStorei
 		negative row length or skip is GL_INVALID_VALUE. A rejected value
 		leaves the old one in place.
 
-		GL_UNPACK_SWAP_BYTES and GL_UNPACK_LSB_FIRST are LEGAL GL NAMES THAT
-		ARE SILENTLY IGNORED -- not stored, not applied, and deliberately not
-		an error, since refusing a legal name would be worse.
+		GL_UNPACK_SWAP_BYTES is stored per context and applied to the
+		multi-byte texel types of glTexImage2D, the only ones it can apply
+		to. GL_UNPACK_LSB_FIRST is a LEGAL GL NAME THAT IS SILENTLY IGNORED --
+		not stored, not applied, and deliberately not an error, since
+		refusing a legal name would be worse.
 		GL_PACK_LSB_FIRST is stored and answered but applies only to
 		GL_BITMAP, which this driver never reads.
 
@@ -5192,17 +5194,19 @@ mgl.lib/glTexImage2D
 		border - ignored
 		format - GL_RGBA, GL_RGB, GL_LUMINANCE_ALPHA, GL_LUMINANCE,
 		         GL_ALPHA, GL_COLOR_INDEX, or the counts 3 and 4
-		type - GL_UNSIGNED_BYTE, MGL_UNSIGNED_SHORT_5_6_5 or
-		       MGL_UNSIGNED_SHORT_4_4_4_4
+		type - GL_UNSIGNED_BYTE, MGL_UNSIGNED_SHORT_5_6_5,
+		       MGL_UNSIGNED_SHORT_4_4_4_4, GL_FLOAT, GL_BYTE, GL_SHORT,
+		       GL_INT, GL_UNSIGNED_SHORT or GL_UNSIGNED_INT
 		pixels - the texel data, or NULL to define the level without data
 
 		NOTES
-		ONLY THREE TYPES ARE ACCEPTED. GL_UNSIGNED_BYTE and MiniGL's two
-		packed 16-bit types; every other GL 1.1 type, GL_FLOAT, GL_SHORT,
-		GL_UNSIGNED_INT and the rest, is refused with
-		GL_INVALID_OPERATION. The check is essential rather than tidy: the
-		format-to-source mapping does not look at `type` for GL_RGBA and
-		GL_RGB, so float pixels would otherwise be uploaded as bytes.
+		THE OTHER COMPONENT TYPES ARE CONVERTED TO BYTES. GL_FLOAT, GL_BYTE,
+		GL_SHORT, GL_INT, GL_UNSIGNED_SHORT and GL_UNSIGNED_INT go through a
+		CPU copy of the image with GL's rules -- floats clamped to [0,1],
+		unsigned c/(2^b-1), signed (2c+1)/(2^b-1) clamped at 0 -- honouring
+		the unpack row length, skips, alignment and GL_UNPACK_SWAP_BYTES, and
+		are then uploaded as GL_UNSIGNED_BYTE. They are taken with every
+		format but GL_COLOR_INDEX. Any other type records GL_INVALID_ENUM.
 
 		INTERNALFORMAT IS NOT REALLY HONOURED. Every texture is stored as
 		RGBA8 whatever is asked for; internalformat is read for two things
@@ -5352,13 +5356,12 @@ mgl.lib/glTexSubImage2D
 		width - width of the rectangle
 		height - height of the rectangle
 		format - as glTexImage2D
-		type - GL_UNSIGNED_BYTE, MGL_UNSIGNED_SHORT_5_6_5 or
-		       MGL_UNSIGNED_SHORT_4_4_4_4
+		type - as glTexImage2D
 		pixels - the texel data; NULL changes nothing and records no error
 
 		NOTES
-		The same format and type restrictions as glTexImage2D(), and the same
-		GL_INVALID_OPERATION for any other type.
+		The same formats and types as glTexImage2D(), the same conversion of
+		the wider types, and the same GL_INVALID_ENUM for any other type.
 
 		THE RGBA8 FAST PATH applies here as it does to glTexImage2D: an
 		RGBA8 source, into a texture whose internalformat keeps alpha, with
@@ -6044,7 +6047,8 @@ mgl.lib/glDeleteLists
 		A negative range flags GL_INVALID_VALUE and nothing is deleted.
 		
 		Names that are not lists, and name 0, are silently ignored, as GL
-		specifies.
+		specifies. The range stops at the end of the name table, so a huge
+		or wrapping range never reaches names below list.
 		
 		Deleting the list currently being compiled abandons the compile
 		rather than leaving a dangling reference. The matching glEndList then
@@ -6435,7 +6439,8 @@ mgl.lib/glGenLists
 		NOTES
 		A negative range flags GL_INVALID_VALUE and returns 0.
 		
-		The name table grows by doubling and is never released. It is
+		The name table grows by doubling, up to 2^20 names, and is never
+		released; a range that would pass 2^20 returns 0. It is
 		file-static, not per context, because this driver runs one context at
 		a time; GL scopes lists to a context share group, which here amounts
 		to the same thing.
@@ -7255,7 +7260,8 @@ mgl.lib/glNewList
 		another list is being compiled flags GL_INVALID_OPERATION.
 		
 		Redefining an existing list frees its batches and replaces them.
-		Defining a name glGenLists never handed out is legal.
+		Defining a name glGenLists never handed out is legal. A name of 2^20
+		or more records GL_OUT_OF_MEMORY and nothing is compiled.
 		
 		The vertices are NOT baked. Nothing is pre-transformed, so texgen and
 		the current colour are resolved at replay; see glCallList.
