@@ -940,8 +940,8 @@ void        GLCallList(GLcontext context, GLuint list);
  * record that being lit otherwise frees, plus its own vertex shader per lit
  * shape. It is paid only by a draw that enables it; see glColorMaterial.
  *
- * GL_SPECULAR is stored and folded but the shader does not yet consume it; see
- * the note on GLMaterialf in light.c.
+ * GL_SPECULAR is consumed: the lit shaders add the specular product times
+ * (N.H)^shininess, viewer at infinity, only where N.L > 0.
  * ========================================================================== */
 
 /*
