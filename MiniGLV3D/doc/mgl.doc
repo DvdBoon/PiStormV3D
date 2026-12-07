@@ -599,6 +599,12 @@ mgl.lib/MGLCreateContextFromBitMap
 		16-bit bitmap is refused rather than rendered as garbage, since
 		V3D writes RGBA8 and this driver has no format-conversion step.
 		
+		THE BYTE ORDER FOLLOWS THE BITMAP'S PIXEL FORMAT. A PIXFMT_BGRA32
+		bitmap is written B,G,R,A and a PIXFMT_RGBA32 one R,G,B,A, and
+		glReadPixels reads either back in GL's order. The alpha-first
+		formats, ARGB32 and ABGR32, still get a context but are written
+		B,G,R,A, so their red and blue come out wrong.
+		
 		The bitmap must outlive the context and is never freed by the
 		driver.
 		
@@ -703,6 +709,13 @@ mgl.lib/MGLCreateContextFromWindow
 		MGLResizeContext does nothing for this context -- it resizes
 		fullscreen contexts only. To follow a window resize, delete the
 		context and create a new one.
+		
+		A WINDOW THAT GROWS keeps the picture at the size the context was
+		created with; MGLSwitchDisplay never blits more, and leaves the rest
+		of the inner area alone. A GimmeZeroZero window gets the picture at
+		its inner (0,0). The off-screen bitmap is allocated as a friend of
+		the window's; when it is PIXFMT_RGBA32 it is written R,G,B,A, as
+		MGLCreateContextFromBitMap describes.
 		
 		SHUTDOWN ORDER: this matters only if you rely on the driver's
 		IntuitionBase. MGLTerm NULLs that one, so close your window
@@ -1712,6 +1725,10 @@ mgl.lib/MGLSwitchDisplay
 		the driver holds locked, and cybergraphics forbids that; so
 		windowed mode gives up the cross-frame overlap that fullscreen
 		keeps.
+		
+		The blit is never larger than the context: the part of a window
+		that grew after the create is left alone. A GimmeZeroZero window
+		gets the picture at its inner (0,0).
 		
 		For a context created from a bitmap it finishes the frame and
 		returns. NOTHING IS BLITTED -- the host presents. That is the
@@ -9639,7 +9656,7 @@ mgl.lib/glutInitDisplayMode
 		double-buffer.
 		
 		SERVED -- GLUT_RGB, GLUT_RGBA and GLUT_SINGLE, which are all zero;
-		GLUT_ALPHA, because the surface is 32-bit BGRA; and GLUT_DEPTH,
+		GLUT_ALPHA, because the surface has 8 bits of alpha; and GLUT_DEPTH,
 		because a depth buffer is always allocated. The ABSENCE of a bit is
 		never an error and never removes anything: a request names a
 		MINIMUM, so a drawable carrying more than was asked for satisfies
@@ -10090,7 +10107,9 @@ mgl.lib/glutGet
 		not that), and GLUT_WINDOW_FORMAT_ID (the screen's display mode
 		ID, the AmigaOS counterpart of the X visual id GLUT returns).
 		
-		FIXED BY THE SURFACE, which is PIXFMT_BGRA32 throughout:
+		FIXED BY THE SURFACE, 8 bits a channel and 32 to the pixel
+		throughout (B,G,R,A, or R,G,B,A in a window whose off-screen bitmap
+		is PIXFMT_RGBA32):
 		GLUT_WINDOW_BUFFER_SIZE 32, RED, GREEN, BLUE and ALPHA_SIZE 8
 		each, GLUT_WINDOW_RGBA 1, GLUT_WINDOW_COLORMAP_SIZE 0 (GLUT's own
 		answer for an RGBA visual).

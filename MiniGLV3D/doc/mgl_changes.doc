@@ -22,7 +22,7 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
-	1.25 (20261207) - 13 AREAS, one revision for the day.
+	1.25 (20261207) - 14 AREAS, one revision for the day.
 	
 	                  GLFINISH RENDERS THE DRAWS BINNED SO FAR. Everything issued before it is complete
 	                  when it returns, as GL 1.1 requires: a frame holding geometry is split the way
@@ -90,6 +90,12 @@ mgl.lib/--changelog--
 	                  GL_REPLACE and GL_DECAL keep the fragment's alpha for an RGB or LUMINANCE
 	                  texture, and GL_REPLACE its colour for an ALPHA one. glTexSubImage2D: only an
 	                  RGBA texture takes the RGBA8 fast path.
+	
+	                  BITMAP AND WINDOW CONTEXTS. MGLCreateContextFromBitMap: a PIXFMT_RGBA32 bitmap
+	                  is written R,G,B,A instead of with red and blue swapped, and so is a window whose
+	                  off-screen bitmap is. MGLSwitchDisplay: a window context's blit is never larger
+	                  than the context, and a GimmeZeroZero window gets it at its inner (0,0).
+	                  MGLCreateContextFromWindow and glutGet say so.
 	
 	1.24 (20261206) - LOCKED GL_TRIANGLES, one revision for the day.
 	
