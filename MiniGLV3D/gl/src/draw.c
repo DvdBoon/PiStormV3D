@@ -787,31 +787,63 @@ typedef char g_shader_variant_count_check[(sizeof(g_shader_variant) == V3D_MAX_S
 
 static ULONG g_shader_offset[V3D_MAX_SHADER_VARIANTS];   /* byte offset of each shader */
 
-static int gl_EnsureShaders(GLcontext context)
+/*
+ * ONE ASSEMBLY AT A TIME. The pool and the assembler's scratch are file
+ * statics (v3d_assembler.c), and gl_EnsureShaders runs on a context's FIRST
+ * DRAW, not at its creation, outside any lock the shell takes for it. Two
+ * programs drawing for the first time together would assemble into the same
+ * pool, and the second's v3d_assemble_builtin_shaders would free it under the
+ * first (and before the pool, both garbled the shared assembler statics). So
+ * assemble, upload and free hold this semaphore. It is made on first use:
+ * Forbid covers only that InitSemaphore, never the assembly itself.
+ */
+static struct SignalSemaphore s_shader_sem;
+static volatile int s_shader_sem_made;
+
+static void d_ShaderLock(struct ExecBase* SysBase)
+{
+	if (!s_shader_sem_made)
+	{
+		Forbid();
+		if (!s_shader_sem_made)
+		{
+			InitSemaphore(&s_shader_sem);
+			s_shader_sem_made = 1;
+		}
+		Permit();
+	}
+	ObtainSemaphore(&s_shader_sem);
+}
+
+static int gl_EnsureShadersLocked(GLcontext context)
 {
 	V3DContext* backend = &context->backend;
 	ULONG total = 0;
 	int i;
 
+	/* Again, under the lock: two tasks drawing into the same context may both
+	 * have seen it unset, and the first has assembled and uploaded since. */
 	if (backend->shaders_ready)
 		return 0;
 
 	D(("gl_EnsureShaders: assembling and validating shaders\n"));
 
-	if (!v3d_assemble_builtin_shaders(&context->device))
-	{
-		D(("gl_EnsureShaders: v3d_assemble_builtin_shaders failed\n"));
-		return -1;
-	}
-
 	/* See V3D_SLOT: a table whose appended entries are out of enum order
-	 * would select wrong shaders everywhere; refuse it here, once. */
+	 * would select wrong shaders everywhere; refuse it here, once. Before the
+	 * assembly: the check reads only the const table, and a refusal after it
+	 * would have to free the pool. */
 	for (i = V3D_SHADER_VARIANT_VERTEX_BESWAP; i < V3D_MAX_SHADER_VARIANTS; i++)
 		if (g_shader_variant[i] != i)
 		{
 			E(("gl_EnsureShaders: shader slot %ld does not hold variant %ld\n", (LONG)i, (LONG)i));
 			return -1;
 		}
+
+	if (!v3d_assemble_builtin_shaders(&context->device))
+	{
+		D(("gl_EnsureShaders: v3d_assemble_builtin_shaders failed\n"));
+		return -1;
+	}
 
 	/*
 	 * THE LAYOUT IS COMPUTED, NOT LITERAL. The shaders are laid end to end and
@@ -833,6 +865,7 @@ static int gl_EnsureShaders(GLcontext context)
 	if (v3d_mem_alloc(&context->device, &backend->shader_code_mem, total) < 0)
 	{
 		D(("gl_EnsureShaders: v3d_mem_alloc failed for %ld bytes\n", (LONG)total));
+		v3d_free_builtin_shaders(&context->device);
 		return -2;
 	}
 	/* No explicit memset here -- v3d_mem_alloc's own AllocVec call already
@@ -847,6 +880,9 @@ static int gl_EnsureShaders(GLcontext context)
 		for (k = 0; k < s->numInstructions; k++)
 			dst[k] = byteswap64(s->instructions[k]);
 	}
+	/* The host copy has done its job: the GPU's is the one every draw uses,
+	 * so the pool goes now rather than staying for the library's life. */
+	v3d_free_builtin_shaders(&context->device);
 
 	{
 		struct ExecBase* const SysBase = context->device.sysbase;
@@ -858,6 +894,20 @@ static int gl_EnsureShaders(GLcontext context)
 	D(("gl_EnsureShaders: OK, %ld variants in %ld bytes (was 114 x 1024 = 116736), code_mem=%08lx\n",
 	   (LONG)V3D_MAX_SHADER_VARIANTS, (LONG)total, (ULONG)backend->shader_code_mem.hostptr));
 	return 0;
+}
+
+static int gl_EnsureShaders(GLcontext context)
+{
+	struct ExecBase* const SysBase = context->device.sysbase;
+	int rc;
+
+	if (context->backend.shaders_ready)
+		return 0;
+
+	d_ShaderLock(SysBase);
+	rc = gl_EnsureShadersLocked(context);
+	ReleaseSemaphore(&s_shader_sem);
+	return rc;
 }
 
 /*
@@ -4797,7 +4847,7 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	 *
 	 * So the shader gets the modelview and the normal matrix and does the work
 	 * per vertex. Two 4x4 matrices in the tail fit: the plain lit shaders are
-	 * 170 and 175 instructions of 256. */
+	 * 170 and 175 instructions long. */
 	if (lit)
 	{
 		FLOAT*  tail = (FLOAT*)(vu + 1);

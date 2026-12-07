@@ -10347,24 +10347,30 @@ static const char* g_fragment_shader_textured_smooth_point_smooth_assembly[] = {
  * static file-scope buffers.
  */
 #include "../include/v3d_shader_assembler.h"
+#include <exec/memory.h>
+#include <proto/exec.h>
 
 /*
- * static, not a stack-local -- struct v3d_qpu_instr is 88 bytes, so a
- * V3D_SHADER_MAX_INSTRUCTIONS-entry stack array here would be 11264 bytes,
- * plus another ~126 bytes for the
- * per-iteration struct v3d_qpu_assemble_arguments below (static for the
- * same reason). That much stack overflows and corrupts memory, which is
- * why rpiv3d.library's own v3d_assemble() used static file-scope buffers
- * too.
+ * Never stack-locals -- struct v3d_qpu_instr is 88 bytes, so the validator's
+ * V3D_SHADER_MAX_INSTRUCTIONS-entry scratch would be 90,112 bytes of stack,
+ * plus another ~126 bytes for the per-iteration struct
+ * v3d_qpu_assemble_arguments below. That much stack overflows and corrupts
+ * memory, which is why rpiv3d.library's own v3d_assemble() used static
+ * file-scope buffers.
  *
- * Making them static is safe here because this is purely internal scratch
- * space for one function call, never observed outside it, with no
- * re-entrancy concern: v3d_assemble_one_shader is only ever called
- * sequentially -- fragment, then vertex, then coordinate -- never nested
- * or concurrent. The "object, not global" rule this deviates from is about
- * STATE other code observes across calls (V3DTexture, V3DContext).
+ * The scratch and the pool (the packed code of every variant, end to end) are
+ * allocated by v3d_assemble_builtin_shaders; the scratch is freed as soon as
+ * the last shader is validated, the pool by v3d_free_builtin_shaders once
+ * gl_EnsureShaders has copied the code to the GPU. The pointers are static,
+ * which is safe because gl_EnsureShaders holds a semaphore around assembly,
+ * upload and free (draw.c, d_ShaderLock): never nested or concurrent, also
+ * with several programs drawing for the first time at once. The "object,
+ * not global" rule this deviates from is about STATE other code observes
+ * across calls (V3DTexture, V3DContext).
  */
-static struct v3d_qpu_instr unpackedInstructions[V3D_SHADER_MAX_INSTRUCTIONS];
+static struct v3d_qpu_instr* unpackedInstructions;   /* V3D_SHADER_MAX_INSTRUCTIONS entries */
+static v3d_qpu_instruction*  s_pool;                 /* V3D_SHADER_POOL_INSTRUCTIONS entries */
+static int                   s_pool_used;
 static struct v3d_qpu_assemble_arguments assembleArguments;
 
 /*
@@ -10449,7 +10455,8 @@ static int v3d_assemble_into(struct v3d_device_info* devinfo, const char* name,
 
         if (numInstructions >= capacity)
         {
-            D(("v3d_assemble_into: %s ran out of space (max %ld instructions)\n", name, (LONG)capacity));
+            D(("v3d_assemble_into: %s ran out of space (%ld instructions: the per-shader maximum or what is left of the pool)\n",
+               name, (LONG)capacity));
             NOTE_FAILURE(name, "ran out of space", assemblyLines[assemblyLine], assemblyLine);
             return FALSE;
         }
@@ -10486,11 +10493,11 @@ static int v3d_assemble_into(struct v3d_device_info* devinfo, const char* name,
 }
 
 /*
- * The 113 ordinary shaders. The cap is V3D_SHADER_MAX_INSTRUCTIONS, 256, and
- * it is the ASSEMBLER's buffer rather than a GPU slot size: the shaders are
- * packed end to end in one allocation, so a longer one costs bytes, not a
- * neighbour. Overrunning it fails loudly at init, caught by
- * shader_assembler_test.
+ * One shader, into the pool after the ones before it. Its capacity is the
+ * one-shader cap or what the pool has left, whichever is less: these are the
+ * ASSEMBLER's buffers rather than GPU slot sizes (the GPU copy is packed end
+ * to end too), so a longer shader costs bytes, not a neighbour. Overrunning
+ * either fails loudly at init, caught by shader_assembler_test.
  */
 /*
  * GL_ADD on unit 0 under the alpha test, flat textured. Each compare
@@ -10617,10 +10624,18 @@ static int v3d_assemble_one_shader(struct v3d_device_info* devinfo, const char* 
                                     const char** assemblyLines, int numAssemblyLines,
                                     V3DAssembledShader* out)
 {
+    int capacity = V3D_SHADER_POOL_INSTRUCTIONS - s_pool_used;
+
+    if (capacity > V3D_SHADER_MAX_INSTRUCTIONS)
+        capacity = V3D_SHADER_MAX_INSTRUCTIONS;
+    out->instructions = s_pool + s_pool_used;
     if (v3d_assemble_into(devinfo, name, assemblyLines, numAssemblyLines,
-                          out->instructions, V3D_SHADER_MAX_INSTRUCTIONS,
-                          &out->numInstructions))
+                          out->instructions, capacity, &out->numInstructions))
+    {
+        s_pool_used += out->numInstructions;
         return TRUE;
+    }
+    out->numInstructions = 0;
 
 #ifdef MGLV3D_ASSEMBLE_REPORT
     /* Record it, and say whether to carry on: the test wants every failure. */
@@ -10630,30 +10645,99 @@ static int v3d_assemble_one_shader(struct v3d_device_info* devinfo, const char* 
 #endif
 }
 
-/*
- * The same thing for a shader the driver does not carry. shader_assembler_test
- * assembles the textured fragment shader this way: its machine code is the only
- * checked-in ground truth we have (straight from rpiv3d.library), but no
- * selector reaches it, so it lives with the test instead of in the driver.
- */
+/* The pool and the validator's scratch, if not there yet. FALSE: no memory. */
+static int v3d_assemble_buffers(V3DDevice* device)
+{
+    struct ExecBase* const SysBase = device->sysbase;
+
+    if (s_pool == NULL)
+    {
+        s_pool = (v3d_qpu_instruction*)AllocVec(V3D_SHADER_POOL_INSTRUCTIONS * sizeof(v3d_qpu_instruction), MEMF_ANY);
+        s_pool_used = 0;
+    }
+    if (unpackedInstructions == NULL)
+        unpackedInstructions = (struct v3d_qpu_instr*)AllocVec(V3D_SHADER_MAX_INSTRUCTIONS * sizeof(struct v3d_qpu_instr), MEMF_ANY);
+    if (s_pool == NULL || unpackedInstructions == NULL)
+    {
+        D(("v3d_assemble_buffers: no memory for the shader pool or the scratch\n"));
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static void v3d_free_scratch(V3DDevice* device)
+{
+    struct ExecBase* const SysBase = device->sysbase;
+
+    if (unpackedInstructions != NULL)
+        FreeVec(unpackedInstructions);
+    unpackedInstructions = NULL;
+}
+
 #ifdef MGLV3D_ASSEMBLE_REPORT
+/*
+ * v3d_assemble_one_shader for a shader the driver does not carry.
+ * shader_assembler_test assembles the textured fragment shader this way: its
+ * machine code is the only checked-in ground truth we have (straight from
+ * rpiv3d.library), but no selector reaches it, so it lives with the test
+ * instead of in the driver.
+ *
+ * The code lands in the pool, as the built-in shaders' code does, so the
+ * caller frees the pool (and the scratch) with v3d_free_builtin_shaders -- and
+ * must not call v3d_assemble_builtin_shaders before it is done with `out`,
+ * which frees the pool first.
+ */
 int v3d_assemble_shader(V3DDevice* device, const char* name,
                         const char** assemblyLines, int numAssemblyLines,
                         V3DAssembledShader* out)
 {
+    if (!v3d_assemble_buffers(device))
+        return FALSE;
     return v3d_assemble_one_shader(&device->deviceInfo, name,
                                    assemblyLines, numAssemblyLines, out);
 }
 #endif
 
 
-/* Shared storage for every assembled shader variant -- see
- * v3d_shader_assembler.h's own comment on why this is static/persistent
- * rather than caller-provided, unlike the transient scratch buffers
- * above. */
+/* Where each variant's code is in the pool, and how long it is -- see
+ * v3d_shader_assembler.h. Pointers and counts only (8 bytes a variant); the code
+ * itself is in the pool, which lives from v3d_assemble_builtin_shaders to
+ * v3d_free_builtin_shaders. */
 V3DAssembledShader v3d_shader_variants[V3D_MAX_SHADER_VARIANTS];
 
+void v3d_free_builtin_shaders(V3DDevice* device)
+{
+    struct ExecBase* const SysBase = device->sysbase;
+
+    v3d_free_scratch(device);
+    if (s_pool != NULL)
+        FreeVec(s_pool);
+    s_pool = NULL;
+    s_pool_used = 0;
+    memset(v3d_shader_variants, 0, sizeof(v3d_shader_variants));
+}
+
+static int v3d_assemble_all(V3DDevice* device);
+
 int v3d_assemble_builtin_shaders(V3DDevice* device)
+{
+    int ok;
+
+    v3d_free_builtin_shaders(device);   /* a pool left by a failed upload, if any */
+    if (!v3d_assemble_buffers(device))
+    {
+        v3d_free_builtin_shaders(device);
+        return FALSE;
+    }
+    ok = v3d_assemble_all(device);
+    v3d_free_scratch(device);           /* validation is done */
+    D(("v3d_assemble_builtin_shaders: %ld instructions in the pool\n", (LONG)s_pool_used));
+    if (!ok)
+        v3d_free_builtin_shaders(device);
+    return ok;
+}
+
+static int v3d_assemble_all(V3DDevice* device)
 {
     if (!v3d_assemble_one_shader(&device->deviceInfo, "vertex",
                                   g_vertex_shader_assembly, V3D_ARRAY_SIZE(g_vertex_shader_assembly),
