@@ -177,7 +177,9 @@ extern const MGLDispatchTable MiniGLDispatchTable;
  * Before a second context is made the maker waits until the first context's
  * task has come through a wrapper -- half a second at most, since a program
  * making no GL call is in none; a direct call still running after that would
- * overlap.
+ * overlap. The two that can run long, glCallList and mglResizeContext, take
+ * the lock in direct mode too (Shell_GLCallList, Shell_MGLResizeContext), and
+ * the maker waits for them on it.
  */
 static struct SignalSemaphore ctx_lock;       /* the library lock */
 
@@ -446,6 +448,31 @@ int Sh_EnterRecorded(GLcontext c)
 void Sh_Leave(void)
 {
     ReleaseSemaphore(&ctx_lock);
+}
+
+extern GLboolean MGLResizeContext(GLcontext context, GLsizei width, GLsizei height);
+extern void GLCallList(GLcontext context, GLuint list);
+
+/* The two direct calls that can run long take the lock in direct mode too
+ * (dispatch_table_pistorm3d.c): mglResizeContext closes and opens the screen,
+ * and glCallList can replay a large list. A second program's create waits
+ * only half a second for a direct call to end (BeforeMake); it waits on the
+ * lock for these. In the wrapped table the wrapper takes the lock first (it
+ * nests). */
+GLboolean Shell_MGLResizeContext(GLcontext context, GLsizei width, GLsizei height)
+{
+    GLboolean r = (GLboolean)0;
+    if (Sh_Enter(context))
+        r = MGLResizeContext(context, width, height);
+    Sh_Leave();
+    return r;
+}
+
+void Shell_GLCallList(GLcontext context, GLuint list)
+{
+    if (Sh_Enter(context))
+        GLCallList(context, list);
+    Sh_Leave();
 }
 
 /* mglv3d_LoopGuard: the lock around MGLMainLoop's own flushes; entering
