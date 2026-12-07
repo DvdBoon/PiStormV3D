@@ -17,6 +17,18 @@ extern void mglProposeCloseDesktop(GLboolean closeme);
  * thing while every shared-library client silently got nothing. */
 extern void GLPolygonOffset(GLcontext context, GLfloat factor, GLfloat units);
 
+/* The context makers and the delete go through the shell, which knows whose
+ * the one context is (minigl_library.c, "WHOSE THE ONE CONTEXT IS"). */
+extern void *Shell_MGLCreateContext(int offx, int offy, int w, int h);
+extern void *Shell_MGLCreateContextFromID(GLint ID, GLint *w, GLint *h);
+extern void *Shell_MGLCreateContextFromWindow(struct Window *window);
+extern void *Shell_MGLCreateContextFromBitMap(struct BitMap *bitmap);
+extern void Shell_MGLDeleteContext(GLcontext context);
+extern int Shell_GLUTCreateWindow(const char *title);
+extern int Shell_GLUTEnterGameMode(void);
+extern void Shell_GLUTLeaveGameMode(void);
+extern void Shell_GLUTMainLoop(void);
+
 const MGLDispatchTable MiniGLDispatchTable = {
     MINIGL_DISPATCH_ABI_VERSION,
     (ULONG)sizeof(MGLDispatchTable),
@@ -113,9 +125,9 @@ const MGLDispatchTable MiniGLDispatchTable = {
     GLVertexPointer,
     GLViewport,
     MGLClearPointer,
-    MGLCreateContext,
-    MGLCreateContextFromID,
-    MGLDeleteContext,
+    Shell_MGLCreateContext,
+    Shell_MGLCreateContextFromID,
+    Shell_MGLDeleteContext,
     MGLDrawMultitexBuffer,
     MGLEnableSync,
     MGLExit,
@@ -185,8 +197,8 @@ const MGLDispatchTable MiniGLDispatchTable = {
      * All three tables grow together: a short positional initialiser
      * zero-fills the trailing slot while sizeof still reports the full struct,
      * so the ABI check passes and the call NULL-derefs. */
-    MGLCreateContextFromWindow,
-    MGLCreateContextFromBitMap,
+    Shell_MGLCreateContextFromWindow,
+    Shell_MGLCreateContextFromBitMap,
 
     /* core GL -- fixed-function lighting */
     GLLightf,
@@ -224,8 +236,8 @@ const MGLDispatchTable MiniGLDispatchTable = {
     GLUTInitDisplayMode,
     GLUTInitWindowSize,
     GLUTInitWindowPosition,
-    GLUTCreateWindow,
-    GLUTMainLoop,
+    Shell_GLUTCreateWindow,
+    Shell_GLUTMainLoop,
     GLUTDisplayFunc,
     GLUTIdleFunc,
     GLUTKeyboardFunc,
@@ -234,8 +246,8 @@ const MGLDispatchTable MiniGLDispatchTable = {
     GLUTPostRedisplay,
     GLUTGet,
     GLUTGameModeString,
-    GLUTEnterGameMode,
-    GLUTLeaveGameMode,
+    Shell_GLUTEnterGameMode,
+    Shell_GLUTLeaveGameMode,
     GLUTGameModeGet,
     GLUTSolidCube,
     GLUTSolidSphere,
