@@ -10389,6 +10389,149 @@ static const char* g_fragment_shader_textured_smooth_point_smooth_assembly[] = {
 };
 
 /*
+ * THE MULTI-LIGHT VERTEX SHADERS, spliced at assembly time (v3d_assemble_multilight):
+ *
+ *   VERTEX_LIT's (or VERTEX_LIT_TEXTURED's) code up to its lighting block --
+ *   position, clip transform, screen x/y/z, P_eye in rf4-6, the renormalised
+ *   N_eye in rf7-9 -- then g_lit_n_tail_assembly, then g_lit_n_light_assembly
+ *   once per light (2, 4 or 8 times: the uniform stream is positional, so the
+ *   same text reads the next light's words), then the epilogue.
+ *
+ * Registers, both shapes: rf3 = 1.0 (w_m), zero rf18, tiny rf10 (2^-16, the
+ * floor for d^2 and |H|^2 -- so neither rsqrt sees 0: a point light at the
+ * vertex, or one straight behind it, where H = Lhat + (0,0,1) = 0; a NaN there
+ * would pass the specular gate, which adds to the log), shininess rf28, the colour sums rf29-31, alpha rf17. Per
+ * light: L / Lhat rf19-21, d^2 rf23, N.L rf22, H rf25-27, temporaries rf0-2,
+ * the attenuation in accumulator r3. s,t stay in rf11-12 (textured). The
+ * footprint is VERTEX_LIT's whatever the light count: every block reuses the
+ * same temporaries, and only the three sums live across blocks.
+ *
+ * Timing (V3D 4.2): a register-file value is read two or more instructions
+ * after it is written; at most two register-file reads an instruction (a small
+ * immediate takes one); an SFU result is read from r4 two or more instructions
+ * after the SFU, with no other SFU in between; ldunif's r5 is read by the next
+ * instruction. Checked by a simulator against GL 1.1's lighting equation
+ * (viewer at infinity, no spot) for 1, 2, 4 and 8 lights, point, directional,
+ * straight behind and padded, before any of it ran on the GPU.
+ *
+ * Uniforms after the eye-space part's 21 (modelview rows 1-3, normal matrix):
+ * shininess, base colour (3), alpha, then per light position (3), k0 k1 k2,
+ * ambient product (3), diffuse product (3), specular product (3) -- draw.c's
+ * multi-light tail (d_LitTailLight).
+ */
+static const char* g_lit_n_tail_assembly[] = {
+    "fsub rf18, rf3, rf3 ; nop", /* zero (w_m - w_m) */
+    "nop ; fmul rf10, 0x3b800000, 0x3b800000", /* tiny = 2^-16: the floor for d^2 */
+    "nop ; nop ; ldunif", /* r5 <- shininess */
+    "or rf28, r5, r5 ; nop ; ldunif", /* shininess; r5 <- base r */
+    "or rf29, r5, r5 ; nop ; ldunif", /* sum r = base r; r5 <- base g */
+    "or rf30, r5, r5 ; nop ; ldunif", /* r5 <- base b */
+    "or rf31, r5, r5 ; nop ; ldunif", /* r5 <- alpha */
+    "or rf17, r5, r5 ; nop", /* alpha */
+};
+
+/* One light: L, |L| and the attenuation 1/(k0 + k1 d + k2 d^2), then the
+ * one-light shader's diffuse and gated specular (#35), the ambient product
+ * attenuated too (GL 1.1 2.13.1), all added to the sums. */
+static const char* g_lit_n_light_assembly[] = {
+    /* L = Pos_i - P_eye; d2 = L.L (floored); Lhat = L / |L|; d = |L| */
+    "nop ; nop ; ldunif", /* r5 <- px */
+    "fsub rf19, r5, rf4 ; nop ; ldunif", /* Lx; r5 <- py */
+    "fsub rf20, r5, rf5 ; nop ; ldunif", /* Ly; r5 <- pz */
+    "fsub rf21, r5, rf6 ; fmul r0, rf19, rf19", /* Lz; Lx^2 */
+    "nop ; fmul r1, rf20, rf20",
+    "fadd r0, r0, r1 ; fmul r2, rf21, rf21",
+    "fadd r0, r0, r2 ; nop",
+    "fmax r0, r0, rf10 ; nop", /* d2 >= 2^-16: no rsqrt(0) */
+    "or rsqrt, r0, r0 ; nop", /* r4 <- 1/|L| */
+    "or rf23, r0, r0 ; nop", /* d2 (SFU latency slot) */
+    "nop ; fmul rf19, rf19, r4", /* Lhat */
+    "nop ; fmul rf20, rf20, r4",
+    "nop ; fmul rf21, rf21, r4 ; ldunif", /* r5 <- k0 */
+    "or r2, r5, r5 ; fmul r1, rf23, r4 ; ldunif", /* k0; d = d2/|L|; r5 <- k1 */
+    "nop ; fmul r0, r5, r1 ; ldunif", /* k1 d; r5 <- k2 */
+    "fadd r2, r2, r0 ; fmul r0, r5, rf23", /* k0 + k1 d; k2 d2 */
+    "fadd r2, r2, r0 ; nop", /* denominator */
+    "or recip, r2, r2 ; nop", /* r4 <- attenuation */
+    "fadd rf27, rf21, rf3 ; nop", /* Hz = Lhat z + 1 (viewer at infinity) */
+    "or r3, r4, r4 ; fmul r0, rf19, rf19", /* att in r3; Hx^2 (Hx = Lhat x) */
+    "nop ; fmul r1, rf20, rf20",
+    "fadd r0, r0, r1 ; fmul r2, rf27, rf27",
+    "fadd r0, r0, r2 ; nop",
+    "fmax r0, r0, rf10 ; nop", /* |H|^2 >= 2^-16: a light straight behind gives H = 0, not NaN */
+    "or rsqrt, r0, r0 ; nop", /* r4 <- 1/|H| */
+    "nop ; fmul r0, rf7, rf19", /* N.Lhat, first product (latency slot) */
+    "nop ; fmul rf25, rf19, r4", /* Hhat */
+    "nop ; fmul rf26, rf20, r4",
+    "nop ; fmul rf27, rf27, r4",
+    "nop ; fmul r1, rf8, rf20",
+    "fadd r0, r0, r1 ; fmul r2, rf9, rf21",
+    "fadd r0, r0, r2 ; nop",
+    "fmax rf22, r0, rf18 ; nop", /* NL = max(N.Lhat, 0) */
+    "nop ; fmul r0, rf7, rf25", /* N.Hhat */
+    "nop ; fmul r1, rf8, rf26",
+    "fadd r0, r0, r1 ; fmul r2, rf9, rf27",
+    "fadd r0, r0, r2 ; nop",
+    "fmax log, r0, 0x3b800000 ; nop", /* r4 <- log2(max(N.H, 2^-8)) */
+    "nop ; fmul r1, rf22, 0x43000000", /* specular gate (#35): NL x 2^7 */
+    "nop ; fmul r0, r4, rf28", /* shininess x log2(N.H) */
+    "nop ; fmul r1, r1, 0x43000000",
+    "nop ; fmul r1, r1, 0x43000000",
+    "fmin r1, r1, 0x3f800000 ; nop", /* step: 1 where NL >= 2^-21, 0 where NL <= 0 */
+    "fsub r1, r1, 0x3f800000 ; nop",
+    "nop ; fmul r1, r1, 0x43000000", /* (step - 1) x 128 */
+    "fadd r0, r0, r1 ; nop",
+    "or exp, r0, r0 ; nop", /* r4 <- specular factor */
+    "nop ; nop ; ldunif", /* r5 <- ambient r */
+    "or rf0, r5, r5 ; nop ; ldunif", /* r5 <- ambient g */
+    "or rf1, r5, r5 ; nop ; ldunif", /* r5 <- ambient b */
+    "or rf2, r5, r5 ; nop ; ldunif", /* r5 <- diffuse r */
+    "nop ; fmul r0, r5, rf22 ; ldunif", /* r5 <- diffuse g */
+    "fadd rf0, rf0, r0 ; fmul r1, r5, rf22 ; ldunif", /* r5 <- diffuse b */
+    "fadd rf1, rf1, r1 ; fmul r2, r5, rf22 ; ldunif", /* r5 <- specular r */
+    "fadd rf2, rf2, r2 ; fmul r0, r5, r4 ; ldunif", /* r5 <- specular g */
+    "fadd rf0, rf0, r0 ; fmul r1, r5, r4 ; ldunif", /* r5 <- specular b */
+    "fadd rf1, rf1, r1 ; fmul r2, r5, r4",
+    "fadd rf2, rf2, r2 ; fmul r0, rf0, r3", /* att x (amb + NL d + spec s) */
+    "fadd rf29, rf29, r0 ; fmul r1, rf1, r3",
+    "fadd rf30, rf30, r1 ; fmul r2, rf2, r3",
+    "fadd rf31, rf31, r2 ; nop",
+};
+
+/* VERTEX_LIT's outputs: the colour clamped to 1.0, and alpha. */
+static const char* g_lit_n_epilogue_assembly[] = {
+    "fmin rf11, rf29, rf3 ; nop",
+    "fmin rf12, rf30, rf3 ; nop",
+    "fmin rf14, rf31, rf3 ; nop",
+    "stvpmv 4, rf11 ; nop", /* lit colour r */
+    "stvpmv 5, rf12 ; nop", /* lit colour g */
+    "stvpmv 6, rf14 ; nop", /* lit colour b */
+    "stvpmv 7, rf17 ; nop", /* alpha */
+    "vpmwt -              ; nop",
+    "nop                  ; nop ; thrsw",
+    "nop                  ; nop",
+    "nop                  ; nop",
+};
+
+/* VERTEX_LIT_TEXTURED's outputs: s,t, the colour clamped to 1.0, and alpha. */
+static const char* g_lit_n_textured_epilogue_assembly[] = {
+    "fmin rf14, rf29, rf3 ; nop",
+    "fmin rf15, rf30, rf3 ; nop",
+    "fmin rf16, rf31, rf3 ; nop",
+    "stvpmv 4, rf11 ; nop", /* s */
+    "stvpmv 5, rf12 ; nop", /* t */
+    "stvpmv 6, rf14 ; nop", /* lit colour r */
+    "stvpmv 7, rf15 ; nop", /* lit colour g */
+    "stvpmv 8, rf16 ; nop", /* lit colour b */
+    "stvpmv 9, rf17 ; nop", /* alpha */
+    "vpmwt -              ; nop",
+    "nop                  ; nop ; thrsw",
+    "nop                  ; nop",
+    "nop                  ; nop",
+};
+
+
+/*
  * MiniGLV3D orchestrator, replacing rpiv3d.library's v3d_assemble():
  * same per-instruction assemble/pack loop then whole-sequence validate,
  * adapted to write into a caller-provided V3DAssembledShader* instead of
@@ -10746,6 +10889,56 @@ int v3d_assemble_shader(V3DDevice* device, const char* name,
 }
 #endif
 
+
+/*
+ * A multi-light shader: `base`'s code up to `stop` (its first lighting
+ * instruction), the multi-light tail, `lights` light blocks and `epi`, laid
+ * out as one line list and assembled like any other shader. `stop` is looked
+ * up rather than counted, so the eye-space part follows the one-light shader
+ * it is taken from; if it is not there, the shader fails loudly at init.
+ */
+static const char* s_splice[V3D_SHADER_MAX_INSTRUCTIONS];
+
+/* The library links without a C library, so no strcmp. */
+static int v3d_same_line(const char* a, const char* b)
+{
+    while (*a && *a == *b) { a++; b++; }
+    return *a == *b;
+}
+
+static int v3d_assemble_multilight(struct v3d_device_info* devinfo, const char* name,
+                                   const char** base, int nbase, const char* stop,
+                                   const char** epi, int nepi, int lights,
+                                   V3DAssembledShader* out)
+{
+    int pre, n = 0, i, k;
+
+    for (pre = 0; pre < nbase; pre++)
+        if (v3d_same_line(base[pre], stop))
+            break;
+    if (pre == nbase ||
+        pre + (int)V3D_ARRAY_SIZE(g_lit_n_tail_assembly)
+            + lights * (int)V3D_ARRAY_SIZE(g_lit_n_light_assembly) + nepi > V3D_SHADER_MAX_INSTRUCTIONS)
+    {
+        D(("v3d_assemble_multilight: %s: no '%s' in its base shader, or too long\n", name, stop));
+        NOTE_FAILURE(name, "the base shader's lighting start was not found, or the shader is too long", stop, pre);
+#ifdef MGLV3D_ASSEMBLE_REPORT
+        return v3d_assemble_note_failure();
+#else
+        return FALSE;
+#endif
+    }
+    for (i = 0; i < pre; i++)
+        s_splice[n++] = base[i];
+    for (i = 0; i < (int)V3D_ARRAY_SIZE(g_lit_n_tail_assembly); i++)
+        s_splice[n++] = g_lit_n_tail_assembly[i];
+    for (k = 0; k < lights; k++)
+        for (i = 0; i < (int)V3D_ARRAY_SIZE(g_lit_n_light_assembly); i++)
+            s_splice[n++] = g_lit_n_light_assembly[i];
+    for (i = 0; i < nepi; i++)
+        s_splice[n++] = epi[i];
+    return v3d_assemble_one_shader(devinfo, name, s_splice, n, out);
+}
 
 /* Where each variant's code is in the pool, and how long it is -- see
  * v3d_shader_assembler.h. Pointers and counts only (8 bytes a variant); the code
@@ -11352,6 +11545,39 @@ static int v3d_assemble_all(V3DDevice* device)
     if (!v3d_assemble_one_shader(&device->deviceInfo, "fragment_textured_smooth_point_smooth",
                                   g_fragment_shader_textured_smooth_point_smooth_assembly, V3D_ARRAY_SIZE(g_fragment_shader_textured_smooth_point_smooth_assembly),
                                   &v3d_shader_variants[V3D_SHADER_VARIANT_FRAGMENT_TEXTURED_SMOOTH_POINT_SMOOTH]))
+        return FALSE;
+
+    /* The multi-light vertex shaders (VERTEX_LIT_N2 .. _TEXTURED_N8): 2, 4 and 8 lights,
+     * untextured then textured (draw.c's d_LitTier picks one). */
+    if (!v3d_assemble_multilight(&device->deviceInfo, "vertex_lit_n2",
+                                 g_vertex_shader_lit_assembly, V3D_ARRAY_SIZE(g_vertex_shader_lit_assembly), "fsub rf18, rf3, rf3 ; nop",
+                                 g_lit_n_epilogue_assembly, V3D_ARRAY_SIZE(g_lit_n_epilogue_assembly), 2,
+                                 &v3d_shader_variants[V3D_SHADER_VARIANT_VERTEX_LIT_N2]))
+        return FALSE;
+    if (!v3d_assemble_multilight(&device->deviceInfo, "vertex_lit_n4",
+                                 g_vertex_shader_lit_assembly, V3D_ARRAY_SIZE(g_vertex_shader_lit_assembly), "fsub rf18, rf3, rf3 ; nop",
+                                 g_lit_n_epilogue_assembly, V3D_ARRAY_SIZE(g_lit_n_epilogue_assembly), 4,
+                                 &v3d_shader_variants[V3D_SHADER_VARIANT_VERTEX_LIT_N4]))
+        return FALSE;
+    if (!v3d_assemble_multilight(&device->deviceInfo, "vertex_lit_n8",
+                                 g_vertex_shader_lit_assembly, V3D_ARRAY_SIZE(g_vertex_shader_lit_assembly), "fsub rf18, rf3, rf3 ; nop",
+                                 g_lit_n_epilogue_assembly, V3D_ARRAY_SIZE(g_lit_n_epilogue_assembly), 8,
+                                 &v3d_shader_variants[V3D_SHADER_VARIANT_VERTEX_LIT_N8]))
+        return FALSE;
+    if (!v3d_assemble_multilight(&device->deviceInfo, "vertex_lit_textured_n2",
+                                 g_vertex_shader_lit_textured_assembly, V3D_ARRAY_SIZE(g_vertex_shader_lit_textured_assembly), "fsub rf22, rf3, rf3 ; nop",
+                                 g_lit_n_textured_epilogue_assembly, V3D_ARRAY_SIZE(g_lit_n_textured_epilogue_assembly), 2,
+                                 &v3d_shader_variants[V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_N2]))
+        return FALSE;
+    if (!v3d_assemble_multilight(&device->deviceInfo, "vertex_lit_textured_n4",
+                                 g_vertex_shader_lit_textured_assembly, V3D_ARRAY_SIZE(g_vertex_shader_lit_textured_assembly), "fsub rf22, rf3, rf3 ; nop",
+                                 g_lit_n_textured_epilogue_assembly, V3D_ARRAY_SIZE(g_lit_n_textured_epilogue_assembly), 4,
+                                 &v3d_shader_variants[V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_N4]))
+        return FALSE;
+    if (!v3d_assemble_multilight(&device->deviceInfo, "vertex_lit_textured_n8",
+                                 g_vertex_shader_lit_textured_assembly, V3D_ARRAY_SIZE(g_vertex_shader_lit_textured_assembly), "fsub rf22, rf3, rf3 ; nop",
+                                 g_lit_n_textured_epilogue_assembly, V3D_ARRAY_SIZE(g_lit_n_textured_epilogue_assembly), 8,
+                                 &v3d_shader_variants[V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_N8]))
         return FALSE;
 
     return TRUE;

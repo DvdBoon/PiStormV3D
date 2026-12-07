@@ -493,6 +493,16 @@ enum {
      * white: the colourless shader's four varyings. */
     V3D_SHADER_VARIANT_FRAGMENT_MULTITEXTURE_ALPHATEST_GREATER,
 
+    /* The multi-light vertex shaders: VERTEX_LIT and VERTEX_LIT_TEXTURED's
+     * eye-space part, then one light block per light (2, 4, 8), spliced at
+     * assembly time (v3d_assemble_multilight). */
+    V3D_SHADER_VARIANT_VERTEX_LIT_N2,
+    V3D_SHADER_VARIANT_VERTEX_LIT_N4,
+    V3D_SHADER_VARIANT_VERTEX_LIT_N8,
+    V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_N2,
+    V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_N4,
+    V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_N8,
+
     /* Counts the entries above: no literal to keep in step, so two appends
      * merged from different changes cannot leave it short. */
     V3D_MAX_SHADER_VARIANTS
