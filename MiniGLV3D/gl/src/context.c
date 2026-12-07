@@ -1675,8 +1675,8 @@ static GLboolean vid_AdoptBitMap(GLcontext context, struct BitMap *bitmap, int w
 		}
 		UnLockBitMap(probe);
 
-		/* FOUR BYTES PER PIXEL, checked HERE and by bytes-per-row -- NOT by
-		 * depth.
+		/* FOUR BYTES PER PIXEL (TWO for an R5G6B5PC target, vid_TargetOrder 2),
+		 * checked HERE and by bytes-per-row -- NOT by depth.
 		 *
 		 * Depth is the wrong question: on CGX a truecolour bitmap reports
 		 * depth 24, because the eighth byte is alpha and alpha is not depth.
@@ -1685,10 +1685,11 @@ static GLboolean vid_AdoptBitMap(GLcontext context, struct BitMap *bitmap, int w
 		 * surfaces.
 		 *
 		 * What actually matters is that V3D can write RGBA8 straight into this
-		 * memory, i.e. four bytes per pixel. bprow comes from the lock we just
-		 * did, so this costs nothing extra and tests the real requirement. A
-		 * 16-bit bitmap gives bprow ~= width*2 and is refused; padding only
-		 * makes bprow larger, never smaller, so the comparison is safe.
+		 * memory, i.e. four bytes per pixel -- or its BGR565 store into an
+		 * R5G6B5PC bitmap, two. bprow comes from the lock we just did, so this
+		 * costs nothing extra and tests the real requirement. Any other 16-bit
+		 * layout gives bprow ~= width*2 against four and is refused; padding
+		 * only makes bprow larger, never smaller, so the comparison is safe.
 		 * (GetCyberMapAttr's CYBRMATTR_BPPIX would answer the same question
 		 * with an extra call; bprow is already in hand from the lock above.) */
 		if (context->bprow < (ULONG)w * ((vid_TargetOrder(context->v3dBitMap) >= 2) ? 2 : 4))
@@ -4340,7 +4341,7 @@ static void lock_refuse(GLcontext context, MGLLockInfo *info)
 	{
 		info->width = context->backend.width;
 		info->height = context->backend.height;
-		info->depth = 32;
+		info->depth = context->Target565 ? 16 : 32;
 		info->pixel_format = 0;
 		info->base_address = NULL;
 		info->pitch = 0;
@@ -4472,8 +4473,10 @@ void MGLUnlockDisplay(GLcontext context)
  *
  * On return *base points at the top row of a width*height framebuffer in the
  * render store's layout (bytes B,G,R,A per pixel, R,G,B,A where
- * context->TargetRGBA, rows top-down, *stride bytes per row).
- * MGLReadbackEnd must always be called afterwards. A non-NULL
+ * context->TargetRGBA, rows top-down, *stride bytes per row) -- or, when the
+ * target itself is handed out and it is an R5G6B5PC bitmap, little-endian
+ * 5:6:5 words (g_mglv3d_readback_target). MGLReadbackEnd must always be
+ * called afterwards. A non-NULL
  * *lock means the fallback path, and no library call may happen before
  * MGLReadbackEnd (cybergraphics: the address is only valid inside the lock).
  * Returns GL_FALSE, with MGLReadbackEnd still required, if nothing could be

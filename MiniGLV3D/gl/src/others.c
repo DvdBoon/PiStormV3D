@@ -1354,7 +1354,9 @@ void MGLWriteShotPPM(GLcontext context, char *filename)
  * The bytes the render store writes are B,G,R,A per pixel, rows top-down
  * (V3D_OUTPUT_IMAGE_FORMAT_RGBA8 with r_b_swap into the PIXFMT_BGRA32
  * screen, and the same layout into scratch_color_mem) -- R,G,B,A without
- * the swap where the target is R,G,B,A (context->TargetRGBA).
+ * the swap where the target is R,G,B,A (context->TargetRGBA). An R5G6B5PC
+ * bitmap target holds little-endian 5:6:5 words (BGR565 store, Target565),
+ * decoded below when the target itself is read; the scratch stays RGBA8.
  */
 extern GLboolean MGLReadbackBegin(GLcontext context, UBYTE **base, ULONG *stride, APTR *lock);
 extern void MGLReadbackEnd(GLcontext context, APTR lock);

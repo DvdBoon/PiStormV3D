@@ -1225,6 +1225,15 @@ struct GLcontext_t
 	MGLMaterial             BackMaterial;
 	GLboolean               LitBackPass;
 
+	/*
+	 * A 16-bit target (an R5G6B5PC bitmap): the final colour store and its
+	 * load use V3D's BGR565 output (Target565Swap would choose the swapped
+	 * order, but B5G6R5PC is refused: r_b_swap does not give it). The internal scratch buffer stays 32-bit (TargetRGBA's
+	 * order). FALSE: a 32-bit target, as before.
+	 */
+	GLboolean               Target565;
+	GLboolean               Target565Swap;
+
 };
 
 #define     CurrentT  (&(context->Texture[context->TextureNr]))
