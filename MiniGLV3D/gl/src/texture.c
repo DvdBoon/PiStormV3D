@@ -662,22 +662,49 @@ void tex_SetMagFilter(GLcontext context, GLenum mag)
 	tex->mag_filter = tex_GLFilter2V3D(mag);
 }
 
+/* GL_SGIS_texture_edge_clamp / GL 1.2's GL_CLAMP_TO_EDGE, which <mgl/gl.h>
+ * does not name. */
+#ifndef GL_CLAMP_TO_EDGE
+#define GL_CLAMP_TO_EDGE 0x812F
+#endif
+
+/* The wrap modes: GL_REPEAT, and GL_CLAMP and GL_CLAMP_TO_EDGE both on the
+ * TMU's clamp -- which IS clamp-to-edge (GL_CLAMP's blend into the border
+ * colour at the edge under GL_LINEAR is not done). Anything else is
+ * GL_INVALID_ENUM and leaves the mode as it was. */
+static int tex_WrapMode(GLcontext context, GLenum wrap, v3d_u8 *mode)
+{
+	switch (wrap)
+	{
+		case GL_REPEAT:        *mode = V3D_TEXWRAP_REPEAT; return 1;
+		case GL_CLAMP:
+		case GL_CLAMP_TO_EDGE: *mode = V3D_TEXWRAP_CLAMP;  return 1;
+		default:
+			GLFlagError(context, 1, GL_INVALID_ENUM);
+			return 0;
+	}
+}
+
 void tex_SetWrapS(GLcontext context, GLenum wrap_s)
 {
 	V3DTexture *tex = tex_Bound(context);
+	v3d_u8 mode;
 
 	if (!tex) return;
 
-	tex->wrap_s = (wrap_s == GL_REPEAT) ? V3D_TEXWRAP_REPEAT : V3D_TEXWRAP_CLAMP;
+	if (tex_WrapMode(context, wrap_s, &mode))
+		tex->wrap_s = mode;
 }
 
 void tex_SetWrapT(GLcontext context, GLenum wrap_t)
 {
 	V3DTexture *tex = tex_Bound(context);
+	v3d_u8 mode;
 
 	if (!tex) return;
 
-	tex->wrap_t = (wrap_t == GL_REPEAT) ? V3D_TEXWRAP_REPEAT : V3D_TEXWRAP_CLAMP;
+	if (tex_WrapMode(context, wrap_t, &mode))
+		tex->wrap_t = mode;
 }
 
 void GLTexEnvi(GLcontext context, GLenum target, GLenum pname, GLint param)
