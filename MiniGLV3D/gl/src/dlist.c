@@ -566,6 +566,7 @@ static void dl_ReplayBatch(GLcontext context, dl_batch *b)
     DrawFn     save_dr  = context->CurrentDraw;
     GLboolean  save_uae = context->UsedArrayElement;
     GLboolean  save_rw  = context->VBRealW;
+    GLboolean  save_ucc = context->UpdateCurrentColor;
 
     if (b->nverts == 0)
         return;
@@ -621,6 +622,10 @@ static void dl_ReplayBatch(GLcontext context, dl_batch *b)
     }
     context->CurrentPrimitive    = b->primitive;
     context->VBRealW             = b->realw;
+    /* What GLBegin clears and glColor sets: whether the batch's vertices can
+     * differ from the current colour, which GL_FLAT looks at (draw.c,
+     * d_FlatWanted). A colour-agnostic batch was given it just above. */
+    context->UpdateCurrentColor  = b->colour_agnostic ? GL_FALSE : GL_TRUE;
 
     /*
      * GLEnd's remaining responsibilities, in its order. The empty-block early-out is
@@ -673,6 +678,7 @@ static void dl_ReplayBatch(GLcontext context, dl_batch *b)
     context->CurrentDraw         = save_dr;
     context->UsedArrayElement    = save_uae;
     context->VBRealW             = save_rw;
+    context->UpdateCurrentColor  = save_ucc;
 }
 
 void GLCallList(GLcontext context, GLuint list)

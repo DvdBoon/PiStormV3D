@@ -5923,25 +5923,33 @@ static GLboolean d_FlatLit(GLcontext context, GLenum prim, int count)
 	return (n > 0 && d_FlatHw(context, V3D_PRIM_TRIANGLES, batch, n, NULL)) ? GL_TRUE : GL_FALSE;
 }
 
+/* Whether a GL_FLAT draw can need more than the current colour: lit, an array
+ * draw with a colour array, or a block with a glColor inside it
+ * (UpdateCurrentColor: GLBegin clears it, SetCurrentColor sets it,
+ * dl_ReplayBatch sets it for a list batch). Every GL_FLAT call site tests the
+ * shade model and this first, so a block in the current colour -- every world
+ * surface of GLQuake -- pays those tests and nothing else. */
+static inline int d_FlatWanted(GLcontext context)
+{
+	return context->Lighting_State
+	    || (g_mglv3d_vb_gather != 0 ? (context->ClientState & GLCS_COLOR) != 0
+	                                : context->UpdateCurrentColor != GL_FALSE);
+}
+
 /* A block of prim under GL_FLAT, unlit: drawn with each triangle's provoking
  * colour (d_FlatSplit); lit: d_FlatLit. The current colour's fixed_color is kept: later draws
- * read it. TRUE when it drew the block. */
+ * read it. TRUE when it drew the block. Callers test GL_FLAT and d_FlatWanted. */
 static GLboolean d_FlatDraw(GLcontext context, GLenum prim, int count, UBYTE v3dprim)
 {
 	v3d_u32 keep, f;
 
-	if (context->ShadeModel != GL_FLAT || count < 3)
+	if (count < 3)
 		return GL_FALSE;
 	if (context->Lighting_State)
 		return d_FlatLit(context, prim, count);
-	/* Nothing to look at -- the plain draw, in fixed_color, which
-	 * SetCurrentColor keeps as the current colour: a vertex-array draw
-	 * without a colour array (every vertex gathered in the current colour);
-	 * a polygon whose first vertex has the current colour (a block with no
-	 * glColor after its first vertex, as every world surface of GLQuake); a
-	 * multitextured draw (no colour read). */
-	if (g_mglv3d_vb_gather != 0 && !(context->ClientState & GLCS_COLOR))
-		return GL_FALSE;
+	/* Still the plain draw, in fixed_color, which SetCurrentColor keeps as the
+	 * current colour: a polygon whose first vertex has the current colour (its
+	 * provoking vertex); a multitextured draw (no colour read). */
 	if (prim == GL_POLYGON && d_SameColour(&context->VertexBuffer[0].color, &context->CurrentColor))
 		return GL_FALSE;
 	if (d_Multitextured(context))
@@ -5974,14 +5982,14 @@ static GLboolean d_FlatLocked(GLcontext context, int nverts, const mglv3d_indexe
 	int ntri, t, run;
 
 	/* Lit: each triangle in its third index's lit colour, in the hardware
-	 * (d_FlatLit's reason). A lit draw never takes the direct path. */
-	if (context->ShadeModel == GL_FLAT && context->Lighting_State && !g_mglv3d_direct)
-		return d_FlatHw(context, V3D_PRIM_TRIANGLES, s_seq, nverts, ix);
+	 * (d_FlatLit's reason). A lit draw never takes the direct path. The caller
+	 * tested GL_FLAT, and lighting or a colour array. */
+	if (context->Lighting_State)
+		return g_mglv3d_direct ? GL_FALSE : d_FlatHw(context, V3D_PRIM_TRIANGLES, s_seq, nverts, ix);
 	/* Without a colour array every vertex has the current colour, which the
 	 * flat draw takes anyway: nothing to look at (GLQuake's world surfaces are
 	 * such draws, thousands of triangles a frame -- scanning them cost 5 %). */
-	if (context->ShadeModel != GL_FLAT || context->Lighting_State || g_mglv3d_direct
-	    || !(context->ClientState & GLCS_COLOR) || d_Multitextured(context))
+	if (g_mglv3d_direct || !(context->ClientState & GLCS_COLOR) || d_Multitextured(context))
 		return GL_FALSE;
 	ntri = ix->nidx / 3;
 	if (ntri < 1)
@@ -6062,7 +6070,8 @@ void d_DrawTriangles(GLcontext context)
 	count = (d_SeqCount(context) / 3) * 3;
 	D(("d_DrawTriangles: emitting batch of %ld triangles (%ld vertices), hardware clip only\n",
 	   (LONG)(count/3), (LONG)count));
-	if (d_FlatDraw(context, GL_TRIANGLES, count, V3D_PRIM_TRIANGLES))
+	if (context->ShadeModel == GL_FLAT && d_FlatWanted(context)
+	    && d_FlatDraw(context, GL_TRIANGLES, count, V3D_PRIM_TRIANGLES))
 		return;
 	gl_EmitPrimitiveV3D(context, s_seq, count, V3D_PRIM_TRIANGLES, GL_FALSE, count);
 }
@@ -6097,7 +6106,10 @@ void d_DrawTrianglesLocked(GLcontext context, int nidx, GLenum type, const GLvoi
 	ix.nidx    = nidx;
 	ix.first   = first;
 
-	if (d_FlatLocked(context, nverts, &ix))
+	/* d_FlatLocked's two cases: lit, or a colour array. */
+	if (context->ShadeModel == GL_FLAT
+	    && (context->Lighting_State || (context->ClientState & GLCS_COLOR))
+	    && d_FlatLocked(context, nverts, &ix))
 		return;
 	gl_EmitPrimitiveV3DEx(context, s_seq, nverts, V3D_PRIM_TRIANGLES, GL_FALSE, nverts, &ix);
 }
@@ -6296,7 +6308,8 @@ int d_DrawElementsVBO(GLcontext context, GLenum mode, GLsizei count, GLenum type
  * smooth -- one vertex, nothing to interpolate; a line segment its provoking
  * vertex's, the second of the segment (GL 1.1 table 2.8, the closing segment
  * of a loop vertex 0), which is the hardware's last: d_FlatHw. They took the
- * current colour. TRUE when it drew the block.
+ * current colour. TRUE when it drew the block. Callers test GL_FLAT and
+ * d_FlatWanted.
  */
 static GLboolean d_FlatPointsLines(GLcontext context, UBYTE v3dprim, int count)
 {
@@ -6304,7 +6317,7 @@ static GLboolean d_FlatPointsLines(GLcontext context, UBYTE v3dprim, int count)
 	GLenum shade;
 	int i;
 
-	if (context->ShadeModel != GL_FLAT || count < 1)
+	if (count < 1)
 		return GL_FALSE;
 	if (!context->Lighting_State)
 	{
@@ -6349,7 +6362,8 @@ void d_DrawPoints(GLcontext context)
 
 	count = d_SeqCount(context);
 	D(("d_DrawPoints: emitting batch of %ld points\n", (LONG)count));
-	if (d_FlatPointsLines(context, V3D_PRIM_POINTS, count))
+	if (context->ShadeModel == GL_FLAT && d_FlatWanted(context)
+	    && d_FlatPointsLines(context, V3D_PRIM_POINTS, count))
 		return;
 	gl_EmitPrimitiveV3D(context, s_seq, count, V3D_PRIM_POINTS, GL_FALSE, count);
 }
@@ -6383,7 +6397,8 @@ void d_DrawLines(GLcontext context)
 	count = d_SeqCount(context) & ~1;
 	D(("d_DrawLines: emitting batch of %ld unclipped lines (%ld vertices)\n",
 	   (LONG)(count/2), (LONG)count));
-	if (d_FlatPointsLines(context, V3D_PRIM_LINES, count))
+	if (context->ShadeModel == GL_FLAT && d_FlatWanted(context)
+	    && d_FlatPointsLines(context, V3D_PRIM_LINES, count))
 		return;
 	gl_EmitPrimitiveV3D(context, s_seq, count, V3D_PRIM_LINES, GL_FALSE, count);
 }
@@ -6751,7 +6766,8 @@ void d_DrawLineStrip(GLcontext context)
 	d_FrameBegin(context);
 
 	count = d_SeqCount(context);
-	if (d_FlatPointsLines(context, V3D_PRIM_LINESTRIP, count))
+	if (context->ShadeModel == GL_FLAT && d_FlatWanted(context)
+	    && d_FlatPointsLines(context, V3D_PRIM_LINESTRIP, count))
 		return;
 	gl_EmitPrimitiveV3D(context, s_seq, count, V3D_PRIM_LINESTRIP, GL_FALSE, count);
 }
@@ -6781,7 +6797,8 @@ void d_DrawLineLoop(GLcontext context)
 	d_FrameBegin(context);
 
 	count = d_SeqCount(context);
-	if (d_FlatPointsLines(context, V3D_PRIM_LINELOOP, count))
+	if (context->ShadeModel == GL_FLAT && d_FlatWanted(context)
+	    && d_FlatPointsLines(context, V3D_PRIM_LINELOOP, count))
 		return;
 	gl_EmitPrimitiveV3D(context, s_seq, count, V3D_PRIM_LINELOOP, GL_FALSE, count);
 }
@@ -6863,10 +6880,13 @@ void d_DrawTriangleFan(GLcontext context)
 		}
 	}
 
-	prim = g_mglv3d_flat_mode ? (GLenum)g_mglv3d_flat_mode : context->CurrentPrimitive;
-	if ((prim == GL_POLYGON || prim == GL_TRIANGLE_FAN)
-	    && d_FlatDraw(context, prim, count, V3D_PRIM_TRIANGLEFAN))
-		return;
+	if (context->ShadeModel == GL_FLAT && d_FlatWanted(context))
+	{
+		prim = g_mglv3d_flat_mode ? (GLenum)g_mglv3d_flat_mode : context->CurrentPrimitive;
+		if ((prim == GL_POLYGON || prim == GL_TRIANGLE_FAN)
+		    && d_FlatDraw(context, prim, count, V3D_PRIM_TRIANGLEFAN))
+			return;
+	}
 	gl_EmitPrimitiveV3D(context, s_seq, count, V3D_PRIM_TRIANGLEFAN, GL_FALSE, count);
 }
 
@@ -6911,10 +6931,13 @@ void d_DrawTriangleStrip(GLcontext context)
 
 	count = d_SeqCount(context);
 
-	prim = g_mglv3d_flat_mode ? (GLenum)g_mglv3d_flat_mode : context->CurrentPrimitive;
-	if ((prim == GL_TRIANGLE_STRIP || prim == GL_QUAD_STRIP)
-	    && d_FlatDraw(context, prim, count, V3D_PRIM_TRIANGLESTRIP))
-		return;
+	if (context->ShadeModel == GL_FLAT && d_FlatWanted(context))
+	{
+		prim = g_mglv3d_flat_mode ? (GLenum)g_mglv3d_flat_mode : context->CurrentPrimitive;
+		if ((prim == GL_TRIANGLE_STRIP || prim == GL_QUAD_STRIP)
+		    && d_FlatDraw(context, prim, count, V3D_PRIM_TRIANGLESTRIP))
+			return;
+	}
 	gl_EmitPrimitiveV3D(context, s_seq, count, V3D_PRIM_TRIANGLESTRIP, GL_FALSE, count);
 }
 

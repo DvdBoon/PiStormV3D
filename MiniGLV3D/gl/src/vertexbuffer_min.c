@@ -86,6 +86,11 @@ void GLBegin(GLcontext context, GLenum mode)
 	/* Reset per glBegin/glEnd sequence; see context.h's comment on
 	 * UsedArrayElement. */
 	context->UsedArrayElement = GL_FALSE;
+	/* SetCurrentColor sets it again: TRUE at glEnd means a colour was set
+	 * inside the block, the only way its vertices' colours can differ from
+	 * the current one -- GL_FLAT looks at them only then (draw.c,
+	 * d_FlatWanted). */
+	context->UpdateCurrentColor = GL_FALSE;
 
 	switch((int)mode)
 	{
