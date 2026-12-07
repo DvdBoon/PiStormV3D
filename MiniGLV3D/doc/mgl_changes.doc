@@ -22,7 +22,7 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
-	1.25 (20261207) - 15 AREAS, one revision for the day.
+	1.25 (20261207) - 16 AREAS, one revision for the day.
 	
 	                  GLFINISH RENDERS THE DRAWS BINNED SO FAR. Everything issued before it is complete
 	                  when it returns, as GL 1.1 requires: a frame holding geometry is split the way
@@ -103,6 +103,13 @@ mgl.lib/--changelog--
 	                  stays GL_MODULATE under GL_ADD. glGetString: GL_EXTENSIONS lists
 	                  GL_EXT_texture_env_add, and the entry names all nine extensions.
 	                  MGLDrawMultitexBuffer: GL_ADD on unit 1 is set with glTexEnvi.
+	
+	                  TWO-SIDED LIGHTING, AND ARRAY QUADS UNDER GL_LINE. glLightModelf:
+	                  GL_LIGHT_MODEL_TWO_SIDE lights back faces with the back material and flipped
+	                  normals, in a second culled pass. glMaterialf, glMaterialfv, glGetMaterialfv and
+	                  glColorMaterial: GL_FRONT and GL_BACK name GL's two materials. glEnable and
+	                  glLightfv say so. glPolygonMode: quads from glDrawArrays and glDrawElements keep
+	                  their four edges, with no diagonal.
 	
 	1.24 (20261206) - LOCKED GL_TRIANGLES, one revision for the day.
 	

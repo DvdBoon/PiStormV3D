@@ -3253,9 +3253,9 @@ mgl.lib/glEnable
 		GL_LINE_SMOOTH are accepted and stored but change nothing: normals are
 		renormalised either way (see glLightfv) and lines are not smoothed.
 
-		GL_LIGHT_MODEL_TWO_SIDE is accepted and stored by the lighting calls and
-		never acted on; see glLightModelf. GL_COLOR_MATERIAL is real -- see
-		glColorMaterial.
+		GL_LIGHT_MODEL_TWO_SIDE is real: a lit two-sided draw lights its back
+		faces with the back material; see glLightModelf. GL_COLOR_MATERIAL is
+		real -- see glColorMaterial.
 
 		SEEALSO
 		glDisable(), glIsEnabled(), glGetBooleanv(), glDepthMask(),
@@ -4363,6 +4363,8 @@ mgl.lib/glPolygonMode
 		difficulty: a strip's shared diagonal and a fan's spokes are interior,
 		not boundary, and do not appear. GL_POLYGON and the two MGL_FLAT*
 		modes share the fan decomposition, so their boundary is the perimeter.
+		Quads keep their four edges from glDrawArrays and glDrawElements too:
+		the array paths hand them over whole, as immediate mode does.
 
 		GL_POINT DRAWS THE BOUNDARY VERTICES, from the same decomposition, as
 		one native point batch. GL draws a point at each vertex that begins a
@@ -5962,9 +5964,9 @@ mgl.lib/glColorMaterial
 		       GL_AMBIENT_AND_DIFFUSE
 		
 		NOTES
-		THE FACE IS STORED AND NOT OTHERWISE READ. There is one material here, not
-		GL's front/back pair, so every face token addresses it -- see glMaterialfv.
-		It is kept so that GL_COLOR_MATERIAL_FACE can be answered.
+		THE FACE NAMES WHICH MATERIAL TRACKS THE COLOUR: GL_FRONT the front one,
+		GL_BACK the back one, GL_FRONT_AND_BACK both. The back material is read
+		only by a lit draw under GL_LIGHT_MODEL_TWO_SIDE; see glLightModelf.
 		
 		GL_SHININESS IS REFUSED with GL_INVALID_ENUM. GL names five modes for this
 		call and shininess is not one of them, a scalar having no colour to track.
@@ -6525,10 +6527,9 @@ mgl.lib/glGetMaterialfv
 		params - where to write; 4 floats, or 1 for GL_SHININESS
 		
 		NOTES
-		THERE IS ONE MATERIAL, not GL's front and back pair. GL_BACK and
-		GL_FRONT_AND_BACK answer the same values as GL_FRONT. A back-facing
-		vertex cannot be given a different colour at this vertex stage, so
-		there is nothing for a second material to hold.
+		GL_BACK ANSWERS THE BACK MATERIAL and GL_FRONT the front one.
+		GL_FRONT_AND_BACK, which GL does not allow as a query face, answers the
+		front one.
 		
 		Both numberings of the face tokens are accepted: this header's
 		positional enum values and GL's own 0x0404, 0x0405 and 0x0408. The
@@ -6733,15 +6734,18 @@ mgl.lib/glLightModelf
 		param - the value; non-zero is GL_TRUE
 		
 		NOTES
-		BOTH PARAMETERS ARE STORED AND NEITHER IS READ.
+		GL_LIGHT_MODEL_TWO_SIDE IS ACTED ON; GL_LIGHT_MODEL_LOCAL_VIEWER is stored
+		only.
 		
-		GL_LIGHT_MODEL_TWO_SIDE is out of reach rather than unfinished: the
-		vertex stage has no facing input and there is no front/back varying
-		select, so a back-facing vertex cannot be given a back material. There
-		is also only one material for it to select. The token is accepted so
-		that an ordinary glLightModeli call does not leave a sticky
-		GL_INVALID_ENUM that an application checking glGetError may treat as
-		fatal.
+		GL_LIGHT_MODEL_TWO_SIDE: the vertex stage has no facing input, so a lit
+		two-sided draw of triangles, strips, fans, quads or polygons goes out
+		in two passes divided by culling -- front faces with the front
+		material, back faces with the back material and their normals flipped
+		-- and every face is still drawn once. Culling already on keeps the one
+		pass it leaves; under blending the back faces go first. Points and lines
+		have no facing and take the front material, as GL says, and a draw
+		rendered unlit takes one pass. The second pass costs a second emit, for
+		two-sided draws only.
 		
 		GL_LIGHT_MODEL_LOCAL_VIEWER affects only the specular term's view
 		direction, and the shader is written for the infinite-viewer case: in eye
@@ -6953,7 +6957,7 @@ mgl.lib/glLightfv
 		unless it is light 0.
 		
 		GL_COLOR_MATERIAL is implemented; see glColorMaterial.
-		GL_LIGHT_MODEL_TWO_SIDE is not implemented; see glLightModelf.
+		GL_LIGHT_MODEL_TWO_SIDE is implemented; see glLightModelf.
 		
 		Array-sourced geometry cannot be lit per vertex, because the array
 		gathers hardcode the normal index; see glDrawArrays.
@@ -7054,11 +7058,11 @@ mgl.lib/glMaterialf
 		raises N.H to it with a log/exp pair and so honours any exponent in
 		the legal range rather than a fixed one.
 		
-		THERE IS ONE MATERIAL. GL_BACK is applied to it rather than refused:
-		refusing would set GL_INVALID_ENUM on a perfectly ordinary call, and
-		an application that checks glGetError may treat a pending error as
-		fatal. Both this header's positional face values and GL's own 0x0404,
-		0x0405 and 0x0408 are accepted.
+		GL'S TWO MATERIALS EXIST: GL_FRONT sets the front one, GL_BACK the back
+		one and GL_FRONT_AND_BACK both. The back one is read only by a lit draw
+		under GL_LIGHT_MODEL_TWO_SIDE; see glLightModelf. Both this header's
+		positional face values and GL's own 0x0404, 0x0405 and 0x0408 are
+		accepted.
 		
 		Any pname other than GL_SHININESS flags GL_INVALID_ENUM; everything
 		else on the material is a four-component parameter.
@@ -7091,7 +7095,7 @@ mgl.lib/glMaterialfv
 		params - pointer to 4 floats, or 1 for GL_SHININESS
 		
 		NOTES
-		THERE IS ONE MATERIAL, not GL's front and back pair; see glMaterialf.
+		THE FACE PICKS GL'S FRONT OR BACK MATERIAL, or both; see glMaterialf.
 		GL_AMBIENT_AND_DIFFUSE is honoured as one call setting both.
 		
 		THE ALPHA A LIT VERTEX GETS IS THE MATERIAL DIFFUSE ALPHA, not the
