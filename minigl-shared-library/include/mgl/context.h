@@ -1197,6 +1197,11 @@ struct GLcontext_t
 	GLboolean               Normalize_State;
 	GLboolean               LineSmooth_State;
 
+	/* GL_UNPACK_SWAP_BYTES, read only by the wide texel types' conversion
+	 * (texture.c, tex_WideToBytes). Per context: a program's byte order is
+	 * not the next one's, and the context starts cleared (no swap). */
+	GLboolean               UnpackSwapBytes;
+
 };
 
 #define     CurrentT  (&(context->Texture[context->TextureNr]))
