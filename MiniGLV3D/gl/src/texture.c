@@ -662,12 +662,6 @@ void tex_SetMagFilter(GLcontext context, GLenum mag)
 	tex->mag_filter = tex_GLFilter2V3D(mag);
 }
 
-/* GL_SGIS_texture_edge_clamp / GL 1.2's GL_CLAMP_TO_EDGE, which <mgl/gl.h>
- * does not name. */
-#ifndef GL_CLAMP_TO_EDGE
-#define GL_CLAMP_TO_EDGE 0x812F
-#endif
-
 /* The wrap modes: GL_REPEAT, and GL_CLAMP and GL_CLAMP_TO_EDGE both on the
  * TMU's clamp -- which IS clamp-to-edge (GL_CLAMP's blend into the border
  * colour at the edge under GL_LINEAR is not done). Anything else is

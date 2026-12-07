@@ -318,6 +318,11 @@ typedef unsigned int    GLenum;
 #define GL_ZERO                          0x0000
 #define GL_POINT_SMOOTH                  0x0B10
 #define GL_CLAMP                         0x2900
+/* GL_SGIS_texture_edge_clamp / GL_EXT_texture_edge_clamp (GL 1.2's name and
+ * value). GL_CLAMP, too, samples clamped to the edge texel here. */
+#define GL_CLAMP_TO_EDGE                 0x812F
+#define GL_CLAMP_TO_EDGE_SGIS            0x812F
+#define GL_CLAMP_TO_EDGE_EXT             0x812F
 #define GL_EXP                           0x0800
 #define GL_EXP2                          0x0801
 #define GL_TEXTURE_GEN_MODE              0x2500

@@ -3834,8 +3834,9 @@ mgl.lib/glGetString
 		GL_EXT_compiled_vertex_array, GL_MGL_packed_pixels,
 		GL_EXT_color_table, GL_EXT_paletted_texture,
 		GL_EXT_shared_texture_palette, GL_ARB_vertex_buffer_object,
-		GL_EXT_framebuffer_object and GL_EXT_texture_env_add (GL_ADD; see
-		glTexEnvi). THE MGL_ PREFIXES ARE DELIBERATE and
+		GL_EXT_framebuffer_object, GL_EXT_texture_env_add (GL_ADD; see
+		glTexEnvi), GL_SGIS_texture_edge_clamp and GL_EXT_texture_edge_clamp.
+		THE MGL_ PREFIXES ARE DELIBERATE and
 		must stay: "GL_MGL_ARB_multitexture" contains
 		"GL_ARB_multitexture" as a substring, so strstr-based detection still
 		finds it, while an exact-match test does not.
@@ -5328,10 +5329,11 @@ mgl.lib/glTexParameteri
 
 		`target` is ignored; there is only GL_TEXTURE_2D.
 
-		THE WRAP MODES ARE A TWO-WAY CHOICE. GL_REPEAT maps to repeat and
-		ANYTHING ELSE maps to clamp, so GL_CLAMP and GL_CLAMP_TO_EDGE are
-		the same mode here, and an illegal value silently becomes clamp
-		instead of recording GL_INVALID_ENUM.
+		THE WRAP MODES ARE A TWO-WAY CHOICE. GL_REPEAT maps to repeat, and
+		GL_CLAMP and GL_CLAMP_TO_EDGE (GL_SGIS_texture_edge_clamp, 0x812F)
+		both map to the hardware's clamp-to-edge: GL_CLAMP's blend into the
+		border colour at the edge under GL_LINEAR is not done. Any other
+		value records GL_INVALID_ENUM and leaves the mode unchanged.
 
 		All six GL minification filters are accepted, but the hardware has
 		one bit for the between-level filter, so GL_NEAREST_MIPMAP_LINEAR and
