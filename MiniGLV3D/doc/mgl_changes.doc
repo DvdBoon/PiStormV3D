@@ -22,7 +22,7 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
-	1.25 (20261207) - 7 AREAS, one revision for the day.
+	1.25 (20261207) - 9 AREAS, one revision for the day.
 	
 	                  GLFINISH RENDERS THE DRAWS BINNED SO FAR. Everything issued before it is complete
 	                  when it returns, as GL 1.1 requires: a frame holding geometry is split the way
@@ -56,6 +56,18 @@ mgl.lib/--changelog--
 	
 	                  A LOCKED GLDRAWELEMENTS WIDER THAN ONE GATHER IS DRAWN IN RUNS. glDrawElements says
 	                  when the lock fast path still declines: indices spread too widely for runs.
+	
+	                  FIVE ENTRIES SAY WHAT THE MERGED FIXES CHANGED. MGLCreateContext: in the shared
+	                  library the one context is cleared only by its creator's last close or the
+	                  library's. MGLDeleteContext: deleted from another task than the one that drew, the
+	                  submit task is left running. glDeleteTextures: the block is freed, not kept.
+	                  glTexSubImage2D: NULL pixels change nothing. glutMainLoop: the teardown leaves
+	                  MGLTerm to the shared library.
+	
+	                  GL_NORMALIZE AND GL_LINE_SMOOTH ARE ACCEPTED AS STATE. glEnable and glDisable store
+	                  them and glIsEnabled answers; neither changes rendering. MGLSetState, glEnable,
+	                  glIsEnabled, glLineWidth, glLightfv and --info-- say so, and no longer call either
+	                  name absent from <mgl/gl.h>.
 	
 	1.24 (20261206) - LOCKED GL_TRIANGLES, one revision for the day.
 	

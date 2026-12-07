@@ -349,7 +349,7 @@ mgl.lib/--info--
 	    glRasterPos, glPixelZoom, glPixelTransfer, glPixelMap.
 	  - Display-list state capture. A list records GEOMETRY only -- see
 	    glNewList.
-	  - GL_NORMALIZE and GL_RESCALE_NORMAL. Deliberate; see glLightfv.
+	  - GL_RESCALE_NORMAL; GL_NORMALIZE is accepted but always on. See glLightfv.
 	  - The `i`, `s`, `d` and `b` spellings of most calls, where a provided
 	    spelling is usually a macro onto the float form and an absent one
 	    simply does not exist. glTexCoord and glVertex are the exception:
@@ -541,6 +541,12 @@ mgl.lib/MGLCreateContext
 		one global, mini_CurrentContext, which mglCreateContext assigns.
 		Holding two context pointers is possible but every gl call still
 		goes to that one.
+		
+		IN THE SHARED LIBRARY THAT ONE CONTEXT SERVES EVERY PROGRAM that
+		opens it. A program that only opens and closes minigl.library -- a
+		version check, Herald -- leaves it alone: it is cleared when the task
+		that created it closes the library for the last time, or when nobody
+		has the library open. Another program's MGLCreateContext replaces it.
 		
 		After creation the depth range is 0..1 and the clear colour is
 		opaque white -- not GL 1.1's black. Call glClearColor if that
@@ -772,6 +778,12 @@ mgl.lib/MGLDeleteContext
 		global in a resident minigl.library, so it would otherwise outlive
 		the program that set it and aim the next one at dead memory.
 		MGLTerm clears it too.
+		
+		DELETE A CONTEXT FROM THE TASK THAT DREW WITH IT. Its renders are
+		collected by a submit task that belongs to the task that presented
+		first, and only that task can stop it. Deleted from any other task,
+		the context is still closed and freed, but the submit task is left
+		running, and its 16 KB stack and timer request stay allocated.
 		
 		This does not close the libraries. Call MGLTerm afterwards.
 		
@@ -1568,13 +1580,12 @@ mgl.lib/MGLSetState
 		to GL_INVALID_ENUM, and glIsEnabled answers them truthfully.
 		
 		REFUSED, against GL 1.1: GL_STENCIL_TEST, GL_CLIP_PLANE0 to
-		GL_CLIP_PLANE5, GL_NORMALIZE, GL_LINE_SMOOTH, GL_POLYGON_SMOOTH,
-		GL_TEXTURE_1D and GL_AUTO_NORMAL record GL_INVALID_ENUM. All of them ARE
-		token values in <mgl/gl.h>, so a call can be written and compiled; what is
-		missing is the behaviour. GL_NORMALIZE is the odd one: it is always ON --
-		the shader renormalises every transformed normal -- so what cannot be
-		expressed is turning it OFF, and glIsEnabled answering GL_FALSE for it is
-		therefore the one answer this driver cannot make true.
+		GL_CLIP_PLANE5, GL_POLYGON_SMOOTH, GL_TEXTURE_1D and GL_AUTO_NORMAL
+		record GL_INVALID_ENUM. All of them ARE token values in <mgl/gl.h>, so a
+		call can be written and compiled; what is missing is the behaviour.
+		GL_NORMALIZE and GL_LINE_SMOOTH are accepted and stored, and glIsEnabled
+		answers them, but neither changes rendering: the shader renormalises
+		every transformed normal either way, and lines are not smoothed.
 		
 		GL_TEXTURE_2D applies to the SERVER active texture unit
 		(glActiveTextureARB), not to both units.
@@ -2978,7 +2989,8 @@ mgl.lib/glDeleteTextures
 		The GPU allocation is PARKED rather than freed at once: a draw binned
 		earlier in the same frame can still name the block's address, and the
 		system allocator would hand it straight back out. The block is
-		released only after a render wait has actually succeeded.
+		released only after a render wait has actually succeeded, and is
+		then freed, not kept for reuse.
 		
 		THE LIST DOES NOT OVERFLOW IN ANY REACHABLE CASE, and if it ever did the
 		block would be LEAKED rather than freed. It holds 4096 entries, and what
@@ -3248,13 +3260,12 @@ mgl.lib/glEnable
 		frame.
 
 		Capabilities GL 1.1 has and this driver refuses with GL_INVALID_ENUM:
-		GL_STENCIL_TEST, GL_CLIP_PLANEi, GL_NORMALIZE, GL_LINE_SMOOTH,
-		GL_POLYGON_SMOOTH, GL_LINE_STIPPLE, GL_POLYGON_STIPPLE, GL_TEXTURE_1D,
-		GL_COLOR_LOGIC_OP and GL_AUTO_NORMAL. Every one of those IS a token value
-		in <mgl/gl.h>; only GL_RESCALE_NORMAL is genuinely absent as a name.
-		GL_NORMALIZE is the odd one: the shader renormalises every transformed
-		normal anyway, so the behaviour is always on and what cannot be expressed
-		is switching it OFF. See glLightfv.
+		GL_STENCIL_TEST, GL_CLIP_PLANEi, GL_POLYGON_SMOOTH, GL_LINE_STIPPLE,
+		GL_POLYGON_STIPPLE, GL_TEXTURE_1D, GL_COLOR_LOGIC_OP and GL_AUTO_NORMAL.
+		Every one of those IS a token value in <mgl/gl.h>; only
+		GL_RESCALE_NORMAL is genuinely absent as a name. GL_NORMALIZE and
+		GL_LINE_SMOOTH are accepted and stored but change nothing: normals are
+		renormalised either way (see glLightfv) and lines are not smoothed.
 
 		GL_LIGHT_MODEL_TWO_SIDE is accepted and stored by the lighting calls and
 		never acted on; see glLightModelf. GL_COLOR_MATERIAL is real -- see
@@ -3912,11 +3923,11 @@ mgl.lib/glIsEnabled
 		A LEGAL GL 1.1 CAPABILITY THIS DRIVER DOES NOT IMPLEMENT still
 		answers GL_FALSE with NO error, because GL says querying one of
 		those is valid. The list is explicit: GL_STENCIL_TEST,
-		GL_LINE_SMOOTH, GL_POLYGON_SMOOTH, GL_LINE_STIPPLE,
-		GL_POLYGON_STIPPLE, GL_COLOR_LOGIC_OP, GL_INDEX_LOGIC_OP,
-		GL_TEXTURE_1D, GL_AUTO_NORMAL, GL_NORMALIZE, GL_TEXTURE_GEN_R,
-		GL_TEXTURE_GEN_Q, the six GL_CLIP_PLANEn and the eighteen
-		GL_MAP1_/GL_MAP2_ evaluator maps -- 36 names. GL_COLOR_MATERIAL is
+		GL_POLYGON_SMOOTH, GL_LINE_STIPPLE, GL_POLYGON_STIPPLE,
+		GL_COLOR_LOGIC_OP, GL_INDEX_LOGIC_OP, GL_TEXTURE_1D, GL_AUTO_NORMAL,
+		GL_TEXTURE_GEN_R, GL_TEXTURE_GEN_Q, the six GL_CLIP_PLANEn and the
+		eighteen GL_MAP1_/GL_MAP2_ evaluator maps -- 34 names. GL_NORMALIZE
+		and GL_LINE_SMOOTH answer what glEnable set. GL_COLOR_MATERIAL is
 		not among them; see glColorMaterial.
 		
 		ALL OF THOSE TOKENS ARE DEFINED IN mgl/gl.h, each with its real
@@ -4008,8 +4019,8 @@ mgl.lib/glLineWidth
 		state is left alone; the check has to be explicit, because the
 		error-recording macro does not return.
 
-		There is no antialiased-line capability to go with it:
-		GL_LINE_SMOOTH is not a token in this header.
+		There are no antialiased lines: glEnable(GL_LINE_SMOOTH) is accepted
+		and stored, and lines are drawn aliased either way.
 
 		SEEALSO
 		glPointSize(), glGetFloatv(), glEnable()
@@ -5343,7 +5354,7 @@ mgl.lib/glTexSubImage2D
 		format - as glTexImage2D
 		type - GL_UNSIGNED_BYTE, MGL_UNSIGNED_SHORT_5_6_5 or
 		       MGL_UNSIGNED_SHORT_4_4_4_4
-		pixels - the texel data
+		pixels - the texel data; NULL changes nothing and records no error
 
 		NOTES
 		The same format and type restrictions as glTexImage2D(), and the same
@@ -6879,10 +6890,10 @@ mgl.lib/glLightfv
 		shader has no branch with which to make it optional. An
 		application that supplies a deliberately NON-UNIT normal to scale
 		brightness therefore gets a different answer here than GL would
-		give with normalisation disabled. GL_NORMALIZE and
-		GL_RESCALE_NORMAL are not token values in <mgl/gl.h>, so neither
-		can be named in a call; naming them would be harmless for
-		GL_NORMALIZE and a lie for the other.
+		give with normalisation disabled. glEnable and glDisable accept
+		GL_NORMALIZE and glIsEnabled answers it, but it changes nothing:
+		the renormalisation happens either way. GL_RESCALE_NORMAL (GL 1.2)
+		is not defined.
 		
 		A DIRECTIONAL LIGHT IS APPROXIMATED. The shader has no branch, so it
 		always computes the direction as light position minus vertex position.
@@ -9793,8 +9804,10 @@ mgl.lib/glutMainLoop
 		NOTES
 		IT RETURNS. Real GLUT's glutMainLoop never returns; this one does,
 		and it performs the teardown on the way out -- MGLDeleteContext,
-		clearing the current-context pointer, MGLTerm, and closing the
-		timer device. A well-behaved application therefore needs no
+		clearing the current-context pointer, closing the timer device and,
+		in a program linked with the driver, MGLTerm. In the shared library
+		MGLTerm is left to the library, which opened the libraries once for
+		every client. A well-behaved application therefore needs no
 		atexit handler of its own, and any code written after the call
 		does run.
 		
