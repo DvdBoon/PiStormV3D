@@ -4037,6 +4037,7 @@ static void gl_ClearViaQuad(GLcontext context, GLbitfield mask)
 	GLint     s_vpbox[4];
 	GLuint    s_matrixmode = context->CurrentMatrixMode;
 	MGLColor  s_color = context->CurrentColor;
+	v3d_u32   s_fixed = context->backend.fixed_color;
 	GLboolean s_updatecolor = context->UpdateCurrentColor;
 	GLboolean s_depthtest = context->DepthTest_State;
 	GLboolean s_depthmask = context->DepthMask;
@@ -4178,7 +4179,10 @@ static void gl_ClearViaQuad(GLcontext context, GLbitfield mask)
 	GLDepthMask(context, s_depthmask);
 	GLColorMask(context, s_cr, s_cg, s_cb, s_ca);
 
+	/* fixed_color with it: GLColor4f above set both, and the flat shaders read
+	 * fixed_color -- a flat draw after the clear came out in the clear colour. */
 	context->CurrentColor = s_color;
+	context->backend.fixed_color = s_fixed;
 	context->UpdateCurrentColor = s_updatecolor;
 	context->ax = s_ax; context->ay = s_ay;
 	context->sx = s_sx; context->sy = s_sy;

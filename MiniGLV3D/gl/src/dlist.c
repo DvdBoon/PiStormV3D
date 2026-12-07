@@ -573,8 +573,10 @@ static void dl_ReplayBatch(GLcontext context, dl_batch *b)
     /* Straight from the batch's GPU copy when the state allows (draw.c,
      * d_DrawBatchDirect); the gathers below otherwise. The colour a direct
      * draw uses is the current one too: flat shapes take the fixed colour,
-     * lit ones none. */
-    if (b->direct_ok)
+     * lit ones none. So a GL_FLAT batch with colours of its own goes through
+     * the gathers, where each primitive takes its provoking vertex's colour
+     * (draw.c, d_FlatDraw); a lit GL_FLAT one is declined in draw.c. */
+    if (b->direct_ok && (b->colour_agnostic || context->ShadeModel != GL_FLAT))
     {
         const GLubyte *g = dl_GpuCopy(context, b);
 

@@ -68,6 +68,9 @@
  */
 
 #include "sysinc.h"
+
+extern int g_mglv3d_flat_quads;   /* draw.c d_FlatSplit */
+extern int g_mglv3d_flat_mode;    /* draw.c: a strip's, fan's, polygon's, quad strip's own mode */
 #include "../../backend/hw/v3d_debug.h"
 
 
@@ -1197,6 +1200,7 @@ __attribute__((noinline)) int mglv3d_gather_fast_indexed(GLcontext context, GLen
 void GLDrawArrays(GLcontext context, GLenum mode, GLint first, GLsizei count)
 {
 	int chunk_cap;
+	GLenum given = mode;     /* GL_FLAT's provoking vertex (draw.c): before a quad strip turns strip */
 
 	if (!(context->ClientState & GLCS_VERTEX))
 	{
@@ -1456,7 +1460,9 @@ void GLDrawArrays(GLcontext context, GLenum mode, GLint first, GLsizei count)
 			}
 
 			context->VertexBufferPointer = slot;
+			g_mglv3d_flat_quads = 1;     /* GL_FLAT: both halves take the quad's colour (draw.c) */
 			DRAW_GATHERED(d_DrawTriangles(context));
+			g_mglv3d_flat_quads = 0;
 			q += n;
 		}
 		return;
@@ -1559,7 +1565,9 @@ void GLDrawArrays(GLcontext context, GLenum mode, GLint first, GLsizei count)
 			}
 
 			context->VertexBufferPointer = local_count;
+			g_mglv3d_flat_mode = (int)given;
 			DRAW_GATHERED(d_DrawTriangleStrip(context));
+			g_mglv3d_flat_mode = 0;
 
 			first_chunk = 0;
 		}
@@ -1605,7 +1613,9 @@ void GLDrawArrays(GLcontext context, GLenum mode, GLint first, GLsizei count)
 			perim_used += new_count;
 
 			context->VertexBufferPointer = slot;
+			g_mglv3d_flat_mode = (int)given;
 			DRAW_GATHERED(d_DrawTriangleFan(context));
+			g_mglv3d_flat_mode = 0;
 
 			first_chunk = 0;
 		}

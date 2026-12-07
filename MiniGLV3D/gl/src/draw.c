@@ -949,6 +949,8 @@ typedef struct
 	int   bl_valid;
 	int   cwm_valid;
 	int   cwm;
+	int   fs_valid;
+	v3d_u32 fs_mask;
 	UWORD vp_sx, vp_sy, vp_ax, vp_ay;
 	UWORD cw_l, cw_b, cw_w, cw_h;
 	UBYTE cfg_effp, cfg_erfp, cfg_cp, cfg_edo, cfg_dtf, cfg_zue, cfg_eze, cfg_ezue, cfg_be;
@@ -973,6 +975,7 @@ static void dd_sync(void)
 		s_dd.cwm_valid = 0;
 		s_dd.ps_valid  = 0;
 		s_dd.lw_valid  = 0;
+		s_dd.fs_valid  = 0;
 	}
 }
 
@@ -1016,6 +1019,70 @@ static void dd_sync(void)
  * BlendEnables(mask=0) is still emitted (matches MESA's own "always emit,
  * mask=0 means off" pattern) rather than skipped, keeping the CL packet
  * stream shape consistent. */
+
+/*
+ * GL_FLAT IN THE HARDWARE, for a draw with per-vertex colours whose
+ * triangles take different provoking colours (d_FlatHw). The smooth shaders
+ * read the colour as varyings -- s,t,r,g,b,a textured, r,g,b,a untextured
+ * (d_BuildShaderRecord's varying counts) -- and FLAT_SHADE_FLAGS makes the
+ * marked varyings take the provoking vertex's value instead of interpolating
+ * it; with direct3d_provoking_vertex off that is the LAST vertex of each
+ * triangle, GL's rule for triangles, strips and fans. While
+ * g_mglv3d_flat_hw is set, gl_EmitPrimitiveV3DEx marks the colour varyings
+ * of a smooth single-textured or untextured draw; otherwise none are (every
+ * pass starts with ZERO_ALL_FLAT_SHADE_FLAGS, gl_EnsureDrawState). Mesa
+ * emits the same packet for a flat-shaded colour input (v3dx_emit.c,
+ * emit_varying_flags): offset 0, lower varyings unchanged, higher zeroed.
+ */
+int g_mglv3d_flat_hw = 0;
+
+/* Set by d_FlatHw: the flags may differ from what the next draw needs, so the
+ * emitter syncs them (d_SyncFlatShade), until a draw has put them back to
+ * zero. Every other draw tests this one word: the sync as a call per draw
+ * cost GLQuake 1.5-2 %. */
+static int s_flat_fs = 0;
+
+/* Packet 98, written as the hardware reads it: the opcode, then one
+ * little-endian word -- varying offset (bits 0-3), the actions for the lower
+ * (4-5) and higher (6-7) numbered varyings, the flags for varyings 0..23 (8-31). */
+static void d_FlatShadeFlags(V3DContext *backend, v3d_u32 mask)
+{
+	v3d_u8 *p;
+	v3d_u32 w;
+
+	if (mask == 0)
+	{
+		DoCommand(backend, v3d_OP_ZERO_ALL_FLAT_SHADE_FLAGS);
+		return;
+	}
+	p = (v3d_u8 *)v3d_buffer_claim_memory(backend->current_buf, 5);
+	if (p == NULL)
+		return;
+	w = (mask << 8) | ((v3d_u32)V3D_VARYING_FLAGS_ACTION_ZEROED << 6)
+	    | ((v3d_u32)V3D_VARYING_FLAGS_ACTION_UNCHANGED << 4);
+	p[0] = (v3d_u8)v3d_OP_FLAT_SHADE_FLAGS;
+	p[1] = (v3d_u8)w;
+	p[2] = (v3d_u8)(w >> 8);
+	p[3] = (v3d_u8)(w >> 16);
+	p[4] = (v3d_u8)(w >> 24);
+}
+
+/* The flags this draw needs, sent when they differ from the last sent in this
+ * pass. Out of line and noinline: gl_EmitPrimitiveV3DExOne holds the vertex
+ * packing loops, and this block inlined there cost 13 % on 1000 cubes a frame
+ * (P3DTest cubes) although it never ran beyond its compare. */
+static __attribute__((noinline)) void d_SyncFlatShade(V3DContext *backend, v3d_u32 fm)
+{
+	dd_sync();
+	if (!s_dd.fs_valid || s_dd.fs_mask != fm)
+	{
+		d_FlatShadeFlags(backend, fm);
+		s_dd.fs_valid = 1;
+		s_dd.fs_mask  = fm;
+	}
+	if (fm == 0)
+		s_flat_fs = 0;
+}
 
 /* vp_sx..vp_ay: the viewport packets' UWORDs, (UWORD)(sx/sy/ax/ay * 2.0f),
  * computed by gl_EmitPrimitiveV3DEx together with the ClipWindow rectangle. */
@@ -1824,6 +1891,10 @@ int mglv3d_direct_shape(GLcontext context)
 
 	/* Neither texcoords nor a colour: no attr1 for a record to describe. */
 	if (!textured && !smooth)
+		return 0;
+	/* GL_FLAT with a colour array: each triangle takes its provoking vertex's
+	 * colour (d_FlatLocked), which it reads from the gathered buffer. */
+	if (!smooth && (context->ClientState & GLCS_COLOR))
 		return 0;
 
 	if (textured)
@@ -5211,6 +5282,13 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	 * (v3dx_emit.c:569-703 then v3dx_draw.c:865-882). */
 	gl_EnsureDrawState(context);
 
+	/* The colour varyings flat while d_FlatHw draws (d_FlatShadeFlags). AFTER
+	 * the per-pass residue: its ZERO_ALL_FLAT_SHADE_FLAGS on a pass's first
+	 * draw would undo flags sent before it. */
+	if (s_flat_fs)
+		d_SyncFlatShade(backend, (g_mglv3d_flat_hw && smooth && !multitextured)
+		                         ? (textured ? 0x3CUL : 0x0FUL) : 0UL);
+
 	/* MESA re-emits TRANSFORM_FEEDBACK_SPECS (enable=false, no specs)
 	 * whenever the primitive type changes (V3D_DIRTY_PRIM_MODE,
 	 * v3dx_emit.c:629-658). The first draw of a pass gets it from
@@ -5544,6 +5622,323 @@ static int d_SeqCount(GLcontext context)
 	return ((int)context->VertexBufferPointer > s_seq_size) ? s_seq_size : (int)context->VertexBufferPointer;
 }
 
+/*
+ * GL_FLAT: GL draws each triangle in the colour of its PROVOKING vertex -- the
+ * last of its three for GL_TRIANGLES, GL_TRIANGLE_STRIP and GL_TRIANGLE_FAN,
+ * the FIRST vertex of the whole primitive for GL_POLYGON. The flat shaders
+ * read one colour for the whole draw (backend.fixed_color, which
+ * SetCurrentColor keeps as the current colour), so a block that changed
+ * colour between its triangles came out in its LAST colour throughout, and a
+ * polygon in its last vertex's (RadeonGL's GLLight: "flat polygon", "flat
+ * triangle strip", "flat triangle fan"). d_DrawQuads and d_DrawQuadStrip
+ * already split by the provoking vertex's colour; this does the same for the
+ * other three.
+ *
+ * For an unlit draw only. Lit draws stay as they were: they are lit per
+ * vertex and drawn smooth (a flat lit polygon is GL's provoking vertex's lit
+ * colour -- not done). Nor for a multitextured draw: its shaders read no
+ * colour at all, so it is drawn once, as before.
+ * Returns 1 when it has drawn the block: independent triangles in their
+ * order, a draw for each run of one provoking colour; 0 when every triangle
+ * has the same provoking colour -- *fixed is that colour, and the caller
+ * draws the block as one. The common case (one colour) costs a compare a
+ * triangle, a GL_POLYGON nothing but its first vertex's colour.
+ */
+/* A colour array's floats arrive unclamped (vertexarray.c stores them raw):
+ * 1.5 would spill into the next byte, a negative one convert to garbage. */
+static v3d_u32 d_Byte(GLfloat v)
+{
+	if (!(v > 0.0f))
+		return 0;
+	if (v >= 1.0f)
+		return 255;
+	return (v3d_u32)(v * 255.0f);
+}
+
+static v3d_u32 d_PackColour(const MGLColor *c)
+{
+	return (d_Byte(c->a) << 24) | (d_Byte(c->b) << 16) | (d_Byte(c->g) << 8) | d_Byte(c->r);
+}
+
+/* gl_EmitPrimitiveV3DEx's own test: both units enabled with a complete
+ * texture. The multitexture shaders read the two units' texcoords and no
+ * colour. */
+static int d_Multitextured(GLcontext context)
+{
+	const V3DTexture *t0, *t1;
+
+	if (context->Texture2D_State[0] != GL_TRUE || context->Texture2D_State[1] != GL_TRUE)
+		return 0;
+	t0 = context->textureObjects[context->CurrentBinding];
+	t1 = context->textureObjects[context->VirtualBinding];
+	return t0 != NULL && t0->width != 0 && t1 != NULL && t1->width != 0;
+}
+
+/* The vertex-array paths draw GL_QUADS as triangles {0,1,2, 0,2,3} of six
+ * gathered vertices a quad (vertexarray.c, vertexelements.c); while they do,
+ * this is set, and both halves take the quad's provoking vertex, its fourth. */
+int g_mglv3d_flat_quads = 0;
+
+/* The vertex arrays' strips, fans, polygons and quad strips (vertexarray.c,
+ * vertexelements.c) come to d_DrawTriangleStrip and d_DrawTriangleFan outside
+ * glBegin, where CurrentPrimitive is GL_BASE, and a polygon as a fan, a quad
+ * strip as a triangle strip: while they draw, this is the mode they were
+ * given. 0: CurrentPrimitive says it. */
+int g_mglv3d_flat_mode = 0;
+
+/* Triangle t of a block: its vertices in GL's winding (a strip's odd ones
+ * turned, as GL turns them); the provoking vertex is *c, but for the halves
+ * of a quad from the vertex arrays, whose provoking vertex d_FlatPv gives. */
+static void d_FlatTri(GLenum prim, int t, int *a, int *b, int *c)
+{
+	if (prim == GL_TRIANGLES)
+	{
+		*a = 3 * t; *b = 3 * t + 1; *c = 3 * t + 2;
+	}
+	else if (prim == GL_TRIANGLE_STRIP || prim == GL_QUAD_STRIP)
+	{
+		if (t & 1) { *a = t + 1; *b = t; }
+		else       { *a = t;     *b = t + 1; }
+		*c = t + 2;
+	}
+	else
+	{
+		*a = 0; *b = t + 1; *c = t + 2;     /* a fan */
+	}
+}
+
+static int d_FlatPv(GLenum prim, int t, int c)
+{
+	if (prim == GL_TRIANGLES && g_mglv3d_flat_quads)
+		return 6 * (t / 2) + 5;
+	if (prim == GL_QUAD_STRIP)
+		return 2 * (t / 2) + 3;     /* quad n: (2n, 2n+1, 2n+3, 2n+2), GL's provoking 2n+3 */
+	return c;
+}
+
+static int d_SameColour(const MGLColor *x, const MGLColor *y)
+{
+	return x->r == y->r && x->g == y->g && x->b == y->b && x->a == y->a;
+}
+
+static int d_Idx(const mglv3d_indexed_draw *ix, int i)
+{
+	switch (ix->type)
+	{
+		case GL_UNSIGNED_BYTE:  return (int)((const GLubyte *)ix->indices)[i];
+		case GL_UNSIGNED_SHORT: return (int)((const GLushort *)ix->indices)[i];
+		default:                return (int)((const GLuint *)ix->indices)[i];
+	}
+}
+
+static const GLvoid *d_IdxAt(const mglv3d_indexed_draw *ix, int i)
+{
+	switch (ix->type)
+	{
+		case GL_UNSIGNED_BYTE:  return (const GLvoid *)((const GLubyte *)ix->indices + i);
+		case GL_UNSIGNED_SHORT: return (const GLvoid *)((const GLushort *)ix->indices + i);
+		default:                return (const GLvoid *)((const GLuint *)ix->indices + i);
+	}
+}
+
+/*
+ * SEVERAL PROVOKING COLOURS IN THE HARDWARE: the block drawn once, smooth,
+ * with its colour varyings flat (g_mglv3d_flat_hw) -- each triangle takes its
+ * LAST vertex's colour, GL's provoking vertex for triangles, strips and fans.
+ * The vertices as they are, in the order of idx (count entries: s_seq for the
+ * vertex buffer in order, or a list that ends each triangle in its provoking
+ * vertex), or the locked index list ix (a locked draw keeps its packed
+ * positions). The shade model is smooth for that one draw. FALSE, nothing
+ * drawn, for a multitextured draw (the callers draw those plainly before).
+ */
+static GLboolean d_FlatHw(GLcontext context, UBYTE v3dprim, int *idx, int count, const mglv3d_indexed_draw *ix)
+{
+	GLenum shade = context->ShadeModel;
+
+	if (d_Multitextured(context))
+		return GL_FALSE;
+	context->ShadeModel = GL_SMOOTH;
+	g_mglv3d_flat_hw = 1;
+	s_flat_fs = 1;
+	if (ix != NULL)
+		gl_EmitPrimitiveV3DEx(context, idx, count, V3D_PRIM_TRIANGLES, GL_FALSE, count, ix);
+	else
+		gl_EmitPrimitiveV3D(context, idx, count, v3dprim, GL_FALSE, count);
+	g_mglv3d_flat_hw = 0;
+	context->ShadeModel = shade;
+	return GL_TRUE;
+}
+
+static int d_FlatSplit(GLcontext context, GLenum prim, int count, v3d_u32 *fixed)
+{
+	static int batch[MGL_MAXVERTS];
+	MGLVertex *vb = context->VertexBuffer;
+	const MGLColor *first, *cur;
+	int ntri, t, n, a, b, c;
+
+	if (prim == GL_POLYGON)
+	{
+		*fixed = d_PackColour(&vb[0].color);
+		return 0;
+	}
+	ntri = (prim == GL_TRIANGLES) ? count / 3 : count - 2;
+	d_FlatTri(prim, 0, &a, &b, &c);
+	first = &vb[d_FlatPv(prim, 0, c)].color;
+	for (t = 1; t < ntri; t++)
+	{
+		d_FlatTri(prim, t, &a, &b, &c);
+		if (!d_SameColour(&vb[d_FlatPv(prim, t, c)].color, first))
+			break;
+	}
+	if (t >= ntri)
+	{
+		*fixed = d_PackColour(first);
+		return 0;
+	}
+
+	/* Several colours: in the hardware (d_FlatHw), whose provoking vertex is
+	 * the last of each triangle -- GL's for triangles, strips and fans. A quad
+	 * is cut along its other diagonal so that both halves end in its provoking
+	 * vertex: the arrays' quads (six gathered vertices a quad, v0 v1 v2 v0 v2
+	 * v3) as (v0 v1 v3) (v1 v2 v3), quad strip quad n (2n 2n+1 2n+3 2n+2) as
+	 * (2n 2n+1 2n+3) (2n+2 2n 2n+3) -- the same winding. Else independent
+	 * triangles, in the order given (GL draws in order: blending and overlaps
+	 * without a depth test show it), a draw for each run of one colour. */
+	if (prim == GL_TRIANGLE_STRIP && d_FlatHw(context, V3D_PRIM_TRIANGLESTRIP, s_seq, count, NULL))
+		return 1;
+	if (prim == GL_TRIANGLE_FAN && d_FlatHw(context, V3D_PRIM_TRIANGLEFAN, s_seq, count, NULL))
+		return 1;
+	if (prim == GL_TRIANGLES && !g_mglv3d_flat_quads
+	    && d_FlatHw(context, V3D_PRIM_TRIANGLES, s_seq, ntri * 3, NULL))
+		return 1;
+	if (((prim == GL_TRIANGLES && g_mglv3d_flat_quads) || prim == GL_QUAD_STRIP)
+	    && 3 * ntri <= MGL_MAXVERTS && !d_Multitextured(context))
+	{
+		n = 0;
+		for (t = 0; t + 1 < ntri; t += 2)
+		{
+			int q = (prim == GL_TRIANGLES) ? 6 * (t / 2) : t;
+
+			if (prim == GL_TRIANGLES)
+			{
+				batch[n++] = q;     batch[n++] = q + 1; batch[n++] = q + 5;
+				batch[n++] = q + 1; batch[n++] = q + 2; batch[n++] = q + 5;
+			}
+			else
+			{
+				batch[n++] = q;     batch[n++] = q + 1; batch[n++] = q + 3;
+				batch[n++] = q + 2; batch[n++] = q;     batch[n++] = q + 3;
+			}
+		}
+		if (n > 0 && d_FlatHw(context, V3D_PRIM_TRIANGLES, batch, n, NULL))
+			return 1;
+	}
+	n = 0;
+	cur = first;
+	for (t = 0; t < ntri; t++)
+	{
+		const MGLColor *pc;
+
+		d_FlatTri(prim, t, &a, &b, &c);
+		pc = &vb[d_FlatPv(prim, t, c)].color;
+		if (n > 0 && (!d_SameColour(pc, cur) || n + 3 > MGL_MAXVERTS))
+		{
+			context->backend.fixed_color = d_PackColour(cur);
+			gl_EmitPrimitiveV3D(context, batch, n, V3D_PRIM_TRIANGLES, GL_FALSE, n);
+			n = 0;
+		}
+		cur = pc;
+		batch[n++] = a;
+		batch[n++] = b;
+		batch[n++] = c;
+	}
+	context->backend.fixed_color = d_PackColour(cur);
+	gl_EmitPrimitiveV3D(context, batch, n, V3D_PRIM_TRIANGLES, GL_FALSE, n);
+	return 1;
+}
+
+/* A block of prim under GL_FLAT, unlit: drawn with each triangle's provoking
+ * colour (d_FlatSplit). The current colour's fixed_color is kept: later draws
+ * read it. TRUE when it drew the block. */
+static GLboolean d_FlatDraw(GLcontext context, GLenum prim, int count, UBYTE v3dprim)
+{
+	v3d_u32 keep, f;
+
+	if (context->ShadeModel != GL_FLAT || context->Lighting_State || count < 3)
+		return GL_FALSE;
+	/* Nothing to look at -- the plain draw, in fixed_color, which
+	 * SetCurrentColor keeps as the current colour: a vertex-array draw
+	 * without a colour array (every vertex gathered in the current colour);
+	 * a polygon whose first vertex has the current colour (a block with no
+	 * glColor after its first vertex, as every world surface of GLQuake); a
+	 * multitextured draw (no colour read). */
+	if (g_mglv3d_vb_gather != 0 && !(context->ClientState & GLCS_COLOR))
+		return GL_FALSE;
+	if (prim == GL_POLYGON && d_SameColour(&context->VertexBuffer[0].color, &context->CurrentColor))
+		return GL_FALSE;
+	if (d_Multitextured(context))
+		return GL_FALSE;
+	keep = context->backend.fixed_color;
+	if (!d_FlatSplit(context, prim, count, &f))
+	{
+		context->backend.fixed_color = f;
+		gl_EmitPrimitiveV3D(context, s_seq, count, v3dprim, GL_FALSE, count);
+	}
+	context->backend.fixed_color = keep;
+	return GL_TRUE;
+}
+
+/* Locked GL_TRIANGLES under GL_FLAT, unlit (d_DrawTrianglesLocked): the
+ * gathered vertex buffer holds the lock's vertices one each (slot = index -
+ * ix->first), and each triangle takes its third index's colour. One colour --
+ * one draw, as before but in that colour (it was the current colour, the
+ * colour array not read at all); several -- one draw, the colours flat in the
+ * hardware (d_FlatHw), else a draw of the index list for each run of one
+ * colour, in order (the positions packed once for all of them, s_lockpos).
+ * Not for a direct draw: mglv3d_direct_shape sends a flat one with a colour
+ * array through the gather, so the colours are in the buffer. */
+static GLboolean d_FlatLocked(GLcontext context, int nverts, const mglv3d_indexed_draw *ix)
+{
+	MGLVertex *vb = context->VertexBuffer;
+	mglv3d_indexed_draw sub;
+	const MGLColor *cur, *pc;
+	v3d_u32 keep;
+	int ntri, t, run;
+
+	/* Without a colour array every vertex has the current colour, which the
+	 * flat draw takes anyway: nothing to look at (GLQuake's world surfaces are
+	 * such draws, thousands of triangles a frame -- scanning them cost 5 %). */
+	if (context->ShadeModel != GL_FLAT || context->Lighting_State || g_mglv3d_direct
+	    || !(context->ClientState & GLCS_COLOR) || d_Multitextured(context))
+		return GL_FALSE;
+	ntri = ix->nidx / 3;
+	if (ntri < 1)
+		return GL_FALSE;
+	keep = context->backend.fixed_color;
+	cur = &vb[d_Idx(ix, 2) - ix->first].color;
+	for (t = 1; t < ntri; t++)
+		if (!d_SameColour(&vb[d_Idx(ix, 3 * t + 2) - ix->first].color, cur))
+			break;
+	if (t < ntri && d_FlatHw(context, V3D_PRIM_TRIANGLES, s_seq, nverts, ix))
+		return GL_TRUE;
+	run = 0;
+	for (t = 1; t <= ntri; t++)
+	{
+		pc = (t < ntri) ? &vb[d_Idx(ix, 3 * t + 2) - ix->first].color : NULL;
+		if (pc != NULL && d_SameColour(pc, cur))
+			continue;
+		sub = *ix;
+		sub.indices = d_IdxAt(ix, 3 * run);
+		sub.nidx    = 3 * (t - run);
+		context->backend.fixed_color = d_PackColour(cur);
+		gl_EmitPrimitiveV3DEx(context, s_seq, nverts, V3D_PRIM_TRIANGLES, GL_FALSE, nverts, &sub);
+		run = t;
+		cur = pc;
+	}
+	context->backend.fixed_color = keep;
+	return GL_TRUE;
+}
+
 void d_DrawTriangles(GLcontext context)
 {
 	int count;
@@ -5595,6 +5990,8 @@ void d_DrawTriangles(GLcontext context)
 	count = (d_SeqCount(context) / 3) * 3;
 	D(("d_DrawTriangles: emitting batch of %ld triangles (%ld vertices), hardware clip only\n",
 	   (LONG)(count/3), (LONG)count));
+	if (d_FlatDraw(context, GL_TRIANGLES, count, V3D_PRIM_TRIANGLES))
+		return;
 	gl_EmitPrimitiveV3D(context, s_seq, count, V3D_PRIM_TRIANGLES, GL_FALSE, count);
 }
 
@@ -5628,6 +6025,8 @@ void d_DrawTrianglesLocked(GLcontext context, int nidx, GLenum type, const GLvoi
 	ix.nidx    = nidx;
 	ix.first   = first;
 
+	if (d_FlatLocked(context, nverts, &ix))
+		return;
 	gl_EmitPrimitiveV3DEx(context, s_seq, nverts, V3D_PRIM_TRIANGLES, GL_FALSE, nverts, &ix);
 }
 
@@ -6290,6 +6689,7 @@ void d_DrawTriangleFan(GLcontext context)
 	int trace = (s_trace_calls < 5);
 	int i;
 	int count;
+	GLenum prim;
 
 	/* GL_POLYGON and MGL_FLATFAN route here too and share the fan case. */
 	if (WIREFRAME_WANTED(context)) { d_DrawWireframe(context, GL_TRIANGLE_FAN); return; }
@@ -6350,6 +6750,10 @@ void d_DrawTriangleFan(GLcontext context)
 		}
 	}
 
+	prim = g_mglv3d_flat_mode ? (GLenum)g_mglv3d_flat_mode : context->CurrentPrimitive;
+	if ((prim == GL_POLYGON || prim == GL_TRIANGLE_FAN)
+	    && d_FlatDraw(context, prim, count, V3D_PRIM_TRIANGLEFAN))
+		return;
 	gl_EmitPrimitiveV3D(context, s_seq, count, V3D_PRIM_TRIANGLEFAN, GL_FALSE, count);
 }
 
@@ -6362,6 +6766,7 @@ void d_DrawTriangleFan(GLcontext context)
 void d_DrawTriangleStrip(GLcontext context)
 {
 	int count;
+	GLenum prim;
 
 	if (WIREFRAME_WANTED(context)) { d_DrawWireframe(context, GL_TRIANGLE_STRIP); return; }
 
@@ -6393,6 +6798,10 @@ void d_DrawTriangleStrip(GLcontext context)
 
 	count = d_SeqCount(context);
 
+	prim = g_mglv3d_flat_mode ? (GLenum)g_mglv3d_flat_mode : context->CurrentPrimitive;
+	if ((prim == GL_TRIANGLE_STRIP || prim == GL_QUAD_STRIP)
+	    && d_FlatDraw(context, prim, count, V3D_PRIM_TRIANGLESTRIP))
+		return;
 	gl_EmitPrimitiveV3D(context, s_seq, count, V3D_PRIM_TRIANGLESTRIP, GL_FALSE, count);
 }
 
@@ -6450,6 +6859,7 @@ void d_DrawQuads(GLcontext context)
 	int color_batch_count[MAX_COLOR_BATCHES];
 	v3d_u32 color_batch_color[MAX_COLOR_BATCHES];
 	int num_active_batches = 0;
+	v3d_u32 keep_fixed = context->backend.fixed_color;
 
 	if (WIREFRAME_WANTED(context)) { d_DrawWireframe(context, GL_QUADS); return; }
 
@@ -6575,6 +6985,9 @@ void d_DrawQuads(GLcontext context)
 			gl_EmitPrimitiveV3D(context, color_batch[k], color_batch_count[k], V3D_PRIM_TRIANGLEFAN, GL_FALSE, 4);
 		}
 	}
+	/* The batches set their own colours; the current one is what later
+	 * draws read (a flat triangle after these quads took the last batch's). */
+	context->backend.fixed_color = keep_fixed;
 }
 
 void d_DrawQuadStrip(GLcontext context)
@@ -6593,6 +7006,7 @@ void d_DrawQuadStrip(GLcontext context)
 	int color_batch_count[MAX_COLOR_BATCHES];
 	v3d_u32 color_batch_color[MAX_COLOR_BATCHES];
 	int num_active_batches = 0;
+	v3d_u32 keep_fixed = context->backend.fixed_color;
 
 	if (WIREFRAME_WANTED(context)) { d_DrawWireframe(context, GL_QUAD_STRIP); return; }
 
@@ -6744,4 +7158,5 @@ void d_DrawQuadStrip(GLcontext context)
 			gl_EmitPrimitiveV3D(context, color_batch[k], color_batch_count[k], V3D_PRIM_TRIANGLEFAN, GL_FALSE, 4);
 		}
 	}
+	context->backend.fixed_color = keep_fixed;     /* as d_DrawQuads */
 }

@@ -44,6 +44,9 @@
  */
 
 #include "sysinc.h"
+
+extern int g_mglv3d_flat_quads;   /* draw.c d_FlatSplit */
+extern int g_mglv3d_flat_mode;    /* draw.c: a strip's, fan's, polygon's, quad strip's own mode */
 #include "../../backend/hw/v3d_debug.h"
 
 
@@ -681,6 +684,7 @@ static int DrawLockedTriangles(GLcontext context, int count, GLenum type, const 
 void GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLenum type, const GLvoid *indices)
 {
 	int chunk_cap;
+	GLenum given = mode;     /* GL_FLAT's provoking vertex (draw.c): before a polygon turns fan */
 	/* Only the internal GLEnd-driven batch (GLArrayElement populated
 	 * ElementTexS/ElementTexT in lockstep with context->ElementIndex,
 	 * which is exactly the array GLEnd passes as `indices` here) has
@@ -968,7 +972,9 @@ void GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLenum type, 
 			}
 
 			context->VertexBufferPointer = slot;
+			g_mglv3d_flat_quads = 1;     /* GL_FLAT: both halves take the quad's colour (draw.c) */
 			DRAW_GATHERED(d_DrawTriangles(context));
+			g_mglv3d_flat_quads = 0;
 			q += n;
 		}
 		return;
@@ -1073,7 +1079,9 @@ void GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLenum type, 
 			}
 
 			context->VertexBufferPointer = local_count;
+			g_mglv3d_flat_mode = (int)given;
 			DRAW_GATHERED(d_DrawTriangleStrip(context));
+			g_mglv3d_flat_mode = 0;
 
 			first_chunk = 0;
 		}
@@ -1118,7 +1126,9 @@ void GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLenum type, 
 			perim_used += new_count;
 
 			context->VertexBufferPointer = slot;
+			g_mglv3d_flat_mode = (int)given;
 			DRAW_GATHERED(d_DrawTriangleFan(context));
+			g_mglv3d_flat_mode = 0;
 
 			first_chunk = 0;
 		}
