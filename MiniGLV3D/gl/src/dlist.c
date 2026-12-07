@@ -599,11 +599,24 @@ static void dl_ReplayBatch(GLcontext context, dl_batch *b)
         }
     }
 
-    context->VertexBuffer        = b->verts;
-    context->NormalBuffer        = b->norms;
-    context->VertexBufferPointer = b->nverts;
-    context->NormalBufferPointer = (b->nnorms > 0) ? (b->nnorms - 1) : 0;
-    context->VertexBufferSize    = b->nverts;
+    /*
+     * An ArrayElement batch keeps the context's OWN buffers: GLDrawElements
+     * gathers every vertex afresh from the arrays (by the batch's indices) into
+     * the vertex and normal buffers, as a direct glDrawElements does, and those
+     * are sized for a whole chunk. The batch's arrays are not: its norms are the
+     * block's immediate normals only (usually just slot 0), and with
+     * GL_NORMAL_ARRAY on the gather writes one normal per vertex -- through the
+     * batch's norms that ran past the allocation. Nothing the gather reads is in
+     * the batch's own arrays.
+     */
+    if (b->elems == NULL)
+    {
+        context->VertexBuffer        = b->verts;
+        context->NormalBuffer        = b->norms;
+        context->VertexBufferPointer = b->nverts;
+        context->NormalBufferPointer = (b->nnorms > 0) ? (b->nnorms - 1) : 0;
+        context->VertexBufferSize    = b->nverts;
+    }
     context->CurrentPrimitive    = b->primitive;
     context->VBRealW             = b->realw;
 
