@@ -1092,8 +1092,17 @@ void v3d_texture_emit_state(V3DDevice* device, V3DContext* context, V3DTexture* 
      * makes the hardware pick the mag filter. Setting BOTH ends to 1/256 does
      * not work: [1/256, 1/256] is just as unable to reach 0 as [1.0, 1.0].
      * The top of the range is what pins sampling to the base level; the
-     * bottom must stay 0. */
-    if (tex->max_level_uploaded > 0)
+     * bottom must stay 0.
+     *
+     * A chain is used only under a MIPMAP min filter. GL_NEAREST and
+     * GL_LINEAR minify from the base level alone (GL 1.1 section 3.8.8: the
+     * mipmap filters are the ones that select a level), whatever levels have
+     * been uploaded; the hardware has no "no mip filter", so the LOD is held
+     * at the base level exactly as for a texture without a chain -- MESA does
+     * the same for PIPE_TEX_MIPFILTER_NONE. Opened for any chain, a minified
+     * GL_LINEAR texture read level 1 (GLBench tex.filter.nearest/linear). */
+    if (tex->max_level_uploaded > 0 &&
+        (tex->min_filter == V3D_TEXFILTER_NEAREST_MIPMAP || tex->min_filter == V3D_TEXFILTER_LINEAR_MIPMAP))
     {
         ss->min_level_of_detail = V3D_FLOAT_TO_U4_8(0.f);
         ss->max_level_of_detail = V3D_FLOAT_TO_U4_8((float)tex->max_level_uploaded);
