@@ -151,6 +151,11 @@ static GLboolean dl_Grow(GLuint need)
     GLuint   n = (s_nlist == 0) ? 64 : s_nlist;
     dl_list *p;
 
+    /* FIRST: glNewList(0xFFFFFFFF) asks for list + 1 = 0, which "fits", and
+     * wrote s_list[0xFFFFFFFF]; from 2^31 the doubling below never ends, from
+     * 2^27 the byte size wraps. A name of 2^20 or more is no memory. */
+    if (need == 0 || need > (1UL << 20))
+        return GL_FALSE;
     if (need < s_nlist)
         return GL_TRUE;
 
@@ -289,7 +294,12 @@ void GLDeleteLists(GLcontext context, GLuint list, GLsizei range)
     {
         GLuint n = list + i;
 
-        if (n == 0 || n >= s_nlist || !s_list[n].inuse)
+        /* Past the table no name is a list: stop there (glDeleteLists(1,
+         * 0x7FFFFFFF) went round 2^31 times; a range that wraps to 0 would
+         * have deleted names below `list`). */
+        if (n >= s_nlist)
+            break;
+        if (n == 0 || !s_list[n].inuse)
             continue;
 
         /* Deleting the list being compiled would leave s_compiling dangling. */
