@@ -43,6 +43,16 @@ enum {
     V3D_TEXFILTER_LINEAR_MIPMAP
 };
 
+/* V3DTexture.no_alpha: the internalformat's base format (see that field). */
+enum {
+    V3D_TEXBASE_RGBA = 0,
+    V3D_TEXBASE_NOALPHA,
+    V3D_TEXBASE_INTENSITY,
+    V3D_TEXBASE_ALPHA,
+    V3D_TEXBASE_LUMINANCE,
+    V3D_TEXBASE_LUMINANCE_ALPHA
+};
+
 enum {
     V3D_TEXWRAP_REPEAT = 0,
     V3D_TEXWRAP_CLAMP,
@@ -183,12 +193,19 @@ typedef struct V3DTexture {
         v3d_u8  ub_pad;           /* this level's own v3d_get_ub_pad result */
     } levels[V3D_MAX_MIP_LEVELS];
 
-    /* 1 = the texture's internalformat has no alpha component (GL_RGB, 3,
-     * GL_RGB5, GL_RGB8, 5-6-5), so every upload into it -- level 0, mip
-     * levels, sub-images -- is stored with alpha 255 whatever the source
-     * carried. Set by GLTexImage2DNoMIP at level 0 AFTER v3d_texture_alloc
-     * (whose memset clears it); v3d_texture_alloc_mipchain leaves it alone.
-     * Appended after the fields above so none of them moves. */
+    /* The internalformat's base format, as far as storage and the texture
+     * functions differ from RGBA (V3D_TEXBASE_*): 0 RGBA; 1 no alpha
+     * component (GL_RGB, 3, GL_RGB5, GL_RGB8, 5-6-5), every upload stored
+     * with alpha 255 whatever the source carried; 2 INTENSITY, stored
+     * (I,I,I,I); 3 ALPHA, stored (1,1,1,A) (the A8 expansion's form, whatever
+     * the source); 4 LUMINANCE, stored (L,L,L,1); 5 LUMINANCE_ALPHA, stored
+     * (L,L,L,A). I and L are the source's red (GL 1.1 table 3.15). Any
+     * non-zero value keeps an upload off the RGBA8 fast path. GL_REPLACE and
+     * GL_DECAL read it (draw.c): GL 1.1 table 3.18 takes the fragment's alpha
+     * for 1 and 4 and the fragment's colour for 3. Set by
+     * GLTexImage2DNoMIP at level 0 AFTER v3d_texture_alloc (whose memset
+     * clears it); v3d_texture_alloc_mipchain leaves it alone. Appended after
+     * the fields above so none of them moves. */
     v3d_u8  no_alpha;
 
     /* ---- MID-FRAME TEXTURE REUSE HAZARD ---------------------------------
