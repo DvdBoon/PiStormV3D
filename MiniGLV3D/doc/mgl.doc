@@ -4950,9 +4950,23 @@ mgl.lib/glShadeModel
 		mode - GL_FLAT or GL_SMOOTH; the default is GL_SMOOTH
 
 		NOTES
-		Fully implemented. The mode selects between flat and smooth shader
-		variants for the draw, and the clipper also reads it so that a
-		clipped primitive keeps flat shading.
+		GL_FLAT GIVES EACH PRIMITIVE ITS PROVOKING VERTEX'S COLOUR, as GL 1.1
+		table 2.8 sets it: the last vertex of a triangle and of each strip or
+		fan triangle, the first vertex of a polygon, the fourth of a quad and
+		vertex 2n+3 of quad strip quad n; a line segment its second vertex, a
+		loop's closing segment vertex 0; a point its own colour. Under lighting
+		it is the provoking vertex's lit colour. Immediate mode, vertex arrays,
+		locked arrays and display lists all follow it. Before the first
+		glColor the colour is GL's initial white.
+
+		A draw whose provoking colours are all one goes out as one draw in that
+		colour: a block without per-vertex colours costs a compare per triangle,
+		a polygon one compare, and an array draw without a colour array none.
+		One with several goes out once with the colour varyings flat in the hardware
+		(FLAT_SHADE_FLAGS), the hardware's provoking vertex being GL's; polygons
+		and quads are reindexed to end each triangle in theirs. A lit block too
+		big to index (more than MGL_MAXVERTS / 6 quads) is drawn smooth. The
+		clipper also reads the mode, so a clipped primitive keeps flat shading.
 
 		The mode is NOT VALIDATED: a value that is neither GL_FLAT nor
 		GL_SMOOTH is stored and treated as flat by the draw path, and no

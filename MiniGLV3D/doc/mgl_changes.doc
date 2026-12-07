@@ -22,7 +22,7 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
-	1.25 (20261207) - 16 AREAS, one revision for the day.
+	1.25 (20261207) - 17 AREAS, one revision for the day.
 	
 	                  GLFINISH RENDERS THE DRAWS BINNED SO FAR. Everything issued before it is complete
 	                  when it returns, as GL 1.1 requires: a frame holding geometry is split the way
@@ -110,6 +110,12 @@ mgl.lib/--changelog--
 	                  glColorMaterial: GL_FRONT and GL_BACK name GL's two materials. glEnable and
 	                  glLightfv say so. glPolygonMode: quads from glDrawArrays and glDrawElements keep
 	                  their four edges, with no diagonal.
+	
+	                  GL_FLAT IN THE PROVOKING VERTEX'S COLOUR. glShadeModel: each primitive takes its
+	                  provoking vertex's colour, lit or unlit, from immediate mode, vertex arrays,
+	                  locked arrays and display lists, points and lines included; it drew in the
+	                  current colour. Flat draws before the first glColor take GL's initial white, and
+	                  a scissored glClear no longer leaves its clear colour behind for them.
 	
 	1.24 (20261206) - LOCKED GL_TRIANGLES, one revision for the day.
 	
