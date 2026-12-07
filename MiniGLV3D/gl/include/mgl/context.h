@@ -1202,6 +1202,15 @@ struct GLcontext_t
 	 * not the next one's, and the context starts cleared (no swap). */
 	GLboolean               UnpackSwapBytes;
 
+	/*
+	 * The render target's memory order. FALSE (the default, the context being
+	 * allocated cleared): B,G,R,A -- PIXFMT_BGRA32, every screen this driver
+	 * opens -- so the RGBA8 tile stores and loads run with r_b_swap on. TRUE:
+	 * R,G,B,A (a PIXFMT_RGBA32 bitmap or window), r_b_swap off. Every store,
+	 * load and CPU readback of the colour buffer follows it (vid_TargetOrder).
+	 */
+	GLboolean               TargetRGBA;
+
 };
 
 #define     CurrentT  (&(context->Texture[context->TextureNr]))

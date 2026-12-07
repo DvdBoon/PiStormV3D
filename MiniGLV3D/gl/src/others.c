@@ -1346,7 +1346,8 @@ void MGLWriteShotPPM(GLcontext context, char *filename)
  *
  * The bytes the render store writes are B,G,R,A per pixel, rows top-down
  * (V3D_OUTPUT_IMAGE_FORMAT_RGBA8 with r_b_swap into the PIXFMT_BGRA32
- * screen, and the same layout into scratch_color_mem).
+ * screen, and the same layout into scratch_color_mem) -- R,G,B,A without
+ * the swap where the target is R,G,B,A (context->TargetRGBA).
  */
 extern GLboolean MGLReadbackBegin(GLcontext context, UBYTE **base, ULONG *stride, APTR *lock);
 extern void MGLReadbackEnd(GLcontext context, APTR lock);
@@ -1466,11 +1467,11 @@ static void mgl_ReadColor(GLcontext context, GLint x, GLint y, GLsizei width, GL
 {
 	/* A framebuffer object is read from its colour texture (fbo_ReadBegin):
 	 * RGBA bytes with GL's row 0 first, where the window gives B,G,R,A rows
-	 * top-down. */
+	 * top-down (R,G,B,A where TargetRGBA). */
 	GLboolean fbo = context->DrawFBO ? GL_TRUE : GL_FALSE;
 	GLint fbw = fbo ? (GLint)context->DrawWidth  : (GLint)context->backend.width;
 	GLint fbh = fbo ? (GLint)context->DrawHeight : (GLint)context->backend.height;
-	int   ri = fbo ? 0 : 2, bi = fbo ? 2 : 0;
+	int   ri = (fbo || context->TargetRGBA) ? 0 : 2, bi = (fbo || context->TargetRGBA) ? 2 : 0;
 	GLint xo = 0;
 	GLint x0 = x < 0 ? 0 : x;
 	GLint y0 = y < 0 ? 0 : y;
@@ -1519,6 +1520,9 @@ static void mgl_ReadColor(GLcontext context, GLint x, GLint y, GLsizei width, GL
 		{
 			const UBYTE *p = srcrow + (ULONG)(wx - xo) * 4;
 			GLubyte *dst = dstrow + (ULONG)(pack->skippixels + (wx - x)) * (ULONG)(n * s);
+			/* An object's image is R,G,B,A; the window's B,G,R,A unless the
+			 * target is R,G,B,A (TargetRGBA, context.h) -- the scratch buffer
+			 * included, which is stored and loaded in the target's order. */
 			ULONG b = p[bi], g = p[1], r = p[ri], al = p[3];
 			ULONG c[4];
 			int k;
