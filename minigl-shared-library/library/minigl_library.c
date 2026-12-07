@@ -31,6 +31,10 @@
 #include "math_shim.h"
 #endif
 
+/* A last close is deleting the contexts left behind (PiStorm3D build); the
+ * close and expunge paths of every build test it. */
+static BOOL s_freeing = FALSE;
+
 #define LIBNAME "minigl.library"
 #define VERSION 31
 #define REVISION 0
@@ -139,13 +143,15 @@ extern const MGLDispatchTable MiniGLDispatchTable;
  *     and a program may make and delete its context in different tasks.
  *
  * A task's LAST close FORGETS the contexts it made (a client that exits
- * without mglDeleteContext): they leak, as they always did -- nothing is torn
- * down here, under Forbid -- but stay recorded as forgotten, and in the slots
- * of other tables that hold them: nothing runs on one any more, and when the
- * task that made it was not the one whose table holds it (a subtask that
+ * without mglDeleteContext): nothing is torn down there, under Forbid, while
+ * other programs may run, but they stay recorded as forgotten, and in the
+ * slots of other tables that hold them: nothing runs on one any more, and when
+ * the task that made it was not the one whose table holds it (a subtask that
  * opened the library itself), its program's own mglDeleteContext still frees
- * it. The closing task's own slot is emptied. Any other close, a library probe's
- * included, leaves the running programs alone. The switch back to the direct
+ * it. The LIBRARY's last close deletes every context still recorded (FreeLeft,
+ * outside Forbid): before, they leaked until a reboot, a fullscreen one with
+ * its screen in front. The closing task's own slot is emptied. Any other
+ * close, a library probe's included, leaves the running programs alone. The switch back to the direct
  * table after such a close waits for the next call that takes the lock, since
  * a task suspended inside a locked call may be using the backend state the
  * switch changes.
@@ -183,6 +189,7 @@ static UWORD opens[OPENERS];
 static GLcontext rec_ctx[CONTEXTS];
 static struct Task *rec_owner[CONTEXTS];
 static BOOL rec_live[CONTEXTS];               /* FALSE: forgotten at its task's last close */
+static GLcontext s_left[CONTEXTS];            /* the last close's list for FreeLeft (TakeLeft) */
 static int s_ncontexts = 0;                   /* live contexts */
 static GLcontext s_glut_ctx = (GLcontext)0;   /* the GLUT context, while it lives */
 static MGLDispatchTable s_wrapped;            /* the wrappers; makers and delete the shell's own */
@@ -485,6 +492,7 @@ static BOOL Record(GLcontext c, struct Task *me)
     if (k < 0)
         return FALSE;
     Forbid();
+    s_left[k] = (GLcontext)0;            /* a new context is never one FreeLeft was given */
     rec_ctx[k] = c;
     rec_owner[k] = me;
     rec_live[k] = TRUE;
@@ -529,6 +537,7 @@ static void Unrecord(int k)
     rec_ctx[k] = (GLcontext)0;
     rec_owner[k] = 0;
     rec_live[k] = FALSE;
+    s_left[k] = (GLcontext)0;            /* gone: a later context at the same address is not it */
     Retable();
     Permit();
 }
@@ -655,6 +664,29 @@ void *Shell_MGLCreateContextFromBitMap(struct BitMap *bitmap)
     MAKE(MGLCreateContextFromBitMap(bitmap));
 }
 
+/* Under the lock: rec_ctx[k], live or forgotten, is deleted as the running
+ * one. single: back to the direct table afterwards if one context is left
+ * (FreeLeft does that once, after all of its deletes). */
+static void DeleteRecorded(int k, BOOL single)
+{
+    GLcontext context = rec_ctx[k];
+
+    /* A forgotten context while one live context runs DIRECT: wrap first
+     * (and wait for that program to leave its direct call), so the switch
+     * below does not change the state under it. */
+    if (!rec_live[k] && s_ncontexts > 0 && !s_multi)
+        BeforeMake(FindTask(NULL));
+    if (context != s_running) {
+        mglv3d_ContextSwitch(s_running, context);
+        s_running = context;
+    }
+    mini_CurrentContext = context;
+    MGLDeleteContext(context);
+    Unrecord(k);
+    if (single)
+        SingleIfOne();
+}
+
 /* A recorded context, live or forgotten, is deleted as the running one; any
  * other pointer is no context and is left alone. */
 void Shell_MGLDeleteContext(GLcontext context)
@@ -666,22 +698,69 @@ void Shell_MGLDeleteContext(GLcontext context)
     k = RecFind(context);
     if (k >= 0 && !rec_live[k] && s_glut_ctx != (GLcontext)0)
         k = -1;                          /* GLUT's teardown runs outside the lock: leave it be (it leaks) */
-    if (k >= 0) {
-        /* A forgotten context while one live context runs DIRECT: wrap first
-         * (and wait for that program to leave its direct call), so the switch
-         * below does not change the state under it. */
-        if (!rec_live[k] && s_ncontexts > 0 && !s_multi)
-            BeforeMake(FindTask(NULL));
-        if (context != s_running) {
-            mglv3d_ContextSwitch(s_running, context);
-            s_running = context;
-        }
-        mini_CurrentContext = context;
-        MGLDeleteContext(context);
-        Unrecord(k);
+    if (k >= 0)
+        DeleteRecorded(k, TRUE);
+    ReleaseSemaphore(&ctx_lock);
+}
+
+/* LibClose at the library's last close, OUTSIDE Forbid (the open count held
+ * up, see there): the contexts still recorded are deleted -- one forgotten at
+ * its task's last close, or one made by a task that never opened the library
+ * itself (a subtask through its program's table). Nobody can draw with them
+ * any more, and each kept its display: a fullscreen one its screen, in front
+ * of Workbench with a blank pointer, until a reboot. They leak, as before,
+ * while a GLUT context lives (its teardown runs outside the lock) or when the
+ * lock cannot be had (a program crashed in it; a plain task, which cannot
+ * wait for it, only tries once). A maker that still draws after its program
+ * closed the library is not waited for: its code goes with its program, and a
+ * test of the maker's Task pointer cannot tell -- the next process takes a
+ * dead one's address at once (measured: the launcher's next command), so it
+ * would keep exactly the contexts this is for.
+ * A dead maker's fullscreen context may still have a flip in flight, whose
+ * reply goes to the maker's port, and the delete waits for it there: three
+ * ticks first, so that the reply is in. The live ones go first: a forgotten
+ * one then waits for no live one's maker to leave a direct call
+ * (BeforeMake), and the direct table comes back once, at the end. */
+static void FreeLeft(void)
+{
+    struct Task *me = FindTask(NULL);
+    BOOL process = (BOOL)(me->tc_Node.ln_Type == NT_PROCESS);
+    BOOL foreign = FALSE;
+    int k, pass;
+
+    if (process ? !LockBounded() : !AttemptSemaphore(&ctx_lock))
+        return;
+    if (s_glut_ctx == (GLcontext)0) {
+        for (k = 0; k < CONTEXTS; k++)
+            if (s_left[k] != (GLcontext)0 && rec_ctx[k] == s_left[k] && rec_owner[k] != me)
+                foreign = TRUE;
+        if (foreign && process)
+            Delay(3);
+        for (pass = 0; pass < 2; pass++)
+            for (k = 0; k < CONTEXTS; k++)
+                if (s_left[k] != (GLcontext)0 && rec_ctx[k] == s_left[k]
+                    && rec_live[k] == (BOOL)(pass == 0))
+                    DeleteRecorded(k, FALSE);
         SingleIfOne();
     }
     ReleaseSemaphore(&ctx_lock);
+}
+
+/* Under Forbid, at the last close: the contexts recorded now are the ones
+ * left -- a program that opens the library while FreeLeft waits for the lock
+ * may make one of its own, and that one is not freed (Record and Unrecord
+ * clear an entry that changes). FALSE: none. */
+static BOOL TakeLeft(void)
+{
+    BOOL any = FALSE;
+    int k;
+
+    for (k = 0; k < CONTEXTS; k++) {
+        s_left[k] = rec_ctx[k];
+        if (rec_ctx[k] != (GLcontext)0)
+            any = TRUE;
+    }
+    return any;
 }
 
 /* GLUT makes its context inside the backend and keeps it in the backend's
@@ -1036,7 +1115,30 @@ static BPTR LibClose(
      * is live any more. */
     if (last)
         ForgetTask(me, i);
-    if (base->lib.lib_OpenCnt == 0) {
+    /* The library's last close: what is left is deleted (TakeLeft, FreeLeft).
+     * The delete waits (the GPU, CloseScreen), so it runs outside Forbid,
+     * with the open count held up meanwhile: an expunge (a low-memory one,
+     * from any task) only marks the library, and no other task's close is
+     * the last one. A program that opens the library in between keeps its
+     * own contexts, and its open skips the forgetting below. */
+    /* Only inside exec's own Forbid (TDNestCnt 0, interrupts on): a caller
+     * that holds Forbid itself -- another library's expunge in a low-memory
+     * handler, say -- must not have it broken, and then they leak as before.
+     * A second last close while one is deleting (a program that closes the
+     * library twice) neither deletes nor forgets nor expunges: the first one
+     * does all of that when it is done. */
+    if (base->lib.lib_OpenCnt == 0 && !s_freeing
+        && SysBase->TDNestCnt == 0 && SysBase->IDNestCnt < 0 && TakeLeft()) {
+        s_freeing = TRUE;
+        base->lib.lib_OpenCnt++;
+        Permit();
+        FreeLeft();
+        Forbid();
+        if (base->lib.lib_OpenCnt)
+            base->lib.lib_OpenCnt--;
+        s_freeing = FALSE;
+    }
+    if (base->lib.lib_OpenCnt == 0 && !s_freeing) {
         int k;
 
         for (k = 0; k < CONTEXTS; k++)
@@ -1057,7 +1159,7 @@ static BPTR LibClose(
     }
 #endif
 
-    if (!base->lib.lib_OpenCnt &&
+    if (!base->lib.lib_OpenCnt && !s_freeing &&
         (base->lib.lib_Flags & LIBF_DELEXP))
     {
         seg = LibExpunge(base);
@@ -1073,7 +1175,7 @@ static BPTR LibExpunge(
     ULONG size;
     UBYTE *mem;
 
-    if (base->lib.lib_OpenCnt) {
+    if (base->lib.lib_OpenCnt || s_freeing) {
         base->lib.lib_Flags |= LIBF_DELEXP;
         return 0;
     }
