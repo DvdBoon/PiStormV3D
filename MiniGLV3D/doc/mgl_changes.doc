@@ -22,7 +22,7 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
-	1.25 (20261207) - 12 AREAS, one revision for the day.
+	1.25 (20261207) - 13 AREAS, one revision for the day.
 	
 	                  GLFINISH RENDERS THE DRAWS BINNED SO FAR. Everything issued before it is complete
 	                  when it returns, as GL 1.1 requires: a frame holding geometry is split the way
@@ -82,6 +82,14 @@ mgl.lib/--changelog--
 	                  database's available PIXFMT_BGRA32 modes, and MGLCreateContextFromID opens exactly
 	                  the mode given; both entries described stubs. glCallList: a glArrayElement batch
 	                  replays through glDrawElements into the context's own buffers.
+	
+	                  MINIFICATION AND THE TEXTURE BASE FORMATS. glTexParameteri: GL_NEAREST and
+	                  GL_LINEAR read level 0 alone, whatever levels have been uploaded.
+	                  glTexImage2D: GL_LUMINANCE, GL_LUMINANCE_ALPHA and GL_INTENSITY take their
+	                  channel from the source's red, and GL_ALPHA is stored (1,1,1,A). glTexEnvi:
+	                  GL_REPLACE and GL_DECAL keep the fragment's alpha for an RGB or LUMINANCE
+	                  texture, and GL_REPLACE its colour for an ALPHA one. glTexSubImage2D: only an
+	                  RGBA texture takes the RGBA8 fast path.
 	
 	1.24 (20261206) - LOCKED GL_TRIANGLES, one revision for the day.
 	

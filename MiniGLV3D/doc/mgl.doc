@@ -5016,8 +5016,12 @@ mgl.lib/glTexEnvi
 
 		ALL FIVE MODES ARE REAL ON UNIT 0, and three of them cost no shader:
 		GL_MODULATE is what the textured fragment shaders compute, and GL_REPLACE
-		and GL_DECAL feed WHITE as the primary colour, so the same multiply becomes
-		the identity and the texel passes through. GL_BLEND and GL_ADD are
+		and GL_DECAL feed a primary colour that turns the same multiply into GL's
+		result for the texture's base format: white for RGBA, INTENSITY and
+		LUMINANCE_ALPHA, so the texel passes through; (1,1,1,Ap) for RGB and
+		LUMINANCE, which keep the fragment's alpha; (Cp,1) for ALPHA under
+		GL_REPLACE, which keeps the fragment's colour. GL_DECAL of an RGBA
+		texture passes the texel through as GL_REPLACE does. GL_BLEND and GL_ADD are
 		different arithmetic and have their own fragment shaders:
 
 		  GL_ADD    Cv = Cp + Cs            Av = Ap * As
@@ -5162,7 +5166,7 @@ mgl.lib/glTexImage2D
 		INPUTS
 		target - must be GL_TEXTURE_2D
 		level - the mipmap level; level 0 defines the texture
-		internalformat - see NOTES; only the presence of alpha is used
+		internalformat - see NOTES; its base format is used
 		width - width in texels
 		height - height in texels
 		border - ignored
@@ -5182,21 +5186,22 @@ mgl.lib/glTexImage2D
 		are then uploaded as GL_UNSIGNED_BYTE. They are taken with every
 		format but GL_COLOR_INDEX. Any other type records GL_INVALID_ENUM.
 
-		INTERNALFORMAT IS NOT REALLY HONOURED. Every texture is stored as
-		RGBA8 whatever is asked for; internalformat is read for two things
-		only: whether the base format has alpha, and whether it is RGB or
-		RGBA, the formats a framebuffer object can draw into. 3, GL_RGB,
-		GL_RGB5, GL_RGB8 and the 5-6-5 format mean no alpha, and the texture
-		then reads as alpha 1 whatever the pixel data held -- which is GL's
-		rule, applied to the data at upload and by the texture unit, so
-		drawing costs nothing. GL_LUMINANCE, GL_ALPHA and GL_INTENSITY
-		internal formats get no storage saving and no distinct sampling
-		behaviour. A GL_ALPHA source expands to (1,1,1,A) rather than the
-		(0,0,0,A) of GL's base-format table. That is deliberate: the texture
-		functions leave RGB alone for an ALPHA format -- GL_MODULATE gives
-		Cv = Cf -- and this driver combines componentwise, so (1,1,1) is what
-		reproduces it. GL_REPLACE on an ALPHA texture is the one case that
-		differs, giving white where GL gives Cf.
+		EVERY TEXTURE IS STORED AS RGBA8 whatever is asked for, so no internal
+		format saves memory. internalformat is read for its base format,
+		applied to the data at upload so drawing costs nothing, and for
+		whether it is RGB or RGBA, the formats a framebuffer object can draw
+		into. 3, GL_RGB, GL_RGB5, GL_RGB8 and the 5-6-5 format have no alpha:
+		the texture reads as alpha 1 whatever the pixel data held. The
+		single-channel bases take their channel from the source's red, as
+		GL's base-format table does: GL_LUMINANCE is stored (L,L,L,1),
+		GL_LUMINANCE_ALPHA (L,L,L,A) and GL_INTENSITY (I,I,I,I), each with its
+		sized forms. GL_ALPHA is stored (1,1,1,A): the texture functions leave
+		RGB alone for an ALPHA format -- GL_MODULATE gives Cv = Cf -- and this
+		driver combines componentwise, so (1,1,1) is what reproduces it. A
+		GL_ALPHA source likewise expands to (1,1,1,A) rather than the
+		(0,0,0,A) of GL's base-format table, so stored as RGB, LUMINANCE or
+		INTENSITY it reads 1 where GL reads 0. GL_REPLACE and GL_DECAL follow
+		the base format; see glTexEnvi.
 
 		NULL PIXELS DEFINE THE LEVEL WITHOUT DATA: its texels are undefined,
 		here zero. That is how a texture for a framebuffer object to render
@@ -5281,6 +5286,10 @@ mgl.lib/glTexParameteri
 		pick one. A filter value that is none of the six silently becomes
 		GL_NEAREST.
 
+		GL_NEAREST AND GL_LINEAR READ LEVEL 0 ALONE, whatever levels have been
+		uploaded, as GL 1.1 3.8.8 says: only the four mipmap filters select a
+		level.
+
 		ONE DEFAULT DIFFERS FROM GL. Magnification defaults to GL_LINEAR as
 		GL specifies; minification defaults to GL_NEAREST where GL specifies
 		GL_NEAREST_MIPMAP_LINEAR. GL's default presumes a mip chain, and one
@@ -5338,11 +5347,11 @@ mgl.lib/glTexSubImage2D
 		the wider types, and the same GL_INVALID_ENUM for any other type.
 
 		THE RGBA8 FAST PATH applies here as it does to glTexImage2D: an
-		RGBA8 source, into a texture whose internalformat keeps alpha, with
-		a trivial unpack state goes straight to the backend and is not
-		copied at all. Any other combination converts through a scratch
-		buffer -- including an RGBA8 source into an RGB internalformat,
-		whose alpha has to be forced to 255 and so cannot be taken from the
+		RGBA8 source, into a texture whose base format is RGBA, with a
+		trivial unpack state goes straight to the backend and is not copied
+		at all. Any other combination converts through a scratch buffer --
+		including an RGBA8 source into any other base format, whose texels
+		are stored as glTexImage2D describes and so cannot be taken from the
 		caller's own memory.
 
 		A negative width or height is GL_INVALID_VALUE.
