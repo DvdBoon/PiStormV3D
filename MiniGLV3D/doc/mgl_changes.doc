@@ -22,7 +22,7 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
-	1.25 (20261207) - 14 AREAS, one revision for the day.
+	1.25 (20261207) - 15 AREAS, one revision for the day.
 	
 	                  GLFINISH RENDERS THE DRAWS BINNED SO FAR. Everything issued before it is complete
 	                  when it returns, as GL 1.1 requires: a frame holding geometry is split the way
@@ -96,6 +96,13 @@ mgl.lib/--changelog--
 	                  off-screen bitmap is. MGLSwitchDisplay: a window context's blit is never larger
 	                  than the context, and a GimmeZeroZero window gets it at its inner (0,0).
 	                  MGLCreateContextFromWindow and glutGet say so.
+	
+	                  TEXTURE ENVIRONMENTS. glTexEnvi: GL_ADD works on unit 1, unlit, with and without
+	                  fog, and on unit 0 under the alpha test; GL_DECAL of an RGBA texture blends the
+	                  texel by its alpha in the flat and smooth textured shapes; an alpha-only texture
+	                  stays GL_MODULATE under GL_ADD. glGetString: GL_EXTENSIONS lists
+	                  GL_EXT_texture_env_add, and the entry names all nine extensions.
+	                  MGLDrawMultitexBuffer: GL_ADD on unit 1 is set with glTexEnvi.
 	
 	1.24 (20261206) - LOCKED GL_TRIANGLES, one revision for the day.
 	

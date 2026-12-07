@@ -793,8 +793,9 @@ void MGLDrawMultitexBuffer(GLcontext context, GLenum BSrc, GLenum BDst, GLenum T
 	static int said = 0;
 
 	/* Validated before anything changes, as GLTexEnvi validates its target and
-	 * pname. MODULATE, DECAL and REPLACE are the three draw.c can dispatch, and
-	 * it maps everything else to MODULATE -- so recording an unsupported mode
+	 * pname. This call takes MODULATE, DECAL and REPLACE; GL_ADD on unit 1 is
+	 * set through glTexEnvi (EXT_texture_env_add), and draw.c maps any other
+	 * mode to MODULATE -- so recording an unsupported mode
 	 * leaves context->TexEnv[1] disagreeing with the combine the draw takes. The
 	 * blend factors need no check here: GLBlendFunc already raises
 	 * GL_INVALID_ENUM for both. */
