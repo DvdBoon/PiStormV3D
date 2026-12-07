@@ -627,48 +627,35 @@ mgl.lib/MGLCreateContextFromID
 		void * = MGLCreateContextFromID( GLint, GLint *, GLint * )
 		
 		FUNCTION
-		In base MiniGL this created a context on a display mode ID
-		obtained from mglGetSupportedScreenModes.
+		Creates a context on a screen mode: a CyberGraphX display mode id,
+		such as mglGetSupportedScreenModes hands out, or one of the two
+		special ids MGL_SM_BESTMODE and MGL_SM_WINDOWMODE.
 		
-		ON V3D THIS IS NOT IMPLEMENTED, and it refuses in a way a caller can
-		detect: it returns NULL and reports a size of 0 x 0.
-
 		INPUTS
-		id  - ignored.
-		w,h - OUTPUTS. Both are set to 0, unless the pointer itself is NULL, in
-		      which case it is skipped.
-
+		id  - a display mode id, MGL_SM_BESTMODE or MGL_SM_WINDOWMODE
+		w,h - for a mode id, OUTPUTS: set to the mode's size. For
+		      MGL_SM_BESTMODE and MGL_SM_WINDOWMODE also INPUTS: the size
+		      wanted. Set to 0 x 0 when the call is refused.
+		
 		RESULT
-		Always NULL, and always 0 x 0 through w and h. A caller that tests
-		either one sees the refusal.
+		The context, or NULL with 0 x 0 through w and h.
 		
 		NOTES
-		Why it is a stub: the original is built on Warp3D's own
-		ID-based context creation, over mode IDs from
-		W3D_GetScreenmodeList. V3D is not a Warp3D driver and registers
-		no mode list, so there is no ID to open a context on and no list
-		to have obtained one from. Its companion
-		mglGetSupportedScreenModes is a stub for the same reason.
+		A MODE ID OPENS EXACTLY THAT MODE, fullscreen, if it is an available
+		CyberGraphX PIXFMT_BGRA32 mode; any other id is refused.
+		MGL_SM_BESTMODE does what MGLCreateContext does for *w x *h.
+		MGL_SM_WINDOWMODE opens a window of that size, as
+		mglChooseWindowMode(GL_TRUE) would; the window-mode request is put
+		back afterwards. A later mglResizeContext searches by size again, so
+		on a card with two BGRA32 modes of one size it may take the other.
 		
-		Use MGLCreateContext with an explicit width and height. That is
-		the fully ported path. If you need to know which sizes exist,
-		enumerate the display database yourself with NextDisplayInfo and
-		GetCyberIDAttr -- exactly what the driver does internally -- and
-		look for PIXFMT_BGRA32 at the size you want.
+		A NULL w or h refuses the call. A refusal does not touch the current
+		context: clearing one the program already had would turn a failed
+		call into a broken program. The shared library's wrapper sets the
+		client's current context only `if (context)`.
 		
-		IT DOES NOT TOUCH THE CURRENT CONTEXT, deliberately: there is no
-		context to make current, and clearing one the program already had
-		would turn a failed call into a broken program. The consequence is
-		that a program which ignores the return value AND had no context
-		before still faults on its first gl call -- there is nothing this
-		entry point can do about that, which is why the refusal is reported
-		two ways. The shared library's own wrapper is already careful here:
-		minigl_dispatch.h sets the client's current context only
-		`if (context)`.
-
-		demos/bounce.c is the worked example: it takes -modeid, checks the
-		return, prints the refusal and falls back to MGLCreateContext with
-		the size it already had.
+		demos/bounce.c takes -modeid, checks the return, and falls back to
+		MGLCreateContext with the size it already had.
 		
 		SEEALSO
 		MGLCreateContext(), mglGetSupportedScreenModes()
@@ -2210,39 +2197,26 @@ mgl.lib/mglGetSupportedScreenModes
 		GLint = mglGetSupportedScreenModes( MGLScreenModeCallback )
 		
 		FUNCTION
-		In base MiniGL this enumerates every screen mode the renderer
-		supports, calling the supplied callback with each one until the
-		callback accepts a mode.
-		
-		ON V3D THIS IS A NO-OP STUB. It returns MGL_SM_BESTMODE
-		immediately and NEVER CALLS THE CALLBACK.
+		Calls CallbackFn with each screen mode a fullscreen context can
+		open, until the callback accepts one.
 		
 		INPUTS
-		CallbackFn - ignored. It is never called, so an MGLScreenMode is
-		never filled in.
+		CallbackFn - called with an MGLScreenMode for each mode: id, width,
+		             height, bit_depth and mode_name. It returns GL_TRUE to
+		             accept the mode, anything else for the next one.
 		
 		RESULT
-		Always MGL_SM_BESTMODE.
+		The accepted mode's id, or MGL_SM_BESTMODE when none was accepted
+		or CallbackFn is NULL.
 		
 		NOTES
-		Why it is a stub: the original is built on Warp3D's own
-		screen-mode enumeration, W3D_GetScreenmodeList over W3D_ScreenMode.
-		V3D is not a Warp3D driver and registers no mode list with one, so
-		there is nothing to enumerate and no mode ID whose meaning this
-		library defines. Its companion MGLCreateContextFromID, the only
-		consumer of such an ID, is a stub for the same reason.
+		THE MODES ARE THE DISPLAY DATABASE'S AVAILABLE CyberGraphX
+		PIXFMT_BGRA32 MODES -- exactly what a fullscreen context can open, at
+		their own size. bit_depth is always 32, whatever mglChoosePixelDepth
+		asked: the screen is always 32-bit here. mode_name is the database's
+		name for the mode, or "WxH" when it has none.
 		
-		Since it always answers MGL_SM_BESTMODE, a program that loops
-		over modes to build a menu gets an empty menu, and one that feeds
-		the result to MGLCreateContextFromID gets NULL.
-		
-		What to do instead: enumerate the display database yourself, which
-		is exactly what the driver does internally -- walk it with
-		graphics.library's NextDisplayInfo from INVALID_ID, keep the
-		CyberGraphX mode IDs whose CYBRIDATTR_PIXFMT is PIXFMT_BGRA32,
-		read their width and height with GetCyberIDAttr, and pass a size
-		you like to MGLCreateContext. Only an exact size match will open,
-		so those are the only usable fullscreen sizes.
+		The id goes to MGLCreateContextFromID, which opens exactly that mode.
 		
 		SEEALSO
 		MGLCreateContextFromID(), MGLCreateContext()
@@ -5667,9 +5641,12 @@ mgl.lib/glCallList
 		
 		FUNCTION
 		Replays every vertex batch captured into the named display list. For
-		each batch the context's vertex and normal buffers are pointed at the
-		captured arrays and the ordinary glEnd draw path is run, then the
-		buffers are restored. Nothing is copied per replay.
+		a batch of glVertex calls the context's vertex and normal buffers are
+		pointed at the captured arrays and the ordinary glEnd draw path is
+		run, then the buffers are restored; nothing is copied per replay. A
+		batch of glArrayElement calls keeps its indices and is drawn through
+		glDrawElements, which gathers from the arrays as they are at replay,
+		into the context's own buffers.
 		
 		NOTHING IS PRE-TRANSFORMED. The modelview and projection matrices, the
 		texture binding, the texture environment, the texgen mode and fog are
