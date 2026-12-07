@@ -22,7 +22,7 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
-	1.25 (20261207) - 6 AREAS, one revision for the day.
+	1.25 (20261207) - 7 AREAS, one revision for the day.
 	
 	                  GLFINISH RENDERS THE DRAWS BINNED SO FAR. Everything issued before it is complete
 	                  when it returns, as GL 1.1 requires: a frame holding geometry is split the way
@@ -53,6 +53,9 @@ mgl.lib/--changelog--
 	                  sphere-mapped glDrawArrays, glDrawElements or glArrayElement run; it read slot 0,
 	                  which only glBegin fills. glGetFloatv, glArrayElement, glDrawArrays,
 	                  glDrawElements, glNormal3f and glNormalPointer say so.
+	
+	                  A LOCKED GLDRAWELEMENTS WIDER THAN ONE GATHER IS DRAWN IN RUNS. glDrawElements says
+	                  when the lock fast path still declines: indices spread too widely for runs.
 	
 	1.24 (20261206) - LOCKED GL_TRIANGLES, one revision for the day.
 	
