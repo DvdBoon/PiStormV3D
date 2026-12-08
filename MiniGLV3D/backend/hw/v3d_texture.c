@@ -696,6 +696,21 @@ int v3d_texture_rename(V3DDevice* device, V3DTexture* tex, int copy_old)
     return 0;
 }
 
+/* The image height a level's tiled layout is computed with. For the UIF
+ * tilings that is the level's padded height, ub_pad included: the TMU reads a
+ * UIF level in columns of that many UIF blocks, also for UIF_NO_XOR, where
+ * v3d_texture_emit_state hands it no ub_pad (measured: a 480x270 RGBA8
+ * texture, 34 blocks high plus a ub_pad of 4, is sampled in columns of 38).
+ * MESA's uploads pass slice->padded_height the same way. The other tilings
+ * keep the level's own height. */
+static v3d_u32 v3d_texture_tiling_h(const V3DTexture* tex, v3d_u8 level, v3d_u32 level_h)
+{
+    if (tex->levels[level].tiling_format == V3D_MEMORY_FORMAT_UIF_XOR ||
+        tex->levels[level].tiling_format == V3D_MEMORY_FORMAT_UIF_NO_XOR)
+        return (v3d_u32)tex->levels[level].padded_h;
+    return level_h;
+}
+
 /*
  * Uploads one mip level. Higher levels differ from level 0 only in where they
  * land and which tiling they use, both of which v3d_texture_alloc_mipchain
@@ -704,7 +719,9 @@ int v3d_texture_rename(V3DDevice* device, V3DTexture* tex, int copy_old)
  * Note the dimensions here are the level's REAL ones (width >> level), not
  * the padded ones in tex->levels[]: the padding is how much memory the level
  * occupies, the real size is how much data the application actually hands
- * over, and mixing them up would tile the wrong number of rows.
+ * over, and mixing them up would tile the wrong number of rows. The column
+ * height the tiler addresses with is the layout's, though
+ * (v3d_texture_tiling_h): the box is the data, the height is where it goes.
  */
 void v3d_texture_upload_rgba8_level(V3DDevice* device, V3DTexture* tex, v3d_u8 level,
                                      const void* src, v3d_u32 srcStride)
@@ -741,7 +758,8 @@ void v3d_texture_upload_rgba8_level(V3DDevice* device, V3DTexture* tex, v3d_u8 l
      * texels left as allocated. The flush below still runs, so no dirty line
      * of the allocation is evicted over what a framebuffer job renders. */
     if (src)
-        v3d_store_tiled_image(tiledData, dstStride, (void*)src, srcStride, format, 4, (int)level_h, &box);
+        v3d_store_tiled_image(tiledData, dstStride, (void*)src, srcStride, format, 4,
+                              (int)v3d_texture_tiling_h(tex, level, level_h), &box);
 
     /* One flush per upload -- AllocVec is v3d_mem_alloc's default backend
      * (v3d_device.c's V3D_MEM_USE_MAILBOX comment); harmless no-op on
@@ -796,7 +814,8 @@ void v3d_texture_upload_rgba8_subimage(V3DDevice* device, V3DTexture* tex, v3d_u
     box.height = height;
     box.depth = 1;
 
-    v3d_store_tiled_image(tiledData, dstStride, (void*)src, srcStride, format, 4, (int)level_h, &box);
+    v3d_store_tiled_image(tiledData, dstStride, (void*)src, srcStride, format, 4,
+                          (int)v3d_texture_tiling_h(tex, level, level_h), &box);
 
     /* Flush the whole texture_mem region, not just the sub-box -- matches
      * v3d_texture_upload_rgba8's own one-shot flush; the sub-box write
@@ -809,10 +828,9 @@ void v3d_texture_upload_rgba8_subimage(V3DDevice* device, V3DTexture* tex, v3d_u
 
 v3d_u32 v3d_texture_level0_ub(const V3DTexture* tex)
 {
-    if (tex->levels[0].tiling_format == V3D_MEMORY_FORMAT_UIF_XOR)
+    if (tex->levels[0].tiling_format == V3D_MEMORY_FORMAT_UIF_XOR ||
+        tex->levels[0].tiling_format == V3D_MEMORY_FORMAT_UIF_NO_XOR)
         return (v3d_u32)tex->levels[0].padded_h / 8;
-    if (tex->levels[0].tiling_format == V3D_MEMORY_FORMAT_UIF_NO_XOR)
-        return V3D_ALIGN((v3d_u32)tex->height, 8) / 8;
     return 0;
 }
 
@@ -1025,9 +1043,11 @@ void v3d_texture_emit_state(V3DDevice* device, V3DContext* context, V3DTexture* 
      * level_0_is_strictly_uif for BOTH UIF_XOR and UIF_NO_XOR; this driver
      * deliberately narrows it to the UIF_XOR branch, so UIF_NO_XOR textures
      * are emitted with these bits at 0, level_0_ubpad included even when
-     * their ub_pad is non-zero; setting them there as MESA does has not been
-     * tried. Every other tiling_format's emitted state also keeps these bits
-     * at 0. */
+     * their ub_pad is non-zero. Setting them there as MESA does changed no
+     * sampled pixel of a 480x270 UIF_NO_XOR texture (ub_pad 4): the TMU pads
+     * such a level on its own, which is why the uploads tile it with its
+     * padded height (v3d_texture_tiling_h). Every other tiling_format's
+     * emitted state also keeps these bits at 0. */
     if (tex->tiling_format == V3D_MEMORY_FORMAT_UIF_XOR)
     {
         ts->level_0_is_strictly_uif = TRUE;
