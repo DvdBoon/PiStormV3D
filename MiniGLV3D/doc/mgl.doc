@@ -6578,8 +6578,8 @@ mgl.lib/glGetLightfv
 		
 		FUNCTION
 		Reads back one parameter of one light. Every GL 1.1 light parameter is
-		answered, including the ones the shader never consumes, because a
-		parameter dropped on the way in could not be answered later.
+		answered, including the ones a draw's shader may not consume, because
+		a parameter dropped on the way in could not be answered later.
 		
 		INPUTS
 		light - GL_LIGHT0 to GL_LIGHT7
@@ -6595,9 +6595,9 @@ mgl.lib/glGetLightfv
 		what is stored. It does not undo the modelview transform to hand back
 		the numbers the application passed to glLightfv.
 		
-		The spot parameters and all three attenuation factors answer
-		truthfully and are consumed by nothing. There is no spot or
-		attenuation term in the lit vertex shader.
+		The spot parameters and the three attenuation factors are consumed
+		by the multi-light shaders only (see glLightfv); a draw that keeps
+		the one-light shader ignores them. They answer truthfully either way.
 		
 		A bad light name or a bad pname flags GL_INVALID_ENUM, as does a NULL
 		params.
@@ -6941,19 +6941,22 @@ mgl.lib/glLightf
 		param - the value
 		
 		NOTES
-		THE THREE ATTENUATION FACTORS ARE CONSUMED, THE SPOT PARAMETERS ARE
-		NOT. A draw lit by the multi-light shaders (see glLightfv) divides
-		each light by k0 + k1 d + k2 d^2; there is no spot cone and no spot
-		exponent falloff in any lit shader. The spot parameters are stored so
-		that glGetLightfv can answer truthfully: a parameter dropped on the
-		way in cannot be answered later.
+		THE MULTI-LIGHT SHADERS CONSUME ALL FIVE (see glLightfv). A draw lit
+		by them divides each light by k0 + k1 d + k2 d^2 and multiplies a
+		spot light by GL 1.1's spot factor: the cosine between the spot
+		direction and the direction from the light to the vertex, raised to
+		the spot exponent, inside the cone, and 0 outside it. A draw that
+		keeps the one-light shader does neither: it does not dim with
+		distance and has no cone.
 		
-		Practical consequence: a spotlight behaves as an ordinary point light
-		with no cone and no falloff, and a draw that keeps the one-light
-		shader does not dim with distance.
+		The spot factor's power is exp2(exponent x log2(max(cosine, 2^-8))):
+		inside a cone wider than about 89.8 degrees, where the cosine is
+		below 2^-8, the light is at most 1/256 too bright for exponents of 1
+		or more, with a thin brighter rim for smaller ones.
 		
-		A negative attenuation factor flags GL_INVALID_VALUE and leaves the
-		light as it was, as GL specifies.
+		A spot exponent outside [0,128], a spot cutoff outside [0,90] other
+		than 180, or an attenuation factor that is negative or NaN flags
+		GL_INVALID_VALUE and leaves the light as it was, as GL specifies.
 		
 		Defaults are GL's: spot exponent 0, spot cutoff 180, constant
 		attenuation 1, linear and quadratic 0.
@@ -7002,16 +7005,19 @@ mgl.lib/glLightfv
 		EIGHT LIGHTS, WITH TWO KINDS OF SHADER. The lit shaders unroll their
 		lights inline, because the QPU text assembler rejects branches, so the
 		number of lights is baked into the shader variant. A draw with two or
-		more enabled lights, or one point light whose attenuation factors are
-		not 1, 0, 0, takes a multi-light shader of 2, 4 or 8 light blocks, the
-		unused blocks padded with a black light: every enabled light lights
-		it, attenuated. Every other draw keeps the ONE-LIGHT shader, and so
-		does any draw with a spot light (a cutoff other than 180), a local
-		viewer, GL_COLOR_MATERIAL, multitexture or vertices with w other than
-		1: it uses the LOWEST-NUMBERED enabled light for its diffuse and
-		specular, unattenuated, and ignores the diffuse and specular of every
-		other enabled light. Each enabled light's AMBIENT does contribute
-		there, because all of them are summed into the folded base term.
+		more enabled lights, one point light whose attenuation factors are
+		not 1, 0, 0, or one spot light (a cutoff other than 180), takes a
+		multi-light shader of 2, 4 or 8 light blocks, the unused blocks padded
+		with a black light: every enabled light lights it, attenuated. With a
+		spot light among them it takes their spot twins, whose blocks also
+		apply the spot factor (see glLightf). Every other draw keeps the
+		ONE-LIGHT shader, and so does any draw with a local viewer,
+		GL_COLOR_MATERIAL, multitexture or vertices with w other than 1: it
+		uses the LOWEST-NUMBERED enabled light for its diffuse and specular,
+		unattenuated and with no spot cone, and ignores the diffuse and
+		specular of every other enabled light. Each enabled light's AMBIENT
+		does contribute there, because all of them are summed into the
+		folded base term.
 		
 		WHAT THE SHADER CONSUMES: the light position, the diffuse product, the
 		specular product, the material shininess and the folded base colour.
@@ -7021,8 +7027,9 @@ mgl.lib/glLightfv
 		term is added only where N.L > 0 (GL 1.1 2.13.1): a surface turned
 		away from the light gets no highlight. The multi-light shaders do the
 		same for every light and consume the three attenuation factors too,
-		attenuating each light's ambient as GL 1.1 2.13.1 does. What no lit
-		shader consumes: the spot direction, spot exponent and spot cutoff.
+		attenuating each light's ambient as GL 1.1 2.13.1 does; their spot
+		twins consume the spot direction, exponent and cutoff, whose factor
+		scales a spot light's ambient, diffuse and specular alike.
 		
 		LIGHTING IS COMPUTED IN EYE SPACE. The shader transforms the
 		vertex by the modelview and the normal by the 3x3

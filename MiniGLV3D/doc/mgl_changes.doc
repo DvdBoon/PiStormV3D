@@ -22,7 +22,7 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
-	1.26 (20261208) - 17 AREAS, one revision for the day.
+	1.26 (20261208) - 18 AREAS, one revision for the day.
 	
 	                  MULTITEXTURE TAKES THE PRIMARY COLOUR, AND THE GL_GREATER ALPHA TEST. With
 	                  GL_MODULATE on both units and no fog a multitextured draw is now colour x texel0 x
@@ -135,6 +135,13 @@ mgl.lib/--changelog--
 	                  straight to the driver, as its other calls do. Another program's create waits for a
 	                  glCallList still running through 250 Delay(1) calls, more than seven seconds on a
 	                  PiStorm, then returns NULL.
+	
+	                  SPOT LIGHTS LIGHT WITH THEIR CONE. A draw with an enabled spot light takes the spot
+	                  twins of the multi-light shaders, which apply GL 1.1's spot factor -- the cone and the
+	                  exponent -- to each spot light while the other lights light as before; a single spot
+	                  light takes them too. glLightf refuses a spot exponent outside [0,128], a cutoff
+	                  outside [0,90] other than 180 and a NaN attenuation factor with GL_INVALID_VALUE.
+	                  glLightf, glLightfv and glGetLightfv say which draws consume the spot parameters.
 	
 	1.25 (20261207) - 17 AREAS, one revision for the day.
 	
