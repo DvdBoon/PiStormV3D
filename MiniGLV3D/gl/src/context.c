@@ -4716,7 +4716,27 @@ void MGLSwitchDisplay(GLcontext context)
 	 * libraries blitting into one window is last-writer-wins. Here nobody
 	 * competes. */
 	if (context->ExternalBitMap)
+	{
+		/* The application reads its bitmap on the CPU once this returns, so
+		 * the render that just finished needs its CachePostDMA -- here, on the
+		 * application's own task, after the flush above has seen the render
+		 * complete. The Pre is v3d_context_flush_for_dma before the submit, a
+		 * clean of the whole data cache, which also keeps lines read in
+		 * earlier frames from going stale. Without the Post the target's first
+		 * one or two cache lines read the previous frame -- measured: 15
+		 * pixels with the bitmap 4 bytes into a 64-byte line, 19 with it 52
+		 * bytes in, so something reads the start of the target while the
+		 * render runs (the bitmap lock, most likely). On Emu68 the call is one
+		 * whole-cache operation, whatever the range: measured 23 us on an 11 ms
+		 * frame. */
+		if (context->vmembase)
+		{
+			ULONG len = context->bprow * (ULONG)context->backend.height;
+
+			CachePostDMA((APTR)context->vmembase, &len, 0);
+		}
 		return;
+	}
 
 	/* Windowed mode: the original's ClipBlit, with two corrections.
 	 *
