@@ -1293,9 +1293,11 @@ static v3d_u8 tex_UnitToByte(GLfloat v)
 	x = v * 255.0f;
 	i = (GLint)x;
 	rem = x - (GLfloat)i;
+	/* `<`, not `<=`: a cast that rounds (fmove.l under the caller's FPCR)
+	 * turns 127.5 into 128 and leaves -0.5, which is the tie resolved. */
 	if (rem >= 0.5f)
 		i++;
-	else if (rem <= -0.5f)
+	else if (rem < -0.5f)
 		i--;
 	return (v3d_u8)i;
 }
@@ -1323,6 +1325,22 @@ static __attribute__((noinline)) void tex_SetBorder(GLcontext context, GLenum ta
  * a value no GLint holds being no name it takes (GL_INVALID_ENUM, the
  * library's glTexParameterf's rule).
  */
+/* A float toward zero whatever the caller's FPCR: GCC 6.5's own optimiser
+ * pass (-fbbb) deletes the fintrz of a cast whose float already sits in an
+ * FP register, leaving an fmove.l that rounds by FPCR; the library's
+ * glTexParameterf (slot 215) truncates. So glTexParameterf and glTexParameterfv give the same name or
+ * count for the same value (an anisotropy of 1.5 is off through both). */
+static GLint tex_FloatToward0(GLfloat v)
+{
+	GLint i = (GLint)v;
+
+	if (v >= 0.0f && (GLfloat)i > v)
+		i--;
+	else if (v < 0.0f && (GLfloat)i < v)
+		i++;
+	return i;
+}
+
 void GLTexParameterfv(GLcontext context, GLenum target, GLenum pname, const GLfloat *params)
 {
 	GLfloat v;
@@ -1349,7 +1367,7 @@ void GLTexParameterfv(GLcontext context, GLenum target, GLenum pname, const GLfl
 		GLFlagError(context, 1, GL_INVALID_ENUM);
 		return;
 	}
-	GLTexParameteri(context, target, pname, (GLint)v);
+	GLTexParameteri(context, target, pname, tex_FloatToward0(v));
 }
 
 /* glTexParameteriv. A colour given as integers maps 2^31-1 to 1.0, as GL
