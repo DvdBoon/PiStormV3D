@@ -1012,7 +1012,10 @@ void        GLCallList(GLcontext context, GLuint list);
  * glIsEnabled/glGet answer it, but the lit shaders transform every normal
  * into eye space and renormalise it whatever the flag says, so normalisation
  * is always on. Sphere-map texgen does not renormalise, flag or not.
- * GL_RESCALE_NORMAL (GL 1.2) is not defined. */
+ * GL_RESCALE_NORMAL (GL_EXT_rescale_normal, GL 1.2) is accepted the same way:
+ * renormalising does what rescaling does for the unit normals it is meant for. */
+#define GL_RESCALE_NORMAL                0x803A
+#define GL_RESCALE_NORMAL_EXT            0x803A
 
 void        GLLightf(GLcontext context, GLenum light, GLenum pname, GLfloat param);
 void        GLLightfv(GLcontext context, GLenum light, GLenum pname, const GLfloat *params);

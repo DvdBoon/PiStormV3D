@@ -1198,6 +1198,7 @@ struct GLcontext_t
 	 */
 	GLboolean               Normalize_State;
 	GLboolean               LineSmooth_State;
+	GLboolean               RescaleNormal_State;   /* GL_RESCALE_NORMAL, the same: state only */
 
 	/* GL_UNPACK_SWAP_BYTES, read only by the wide texel types' conversion
 	 * (texture.c, tex_WideToBytes). Per context: a program's byte order is
