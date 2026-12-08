@@ -475,13 +475,39 @@ void GLClientActiveTextureARB(GLcontext context, GLenum unit)
  * GLInterleavedArrays: decodes the EIGHT format enums gl.h declares into
  * ArrayPointer settings directly (matching the original's own per-format
  * offset math), setting ClientState to exactly the bits each format
- * implies. gl.h declares eight of GL 1.1's fourteen; the other six carry a
- * normal or a 4-component texture coordinate and have no token here, so a
- * caller cannot name one. No Set_W3D_* calls, no Convert function-pointer selection
+ * implies. gl.h declares eight of GL 1.1's fourteen; of the other six, the
+ * four with a normal are decoded too (their tokens defined below, from the
+ * GL 1.1 headers), the two with a 4-component texture coordinate are not.
+ * No Set_W3D_* calls, no Convert function-pointer selection
  * (the original picked a Convfn here for its own later use during
  * transform -- the gathers branch on colormode/vertexsize/texcoordsize
  * directly instead, no separate conversion-function abstraction needed).
  */
+/* GL 1.1's interleaved formats with a normal (table 2.5), which <mgl/gl.h>
+ * does not name: values from the GL 1.1 headers. */
+#ifndef GL_N3F_V3F
+#define GL_N3F_V3F                       0x2A25
+#endif
+#ifndef GL_C4F_N3F_V3F
+#define GL_C4F_N3F_V3F                   0x2A26
+#endif
+#ifndef GL_T2F_N3F_V3F
+#define GL_T2F_N3F_V3F                   0x2A2B
+#endif
+#ifndef GL_T2F_C4F_N3F_V3F
+#define GL_T2F_C4F_N3F_V3F               0x2A2C
+#endif
+
+/* The normal array of an interleaved format: what glNormalPointer(GL_FLOAT,
+ * stride, pointer) stores, at its offset in the block. */
+static void ia_Normals(GLcontext context, const UBYTE *p, GLsizei step)
+{
+	context->NormalArrayPointer = p;
+	context->NormalArrayType    = GL_FLOAT;
+	context->NormalArrayStride  = step;
+	context->NormalArrayStep    = step;
+}
+
 void GLInterleavedArrays(GLcontext context, GLenum format, GLsizei stride, const GLvoid *pointer)
 {
 	#define PTR context->ArrayPointer
@@ -572,6 +598,51 @@ void GLInterleavedArrays(GLcontext context, GLenum format, GLsizei stride, const
 			PTR.verts = (UBYTE*)pointer + 20;
 			PTR.vertexsize = 3;
 			PTR.vertexstride = PTR.colorstride = PTR.texcoordstride = (stride != 0) ? stride : (8 * sizeof(GLfloat));
+			break;
+
+		/* The formats with a normal (GL 1.1 table 2.5): n before v, after t
+		 * and c. GLBench's Car Showroom draws its body from GL_T2F_N3F_V3F;
+		 * refused, the body was never drawn. The T4F formats are left out:
+		 * the vertex carries two texcoords. */
+		case GL_N3F_V3F:
+			context->ClientState = GLCS_VERTEX | GLCS_NORMAL;
+			PTR.verts = (UBYTE*)pointer + 12;
+			PTR.vertexsize = 3;
+			PTR.vertexstride = (stride != 0) ? stride : (6 * sizeof(GLfloat));
+			ia_Normals(context, (const UBYTE*)pointer, PTR.vertexstride);
+			break;
+
+		case GL_C4F_N3F_V3F:
+			context->ClientState = GLCS_VERTEX | GLCS_NORMAL | GLCS_COLOR;
+			PTR.colors = (UBYTE*)pointer;
+			PTR.colormode = MGLA_COLOR_FLOAT_RGBA;
+			PTR.verts = (UBYTE*)pointer + 28;
+			PTR.vertexsize = 3;
+			PTR.vertexstride = PTR.colorstride = (stride != 0) ? stride : (10 * sizeof(GLfloat));
+			ia_Normals(context, (const UBYTE*)pointer + 16, PTR.vertexstride);
+			break;
+
+		case GL_T2F_N3F_V3F:
+			context->ClientState = GLCS_VERTEX | GLCS_NORMAL | GLCS_TEXTURE;
+			PTR.texcoords = (UBYTE*)pointer;
+			PTR.texcoordsize = 2;
+			PTR.verts = (UBYTE*)pointer + 20;
+			PTR.vertexsize = 3;
+			PTR.vertexstride = PTR.texcoordstride = (stride != 0) ? stride : (8 * sizeof(GLfloat));
+			ia_Normals(context, (const UBYTE*)pointer + 8, PTR.vertexstride);
+			break;
+
+		case GL_T2F_C4F_N3F_V3F:
+			context->ClientState = GLCS_VERTEX | GLCS_NORMAL | GLCS_TEXTURE | GLCS_COLOR;
+			PTR.texcoords = (UBYTE*)pointer;
+			PTR.texcoordsize = 2;
+			PTR.colors = (UBYTE*)pointer + 8;
+			PTR.colormode = MGLA_COLOR_FLOAT_RGBA;
+			PTR.verts = (UBYTE*)pointer + 36;
+			PTR.vertexsize = 3;
+			PTR.vertexstride = PTR.colorstride = PTR.texcoordstride =
+				(stride != 0) ? stride : (12 * sizeof(GLfloat));
+			ia_Normals(context, (const UBYTE*)pointer + 24, PTR.vertexstride);
 			break;
 
 		default:
