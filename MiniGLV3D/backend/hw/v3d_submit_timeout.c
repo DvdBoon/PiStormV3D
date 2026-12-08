@@ -4,7 +4,12 @@
 
 #include "v3d_submit_timeout.h"
 #include "v3d_regs.h"
+
 #include "v3d_debug.h"
+
+/* Sacrificial blocks one refused binning job may be fed (256 KB each) before
+ * the wait gives up on it. */
+#define V3D_SACRIFICE_FEEDS 1024
 
 /* Resolution-scaled render timeout -- see v3d_submit_timeout.h's own
  * comment. Holds V3D_TIMEOUT_ITERATIONS_RENDER until v3d_context_init
@@ -52,6 +57,8 @@ v3d_wait_result v3d_wait_binning_timeout(V3DDevice* device, V3DFrame* frame, v3d
 {
     v3d_u8 currentFlushCount;
     v3d_u32 iterations = 0;
+    int refused = 0;   /* a spill refused: the job runs to its end on the sacrificial block, then is dropped */
+    v3d_u32 feeds = 0;
     v3d_u32 ca_mark = V3D_CT0CA;
     v3d_u32 extensions = 0;
 
@@ -92,11 +99,35 @@ v3d_wait_result v3d_wait_binning_timeout(V3DDevice* device, V3DFrame* frame, v3d
 
             V3D_CTL_INT_CLR = intsts_raw;
 
-            spill = v3d_frame_add_spill_block(device, frame);
+            spill = refused ? 0 : v3d_frame_add_spill_block(device, frame);
             if (!spill)
             {
-                E_FEW(("v3d_wait_binning_timeout: spill block alloc failed\n"));
-                return v3d_wait_result_error_detected;
+                /* Refused (no memory, or the reserve reached). Returning
+                 * here left the binner waiting for memory for good: every
+                 * later job timed out until the Pi was power-cycled. Feed it
+                 * the sacrificial block as often as it asks, so the job ends;
+                 * its tile lists are garbage, so the frame is dropped (the
+                 * error result below). Bounded: a job still asking after
+                 * V3D_SACRIFICE_FEEDS blocks is given up on. */
+                if (!refused)
+                    E_FEW(("v3d_wait_binning_timeout: spill refused -- finishing the job on the sacrificial block, the frame is dropped\n"));
+                refused = 1;
+                /* Giving up (and the no-block return below) leaves the binner
+                 * waiting for memory, as before this handling -- an accepted
+                 * limit: a job still asking after 256 MB of sacrificial
+                 * tile lists, or no block at all. Its blocks stay on the
+                 * retire list: the binner's chunks live in them. */
+                if (++feeds > V3D_SACRIFICE_FEEDS)
+                {
+                    E_FEW(("v3d_wait_binning_timeout: still asking after %ld sacrificial blocks -- giving up\n", (LONG)V3D_SACRIFICE_FEEDS));
+                    return v3d_wait_result_timed_out;
+                }
+                spill = v3d_frame_sacrificial_block(device);
+                if (!spill)
+                {
+                    E_FEW(("v3d_wait_binning_timeout: no sacrificial block either\n"));
+                    return v3d_wait_result_error_detected;
+                }
             }
 
             V3D_BPOA = LE32(spill->busaddr);
@@ -106,6 +137,10 @@ v3d_wait_result v3d_wait_binning_timeout(V3DDevice* device, V3DFrame* frame, v3d
              * multiple. MESA's kernel always hands the binner whole pages;
              * V3D_SPILL_BLOCK_SIZE (262144) always fits. */
             V3D_BPOS = LE32(V3D_SPILL_BLOCK_SIZE);
+            /* An OUTOMEM is progress: the bound counts polls without one, so
+             * a job binning megabytes in one long packet (CT0CA standing
+             * still) is not cut off half-way with an OUTOMEM unserviced. */
+            iterations = 0;
             continue;
         }
 
@@ -142,6 +177,11 @@ v3d_wait_result v3d_wait_binning_timeout(V3DDevice* device, V3DFrame* frame, v3d
      * instead, so it acknowledges here; without this, FLDONE/FRDONE would stay
      * set from earlier jobs. */
     V3D_CTL_INT_CLR = V3D_CTL_INT_STS;
+    if (refused)
+    {
+        v3d_frame_job_dropped(device, frame);
+        return v3d_wait_result_error_detected;
+    }
     return v3d_wait_result_success;
 }
 

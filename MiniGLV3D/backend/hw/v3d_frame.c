@@ -148,6 +148,17 @@ static int     s_retire_count = 0;
 static v3d_u32 s_build_seq = 1;   /* job the blocks being added now belong to */
 static v3d_u32 s_render_seq = 0;  /* last job whose render was submitted */
 static int     s_job_spills = 0;  /* spills given to the current binning job */
+static v3d_mem s_sacrifice;       /* v3d_frame_sacrificial_block's block */
+static int     s_sacrifice_valid = 0;
+
+/* Free memory a new spill block must leave behind (all free memory, not the
+ * largest chunk: whether the block fits is AllocVec's question, and a
+ * fragmented heap must not refuse every block). The binner takes blocks
+ * as long as allocations succeed, from the same heap as everything else; a
+ * job that would take the Amiga's last memory is refused here instead and
+ * finished on the sacrificial block (v3d_wait_binning_timeout), so the
+ * system keeps running and the job's blocks come back at once. */
+#define V3D_SPILL_RESERVE (8UL * 1024UL * 1024UL)
 
 /* Room for one more entry: doubles the list (AllocVec) when full. 0 only if
  * that allocation fails. */
@@ -229,6 +240,11 @@ void v3d_frame_end(V3DDevice* device, V3DFrame* frame)
     }
     frame->spill_count = 0;
     s_job_spills = 0;
+    if (s_sacrifice_valid)
+    {
+        v3d_mem_free(device, &s_sacrifice);
+        s_sacrifice_valid = 0;
+    }
 }
 
 void v3d_frame_binning_job_begin(V3DFrame* frame)
@@ -279,7 +295,8 @@ v3d_mem* v3d_frame_add_spill_block(V3DDevice* device, V3DFrame* frame)
     {
         e->mem = frame->spill_blocks[--frame->spill_count];
     }
-    else if (!alloc_spill_block(device, &e->mem))
+    else if (AvailMem(MEMF_PUBLIC) < V3D_SPILL_BLOCK_SIZE + 4096UL + V3D_SPILL_RESERVE
+             || !alloc_spill_block(device, &e->mem))
     {
         g_mglv3d_bin_spill_fails++;
         return 0;
@@ -290,6 +307,41 @@ v3d_mem* v3d_frame_add_spill_block(V3DDevice* device, V3DFrame* frame)
     s_job_spills++;
     g_mglv3d_bin_spills++;
     return &e->mem;
+}
+
+v3d_mem* v3d_frame_sacrificial_block(V3DDevice* device)
+{
+    if (s_sacrifice_valid)
+        return &s_sacrifice;
+    /* None (its allocation at context creation failed): this job's last
+     * spill block will do -- the job is dropped, nothing renders from it. */
+    if (s_job_spills > 0 && s_retire_count > 0 && s_retire[s_retire_count - 1].is_spill)
+        return &s_retire[s_retire_count - 1].mem;
+    if (!alloc_spill_block(device, &s_sacrifice))
+        return 0;
+    s_sacrifice_valid = 1;
+    return &s_sacrifice;
+}
+
+void v3d_frame_job_dropped(V3DDevice* device, V3DFrame* frame)
+{
+    /* This job's spill blocks are the last s_job_spills entries: during a
+     * binning wait only v3d_frame_add_spill_block appends, and nothing
+     * removes. The binner has finished and the job is never rendered, so
+     * nothing reads them again -- left on the retire list they would wait
+     * for a render that never comes, and near the reserve the next heavy job
+     * could not allocate. */
+    while (s_job_spills > 0 && s_retire_count > 0 && s_retire[s_retire_count - 1].is_spill)
+    {
+        v3d_mem m = s_retire[--s_retire_count].mem;
+
+        if (frame->spill_count < V3D_MAX_SPILL_BLOCKS)
+            frame->spill_blocks[frame->spill_count++] = m;
+        else
+            v3d_mem_free(device, &m);
+        s_job_spills--;
+    }
+    s_job_spills = 0;
 }
 
 void v3d_frame_defer_free(V3DFrame* frame, v3d_mem* mem)
