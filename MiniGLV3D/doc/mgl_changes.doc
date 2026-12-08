@@ -22,7 +22,7 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
-	1.26 (20261208) - 21 AREAS, one revision for the day.
+	1.26 (20261208) - 22 AREAS, one revision for the day.
 	
 	                  MULTITEXTURE TAKES THE PRIMARY COLOUR, AND THE GL_GREATER ALPHA TEST. With
 	                  GL_MODULATE on both units and no fog a multitextured draw is now colour x texel0 x
@@ -161,6 +161,17 @@ mgl.lib/--changelog--
 	                  of its own does. A block that sets its own colour and normals leaves its last normal
 	                  current after it however long the list grows. glCallList says which batches go
 	                  direct under GL_FLAT.
+	
+	                  VERTEX BLENDING AND MATRIX PALETTES, GL_ARB_vertex_blend AND GL_ARB_matrix_palette.
+	                  glWeight{b,s,i,f,d,ub,us,ui}vARB, glWeightPointerARB, glVertexBlendARB,
+	                  glCurrentPaletteMatrixARB, glMatrixIndex{ub,us,ui}vARB and glMatrixIndexPointerARB are
+	                  new: four vertex units, 64 palette matrices, GL_MODELVIEW1_ARB to GL_MODELVIEW3_ARB
+	                  and GL_MATRIX_PALETTE_ARB as matrix modes with stacks one deep, and both extensions'
+	                  enables, arrays and glGet names. An unlit GL_SMOOTH glDrawArrays or glDrawElements
+	                  from buffer objects, with float weights and byte indices, is blended in the vertex
+	                  shaders, which read the matrices from GPU memory per vertex; any other draw with
+	                  GL_VERTEX_BLEND_ARB enabled is drawn unblended, and GL_EXTENSIONS names neither
+	                  extension.
 	
 	1.25 (20261207) - 17 AREAS, one revision for the day.
 	

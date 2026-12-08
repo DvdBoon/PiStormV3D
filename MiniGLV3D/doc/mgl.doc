@@ -209,6 +209,21 @@ mgl.lib/glDeleteRenderbuffersEXT
 mgl.lib/glRenderbufferStorageEXT
 mgl.lib/glGetRenderbufferParameterivEXT
 mgl.lib/glGenerateMipmapEXT
+mgl.lib/glWeightbvARB
+mgl.lib/glWeightsvARB
+mgl.lib/glWeightivARB
+mgl.lib/glWeightfvARB
+mgl.lib/glWeightdvARB
+mgl.lib/glWeightubvARB
+mgl.lib/glWeightusvARB
+mgl.lib/glWeightuivARB
+mgl.lib/glWeightPointerARB
+mgl.lib/glVertexBlendARB
+mgl.lib/glCurrentPaletteMatrixARB
+mgl.lib/glMatrixIndexubvARB
+mgl.lib/glMatrixIndexusvARB
+mgl.lib/glMatrixIndexuivARB
+mgl.lib/glMatrixIndexPointerARB
 
     GLU and GLUT
 
@@ -3288,6 +3303,11 @@ mgl.lib/glEnable
 		stored but change nothing: normals are renormalised either way (see
 		glLightfv) and lines are not smoothed.
 
+		GL_VERTEX_BLEND_ARB, GL_MATRIX_PALETTE_ARB and GL_WEIGHT_SUM_UNITY_ARB
+		(GL_ARB_vertex_blend, GL_ARB_matrix_palette) are real for the draws
+		glVertexBlendARB lists; any other draw with GL_VERTEX_BLEND_ARB
+		enabled is drawn unblended.
+
 		GL_LIGHT_MODEL_TWO_SIDE is real: a lit two-sided draw lights its back
 		faces with the back material; see glLightModelf. GL_COLOR_MATERIAL is
 		real -- see glColorMaterial.
@@ -3592,7 +3612,8 @@ mgl.lib/glGetBooleanv
 		NOTES
 		glGetBooleanv, glGetIntegerv, glGetFloatv, glGetDoublev and
 		glIsEnabled all share ONE table, so every name reads the same through
-		all of them and a multi-element name fills every element.
+		all of them and a multi-element name fills every element. The one
+		exception is GL_MATRIX_PALETTE_ARB; see below.
 
 		A name the table does not know writes GL_FALSE into the first element
 		and records GL_INVALID_ENUM. GL leaves the buffer untouched; writing
@@ -3623,6 +3644,18 @@ mgl.lib/glGetBooleanv
 		GL_DEPTH_BITS, GL_DRAW_BUFFER and GL_READ_BUFFER answer for the bound
 		framebuffer: an object without a depth renderbuffer has 0 depth bits,
 		and its draw and read buffer is GL_COLOR_ATTACHMENT0_EXT.
+
+		VERTEX BLENDING: GL_VERTEX_BLEND_ARB, GL_WEIGHT_SUM_UNITY_ARB,
+		GL_WEIGHT_ARRAY_ARB and GL_MATRIX_INDEX_ARRAY_ARB answer their
+		enables; GL_MAX_VERTEX_UNITS_ARB 4, GL_MAX_PALETTE_MATRICES_ARB 64 and
+		GL_MAX_MATRIX_PALETTE_STACK_DEPTH_ARB 1; GL_ACTIVE_VERTEX_UNITS_ARB
+		and GL_CURRENT_PALETTE_MATRIX_ARB what glVertexBlendARB and
+		glCurrentPaletteMatrixARB set; GL_CURRENT_WEIGHT_ARB and
+		GL_CURRENT_MATRIX_INDEX_ARB four values each; the weight and index
+		arrays' size, type and stride, and GL_WEIGHT_ARRAY_BUFFER_BINDING_ARB.
+		GL_MATRIX_PALETTE_ARB answers the current palette matrix and
+		GL_MODELVIEW0_ARB to GL_MODELVIEW3_ARB the units' matrices, sixteen
+		values each; glIsEnabled answers GL_MATRIX_PALETTE_ARB's enable.
 
 		SEEALSO
 		glGetIntegerv(), glGetFloatv(), glGetDoublev(), glGetPointerv(),
@@ -3809,14 +3842,16 @@ mgl.lib/glGetPointerv
 		INPUTS
 		pname - GL_VERTEX_ARRAY_POINTER, GL_NORMAL_ARRAY_POINTER,
 		        GL_COLOR_ARRAY_POINTER, GL_TEXTURE_COORD_ARRAY_POINTER,
-		        GL_INDEX_ARRAY_POINTER or GL_EDGE_FLAG_ARRAY_POINTER
+		        GL_INDEX_ARRAY_POINTER, GL_EDGE_FLAG_ARRAY_POINTER,
+		        GL_WEIGHT_ARRAY_POINTER_ARB or
+		        GL_MATRIX_INDEX_ARRAY_POINTER_ARB
 		params - receives the address
 
 		RESULT
 		The address is written through params.
 
 		NOTES
-		Six arrays are answered. There is no feedback or selection buffer to
+		Eight arrays are answered. There is no feedback or selection buffer to
 		report.
 
 		The texture-coordinate pointer is the CLIENT active unit's, as GL
@@ -3890,6 +3925,10 @@ mgl.lib/glGetString
 		overstates is a palette changed AFTER a texture is resident, which
 		this driver cannot honour, and glColorSubTableEXT,
 		glGetColorTableEXT and GL_TEXTURE_INDEX_SIZE_EXT, which do not exist.
+
+		GL_EXTENSIONS does not list GL_ARB_vertex_blend or
+		GL_ARB_matrix_palette, whose entry points are there: only some draws
+		blend; see glVertexBlendARB.
 
 		An unknown name returns NULL and records GL_INVALID_ENUM, as GL
 		requires.
@@ -3980,6 +4019,12 @@ mgl.lib/glIsEnabled
 		ask for it, "it is not on" when you ask about it. A restore loop will
 		therefore see GL_FALSE here and get an error from glDisable, loudly,
 		instead of silence from both.
+
+		GL_VERTEX_BLEND_ARB, GL_MATRIX_PALETTE_ARB, GL_WEIGHT_SUM_UNITY_ARB,
+		GL_WEIGHT_ARRAY_ARB and GL_MATRIX_INDEX_ARRAY_ARB answer their
+		enables. glGetFloatv of GL_MATRIX_PALETTE_ARB reads the current
+		palette matrix instead, as GL_ARB_matrix_palette specifies; only
+		glIsEnabled answers that name's enable.
 
 		GL_TEXTURE_2D answers for the ACTIVE texture unit only.
 
@@ -4078,8 +4123,9 @@ mgl.lib/glLoadIdentity
 		Replaces the current matrix with the identity matrix.
 
 		NOTES
-		Fully implemented for all three matrix modes -- GL_MODELVIEW,
-		GL_PROJECTION and GL_TEXTURE.
+		Fully implemented for every matrix mode -- GL_MODELVIEW,
+		GL_PROJECTION, GL_TEXTURE, GL_MODELVIEW1_ARB to GL_MODELVIEW3_ARB and
+		GL_MATRIX_PALETTE_ARB.
 
 		Called between glBegin and glEnd the call is refused with
 		GL_INVALID_OPERATION and has no effect. A program that leaves a
@@ -4139,7 +4185,7 @@ mgl.lib/glLoadMatrixf
 		m - sixteen floats
 
 		NOTES
-		Fully implemented, for all three matrix modes.
+		Fully implemented, for every matrix mode.
 
 		A loaded matrix carries no shape tag, so the concatenation code
 		cannot take any of its cheaper paths with it afterwards -- unlike
@@ -4168,14 +4214,15 @@ mgl.lib/glMatrixMode
 
 		INPUTS
 		mode - GL_MODELVIEW, GL_PROJECTION or GL_TEXTURE; the default is
-		       GL_MODELVIEW
+		       GL_MODELVIEW. Also GL_MODELVIEW1_ARB to GL_MODELVIEW3_ARB and
+		       GL_MATRIX_PALETTE_ARB
 
 		NOTES
 		All three GL 1.1 modes have real storage, including GL_TEXTURE, which
 		base MiniGL does not have at all. GL_COLOR, from the imaging subset,
 		is not implemented.
 
-		A mode other than those three is REJECTED with GL_INVALID_ENUM and
+		A mode other than these is REJECTED with GL_INVALID_ENUM and
 		the current mode is left alone. Storing it would send every later
 		matrix call to whichever stack the selector happened to fall through
 		to.
@@ -4185,11 +4232,19 @@ mgl.lib/glMatrixMode
 		skips the per-vertex transform when they match, so zeroed storage
 		would collapse every texture coordinate to 0.
 
+		GL_MODELVIEW1_ARB to GL_MODELVIEW3_ARB are vertex units 1 to 3's
+		matrices (GL_ARB_vertex_blend; GL_MODELVIEW0_ARB is GL_MODELVIEW) and
+		GL_MATRIX_PALETTE_ARB the palette matrix glCurrentPaletteMatrixARB
+		selects (GL_ARB_matrix_palette). Every matrix call works on them, but
+		each has a stack one deep: glPushMatrix records GL_STACK_OVERFLOW and
+		glPopMatrix GL_STACK_UNDERFLOW.
+
 		Stack depths differ from GL's minimums: modelview 40, projection 5,
 		texture 10. GL requires at least 32, 2 and 2.
 
 		SEEALSO
-		glPushMatrix(), glPopMatrix(), glLoadIdentity(), glGetIntegerv()
+		glPushMatrix(), glPopMatrix(), glLoadIdentity(), glGetIntegerv(),
+		glCurrentPaletteMatrixARB(), glVertexBlendARB()
 
 mgl.lib/glMultMatrixd
 
@@ -4237,7 +4292,7 @@ mgl.lib/glMultMatrixf
 		mat - sixteen floats
 
 		NOTES
-		Fully implemented, for all three matrix modes. The product is tagged
+		Fully implemented, for every matrix mode. The product is tagged
 		as a general matrix, so the concatenation code cannot take a cheaper
 		path with it afterwards.
 
@@ -4509,13 +4564,17 @@ mgl.lib/glPopMatrix
 		matrix stack, and pops the stack.
 
 		NOTES
-		Fully implemented and bound-checked for all three matrix modes. An
-		underflow records GL_INVALID_OPERATION and leaves the current matrix
-		alone.
+		Fully implemented and bound-checked for the three GL 1.1 matrix
+		modes. An underflow records GL_INVALID_OPERATION and leaves the
+		current matrix alone.
 
 		GL specifies GL_STACK_UNDERFLOW for this, not
 		GL_INVALID_OPERATION. The value reported is the wrong one; the
 		behaviour -- refuse, change nothing -- is right.
+
+		GL_MODELVIEW1_ARB to GL_MODELVIEW3_ARB and GL_MATRIX_PALETTE_ARB have
+		a stack one deep: a pop records GL_STACK_UNDERFLOW, the value GL
+		specifies, and changes nothing.
 
 		Called between glBegin and glEnd the call is refused with
 		GL_INVALID_OPERATION and has no effect, so a push/pop pair straddling
@@ -4580,6 +4639,10 @@ mgl.lib/glPushMatrix
 
 		AN OVERFLOW IS SAFE. All three arms bound-check and record
 		GL_STACK_OVERFLOW; an overflowing program renders with a stale matrix.
+
+		GL_MODELVIEW1_ARB to GL_MODELVIEW3_ARB and GL_MATRIX_PALETTE_ARB have
+		a stack one deep: a push records GL_STACK_OVERFLOW and changes
+		nothing.
 
 		Called between glBegin and glEnd the call is refused with
 		GL_INVALID_OPERATION and nothing is pushed.
@@ -4755,7 +4818,7 @@ mgl.lib/glRotatef
 		z - axis z component
 
 		NOTES
-		Fully implemented, for all three matrix modes, and tagged as a
+		Fully implemented, for every matrix mode, and tagged as a
 		rotation so the concatenation code takes a cheaper path than a
 		general 4x4 multiply.
 
@@ -4919,7 +4982,7 @@ mgl.lib/glScalef
 		z - scale along z
 
 		NOTES
-		Fully implemented, for all three matrix modes, and tagged as a
+		Fully implemented, for every matrix mode, and tagged as a
 		general scale so the concatenation code takes a cheaper path.
 
 		Called between glBegin and glEnd the call is refused with
@@ -5529,7 +5592,7 @@ mgl.lib/glTranslatef
 		z - translation along z
 
 		NOTES
-		Fully implemented, for all three matrix modes, and tagged as a
+		Fully implemented, for every matrix mode, and tagged as a
 		translation so the concatenation code takes a cheap path.
 
 		Called between glBegin and glEnd the call is refused with
@@ -6192,10 +6255,11 @@ mgl.lib/glDisableClientState
 		
 		INPUTS
 		cap - GL_VERTEX_ARRAY, GL_NORMAL_ARRAY, GL_COLOR_ARRAY,
-		      GL_TEXTURE_COORD_ARRAY, GL_INDEX_ARRAY or GL_EDGE_FLAG_ARRAY
+		      GL_TEXTURE_COORD_ARRAY, GL_INDEX_ARRAY, GL_EDGE_FLAG_ARRAY,
+		      GL_WEIGHT_ARRAY_ARB or GL_MATRIX_INDEX_ARRAY_ARB
 		
 		NOTES
-		All six enables are queryable, by glIsEnabled and by the four
+		All eight enables are queryable, by glIsEnabled and by the four
 		getters alike. GL_TEXTURE_COORD_ARRAY answers for the CLIENT active
 		unit, which is the unit this call routes by -- not the server-side
 		unit glGetIntegerv(GL_TEXTURE_2D) reads.
@@ -6205,7 +6269,7 @@ mgl.lib/glDisableClientState
 		
 		Anything else flags GL_INVALID_ENUM.
 		
-		glIsEnabled answers these six as well as the server-side
+		glIsEnabled answers these eight as well as the server-side
 		capabilities.
 		
 		SEEALSO
@@ -6444,16 +6508,20 @@ mgl.lib/glEnableClientState
 		
 		INPUTS
 		cap - GL_VERTEX_ARRAY, GL_NORMAL_ARRAY, GL_COLOR_ARRAY,
-		      GL_TEXTURE_COORD_ARRAY, GL_INDEX_ARRAY or GL_EDGE_FLAG_ARRAY
+		      GL_TEXTURE_COORD_ARRAY, GL_INDEX_ARRAY, GL_EDGE_FLAG_ARRAY,
+		      GL_WEIGHT_ARRAY_ARB or GL_MATRIX_INDEX_ARRAY_ARB
 		
 		NOTES
-		All six enables are queryable, by glIsEnabled and by the four
+		All eight enables are queryable, by glIsEnabled and by the four
 		getters alike. GL_TEXTURE_COORD_ARRAY has one bit per unit and
 		answers for the CLIENT active unit, so it can be enabled and read
 		back independently for each of the two.
 		
 		GL_INDEX_ARRAY and GL_EDGE_FLAG_ARRAY are tracked and never drawn
 		from.
+		
+		GL_WEIGHT_ARRAY_ARB and GL_MATRIX_INDEX_ARRAY_ARB are vertex
+		blending's arrays; see glWeightPointerARB and glMatrixIndexPointerARB.
 		
 		Anything else flags GL_INVALID_ENUM.
 		
@@ -8990,6 +9058,481 @@ mgl.lib/glGenerateMipmapEXT
 		
 		SEEALSO
 		glTexImage2D(), glTexParameteri(), glBindFramebufferEXT()
+
+mgl.lib/glWeightbvARB
+
+		NAME
+		glWeightbvARB
+
+		SYNOPSIS
+		glWeightbvARB( size, weights )
+
+		glWeightbvARB( GLint, const GLbyte * )
+
+		FUNCTION
+		Sets the current weights from signed bytes, each converted as GL 1.1
+		table 2.6 converts a colour component, (2c + 1) / 255, into -1.0 to
+		1.0. Otherwise as glWeightfvARB.
+
+		INPUTS
+		size - 1 to 4, and below 4 under GL_WEIGHT_SUM_UNITY_ARB
+		weights - size values
+
+		NOTES
+		As glWeightfvARB: the errors, the weights after size and
+		GL_WEIGHT_SUM_UNITY_ARB.
+
+		SEEALSO
+		glWeightfvARB(), glWeightPointerARB()
+
+mgl.lib/glWeightsvARB
+
+		NAME
+		glWeightsvARB
+
+		SYNOPSIS
+		glWeightsvARB( size, weights )
+
+		glWeightsvARB( GLint, const GLshort * )
+
+		FUNCTION
+		Sets the current weights from signed shorts, each converted as GL 1.1
+		table 2.6 converts a colour component, (2c + 1) / 65535, into -1.0 to
+		1.0. Otherwise as glWeightfvARB.
+
+		INPUTS
+		size - 1 to 4, and below 4 under GL_WEIGHT_SUM_UNITY_ARB
+		weights - size values
+
+		NOTES
+		As glWeightfvARB: the errors, the weights after size and
+		GL_WEIGHT_SUM_UNITY_ARB.
+
+		SEEALSO
+		glWeightfvARB(), glWeightPointerARB()
+
+mgl.lib/glWeightivARB
+
+		NAME
+		glWeightivARB
+
+		SYNOPSIS
+		glWeightivARB( size, weights )
+
+		glWeightivARB( GLint, const GLint * )
+
+		FUNCTION
+		Sets the current weights from signed ints, each converted as GL 1.1
+		table 2.6 converts a colour component, (2c + 1) / 4294967295, into
+		-1.0 to 1.0. Otherwise as glWeightfvARB.
+
+		INPUTS
+		size - 1 to 4, and below 4 under GL_WEIGHT_SUM_UNITY_ARB
+		weights - size values
+
+		NOTES
+		As glWeightfvARB: the errors, the weights after size and
+		GL_WEIGHT_SUM_UNITY_ARB.
+
+		SEEALSO
+		glWeightfvARB(), glWeightPointerARB()
+
+mgl.lib/glWeightfvARB
+
+		NAME
+		glWeightfvARB
+
+		SYNOPSIS
+		glWeightfvARB( size, weights )
+
+		glWeightfvARB( GLint, const GLfloat * )
+
+		FUNCTION
+		Sets the first size current weights (GL_ARB_vertex_blend) and sets the
+		others to 0. With GL_WEIGHT_SUM_UNITY_ARB enabled, weight size is
+		instead 1 minus the sum of the given weights, and the ones after it
+		are 0.
+
+		INPUTS
+		size - 1 to 4 (GL_MAX_VERTEX_UNITS_ARB), and below 4 under
+		       GL_WEIGHT_SUM_UNITY_ARB
+		weights - size floats
+
+		NOTES
+		A size outside that range or a NULL pointer records GL_INVALID_VALUE
+		and changes nothing.
+
+		THE CURRENT WEIGHTS ARE STATE, NOT DRAWING INPUT.
+		glGetFloatv(GL_CURRENT_WEIGHT_ARB) reads all four back. A blended draw
+		takes its weights from the weight array; a draw with the weight array
+		disabled is drawn unblended (see glVertexBlendARB).
+
+		The weights start as 1, 0, 0, 0.
+
+		SEEALSO
+		glWeightPointerARB(), glVertexBlendARB(), glGetFloatv()
+
+mgl.lib/glWeightdvARB
+
+		NAME
+		glWeightdvARB
+
+		SYNOPSIS
+		glWeightdvARB( size, weights )
+
+		glWeightdvARB( GLint, const GLdouble * )
+
+		FUNCTION
+		Sets the current weights from doubles, each converted to a float.
+		Otherwise as glWeightfvARB.
+
+		INPUTS
+		size - 1 to 4, and below 4 under GL_WEIGHT_SUM_UNITY_ARB
+		weights - size values
+
+		NOTES
+		As glWeightfvARB: the errors, the weights after size and
+		GL_WEIGHT_SUM_UNITY_ARB.
+
+		SEEALSO
+		glWeightfvARB(), glWeightPointerARB()
+
+mgl.lib/glWeightubvARB
+
+		NAME
+		glWeightubvARB
+
+		SYNOPSIS
+		glWeightubvARB( size, weights )
+
+		glWeightubvARB( GLint, const GLubyte * )
+
+		FUNCTION
+		Sets the current weights from unsigned bytes, each converted as GL 1.1
+		table 2.6 converts a colour component, c / 255, into 0.0 to 1.0.
+		Otherwise as glWeightfvARB.
+
+		INPUTS
+		size - 1 to 4, and below 4 under GL_WEIGHT_SUM_UNITY_ARB
+		weights - size values
+
+		NOTES
+		As glWeightfvARB: the errors, the weights after size and
+		GL_WEIGHT_SUM_UNITY_ARB.
+
+		SEEALSO
+		glWeightfvARB(), glWeightPointerARB()
+
+mgl.lib/glWeightusvARB
+
+		NAME
+		glWeightusvARB
+
+		SYNOPSIS
+		glWeightusvARB( size, weights )
+
+		glWeightusvARB( GLint, const GLushort * )
+
+		FUNCTION
+		Sets the current weights from unsigned shorts, each converted as GL
+		1.1 table 2.6 converts a colour component, c / 65535, into 0.0 to 1.0.
+		Otherwise as glWeightfvARB.
+
+		INPUTS
+		size - 1 to 4, and below 4 under GL_WEIGHT_SUM_UNITY_ARB
+		weights - size values
+
+		NOTES
+		As glWeightfvARB: the errors, the weights after size and
+		GL_WEIGHT_SUM_UNITY_ARB.
+
+		SEEALSO
+		glWeightfvARB(), glWeightPointerARB()
+
+mgl.lib/glWeightuivARB
+
+		NAME
+		glWeightuivARB
+
+		SYNOPSIS
+		glWeightuivARB( size, weights )
+
+		glWeightuivARB( GLint, const GLuint * )
+
+		FUNCTION
+		Sets the current weights from unsigned ints, each converted as GL 1.1
+		table 2.6 converts a colour component, c / 4294967295, into 0.0 to
+		1.0. Otherwise as glWeightfvARB.
+
+		INPUTS
+		size - 1 to 4, and below 4 under GL_WEIGHT_SUM_UNITY_ARB
+		weights - size values
+
+		NOTES
+		As glWeightfvARB: the errors, the weights after size and
+		GL_WEIGHT_SUM_UNITY_ARB.
+
+		SEEALSO
+		glWeightfvARB(), glWeightPointerARB()
+
+mgl.lib/glWeightPointerARB
+
+		NAME
+		glWeightPointerARB
+
+		SYNOPSIS
+		glWeightPointerARB( size, type, stride, pointer )
+
+		glWeightPointerARB( GLint, GLenum, GLsizei, const GLvoid * )
+
+		FUNCTION
+		Defines the weight array (GL_ARB_vertex_blend): element i holds the
+		first size weights of vertex i.
+		glEnableClientState(GL_WEIGHT_ARRAY_ARB) enables it.
+
+		INPUTS
+		size - 1 to 4, and below 4 under GL_WEIGHT_SUM_UNITY_ARB
+		type - GL_BYTE, GL_UNSIGNED_BYTE, GL_SHORT, GL_UNSIGNED_SHORT,
+		       GL_INT, GL_UNSIGNED_INT, GL_FLOAT or GL_DOUBLE
+		stride - bytes from one element to the next; 0 for packed
+		pointer - the array, or with a GL_ARRAY_BUFFER bound an offset into it
+
+		NOTES
+		With a GL_ARRAY_BUFFER bound the buffer and the offset are recorded,
+		as glVertexPointer records them; GL_WEIGHT_ARRAY_BUFFER_BINDING_ARB
+		answers the buffer.
+
+		ONLY GL_FLOAT WEIGHTS IN A BUFFER OBJECT ARE BLENDED. Every type above
+		is accepted and read back by the getters, but a draw from any other
+		weight array is drawn unblended; see glVertexBlendARB.
+
+		The weights the array does not give are 0. With
+		GL_WEIGHT_SUM_UNITY_ARB enabled, weight size is 1 minus the sum of the
+		array's weights instead (GL_ARB_vertex_blend 2.7), so a one-weight
+		array blends two units.
+
+		A size outside the range or a negative stride records
+		GL_INVALID_VALUE, another type GL_INVALID_ENUM, and a call between
+		glBegin and glEnd GL_INVALID_OPERATION; none changes the array.
+
+		glGetPointerv(GL_WEIGHT_ARRAY_POINTER_ARB) answers the pointer or
+		offset, and GL_WEIGHT_ARRAY_SIZE_ARB, _TYPE_ARB and _STRIDE_ARB the
+		rest.
+
+		SEEALSO
+		glVertexBlendARB(), glWeightfvARB(), glMatrixIndexPointerARB(),
+		glEnableClientState()
+
+mgl.lib/glVertexBlendARB
+
+		NAME
+		glVertexBlendARB
+
+		SYNOPSIS
+		glVertexBlendARB( count )
+
+		glVertexBlendARB( GLint )
+
+		FUNCTION
+		Sets how many vertex units a blended vertex sums,
+		GL_ACTIVE_VERTEX_UNITS_ARB (GL_ARB_vertex_blend). With
+		GL_VERTEX_BLEND_ARB enabled a vertex's eye position is the sum, over
+		those units, of weight i times matrix i times the vertex, and its w
+		the sum of the weights. Matrix i is GL_MODELVIEWi_ARB, unit 0's being
+		GL_MODELVIEW; under GL_MATRIX_PALETTE_ARB it is the palette matrix the
+		vertex's index i names.
+
+		INPUTS
+		count - 1 to 4; initially 1
+
+		NOTES
+		A count outside 1 to 4 records GL_INVALID_VALUE and a call between
+		glBegin and glEnd GL_INVALID_OPERATION; neither changes the count.
+
+		THE DRAWS THAT BLEND: glDrawArrays, and glDrawElements with a
+		GL_ELEMENT_ARRAY_BUFFER bound, of points, lines, line strips,
+		triangles, triangle strips, triangle fans or polygons, unlit and
+		GL_SMOOTH, with every array they read in a buffer object: the
+		positions as three floats, the colours (when that array is enabled) as
+		RGBA bytes, unit 0's texture coordinates as two floats when the draw
+		is textured, the weights as floats, and under GL_MATRIX_PALETTE_ARB
+		the indices as unsigned bytes at an offset and stride that are
+		multiples of 4.
+
+		ANY OTHER DRAW WITH GL_VERTEX_BLEND_ARB ENABLED IS DRAWN UNBLENDED, by
+		GL_MODELVIEW alone: a lit or GL_FLAT draw, quads and line loops,
+		immediate mode, display lists, client arrays, a disabled weight array
+		or (under the palette) index array, a second texture unit, texgen, a
+		texture matrix, GL_REPLACE or GL_DECAL, and a GL_LINE or GL_POINT
+		polygon mode.
+
+		GL_EXTENSIONS names neither GL_ARB_vertex_blend nor
+		GL_ARB_matrix_palette, because of the draws above.
+
+		Each blended draw copies the matrices it can use into GPU memory, all
+		64 under the palette and four otherwise; the vertex shaders read three
+		rows of each unit's matrix per vertex.
+
+		SEEALSO
+		glWeightPointerARB(), glMatrixIndexPointerARB(),
+		glCurrentPaletteMatrixARB(), glMatrixMode(), glEnable()
+
+mgl.lib/glCurrentPaletteMatrixARB
+
+		NAME
+		glCurrentPaletteMatrixARB
+
+		SYNOPSIS
+		glCurrentPaletteMatrixARB( index )
+
+		glCurrentPaletteMatrixARB( GLint )
+
+		FUNCTION
+		Selects the palette matrix (GL_ARB_matrix_palette) that the matrix
+		calls change in matrix mode GL_MATRIX_PALETTE_ARB and that
+		glGetFloatv(GL_MATRIX_PALETTE_ARB) reads back.
+
+		INPUTS
+		index - 0 to 63 (GL_MAX_PALETTE_MATRICES_ARB minus 1); initially 0
+
+		NOTES
+		An index outside 0 to 63 records GL_INVALID_VALUE and a call between
+		glBegin and glEnd GL_INVALID_OPERATION; neither changes the selection.
+		glGetIntegerv(GL_CURRENT_PALETTE_MATRIX_ARB) answers it.
+
+		Every palette matrix starts as the identity. Each has a stack one deep
+		(GL_MAX_MATRIX_PALETTE_STACK_DEPTH_ARB answers 1), so glPushMatrix
+		records GL_STACK_OVERFLOW and glPopMatrix GL_STACK_UNDERFLOW.
+
+		SEEALSO
+		glMatrixMode(), glMatrixIndexPointerARB(), glVertexBlendARB()
+
+mgl.lib/glMatrixIndexubvARB
+
+		NAME
+		glMatrixIndexubvARB
+
+		SYNOPSIS
+		glMatrixIndexubvARB( size, indices )
+
+		glMatrixIndexubvARB( GLint, const GLubyte * )
+
+		FUNCTION
+		Sets the first size current matrix indices (GL_ARB_matrix_palette)
+		from unsigned bytes; the others keep their values.
+
+		INPUTS
+		size - 1 to 4
+		indices - size indices
+
+		NOTES
+		A size outside 1 to 4 or a NULL pointer records GL_INVALID_VALUE and
+		changes nothing. An index of 64 or more is stored as 0.
+
+		glGetFloatv(GL_CURRENT_MATRIX_INDEX_ARB) reads all four back; they
+		start as 0. A blended draw takes its indices from the index array, and
+		these current indices for the units the array does not give; see
+		glMatrixIndexPointerARB.
+
+		SEEALSO
+		glMatrixIndexPointerARB(), glCurrentPaletteMatrixARB()
+
+mgl.lib/glMatrixIndexusvARB
+
+		NAME
+		glMatrixIndexusvARB
+
+		SYNOPSIS
+		glMatrixIndexusvARB( size, indices )
+
+		glMatrixIndexusvARB( GLint, const GLushort * )
+
+		FUNCTION
+		Sets the first size current matrix indices from unsigned shorts.
+		Otherwise as glMatrixIndexubvARB.
+
+		INPUTS
+		size - 1 to 4
+		indices - size indices
+
+		NOTES
+		As glMatrixIndexubvARB: the errors, the indices after size and an
+		index of 64 or more.
+
+		SEEALSO
+		glMatrixIndexubvARB(), glMatrixIndexPointerARB()
+
+mgl.lib/glMatrixIndexuivARB
+
+		NAME
+		glMatrixIndexuivARB
+
+		SYNOPSIS
+		glMatrixIndexuivARB( size, indices )
+
+		glMatrixIndexuivARB( GLint, const GLuint * )
+
+		FUNCTION
+		Sets the first size current matrix indices from unsigned ints.
+		Otherwise as glMatrixIndexubvARB.
+
+		INPUTS
+		size - 1 to 4
+		indices - size indices
+
+		NOTES
+		As glMatrixIndexubvARB: the errors, the indices after size and an
+		index of 64 or more.
+
+		SEEALSO
+		glMatrixIndexubvARB(), glMatrixIndexPointerARB()
+
+mgl.lib/glMatrixIndexPointerARB
+
+		NAME
+		glMatrixIndexPointerARB
+
+		SYNOPSIS
+		glMatrixIndexPointerARB( size, type, stride, pointer )
+
+		glMatrixIndexPointerARB( GLint, GLenum, GLsizei, const GLvoid * )
+
+		FUNCTION
+		Defines the matrix index array (GL_ARB_matrix_palette): element i
+		holds the palette indices of vertex i's first size units.
+		glEnableClientState(GL_MATRIX_INDEX_ARRAY_ARB) enables it.
+
+		INPUTS
+		size - 1 to 4
+		type - GL_UNSIGNED_BYTE, GL_UNSIGNED_SHORT or GL_UNSIGNED_INT
+		stride - bytes from one element to the next; 0 for packed
+		pointer - the array, or with a GL_ARRAY_BUFFER bound an offset into it
+
+		NOTES
+		With a GL_ARRAY_BUFFER bound the buffer and the offset are recorded,
+		as glVertexPointer records them.
+
+		ONLY GL_UNSIGNED_BYTE INDICES IN A BUFFER OBJECT, AT AN OFFSET AND
+		STRIDE THAT ARE MULTIPLES OF 4, ARE BLENDED: the GPU reads each
+		element as one 32-bit word. The other types are accepted and read back
+		by the getters, but a draw from them is drawn unblended; see
+		glVertexBlendARB.
+
+		The units the array does not give take the current matrix indices
+		(glMatrixIndexubvARB), as GL_ARB_matrix_palette 2.8 specifies. The
+		vertex shaders use an index modulo 64.
+
+		A size outside 1 to 4 or a negative stride records GL_INVALID_VALUE,
+		another type GL_INVALID_ENUM, and a call between glBegin and glEnd
+		GL_INVALID_OPERATION; none changes the array.
+
+		glGetPointerv(GL_MATRIX_INDEX_ARRAY_POINTER_ARB) answers the pointer
+		or offset, and GL_MATRIX_INDEX_ARRAY_SIZE_ARB, _TYPE_ARB and
+		_STRIDE_ARB the rest.
+
+		SEEALSO
+		glMatrixIndexubvARB(), glCurrentPaletteMatrixARB(),
+		glWeightPointerARB(), glVertexBlendARB()
 
 mgl.lib/gluLookAt
 
