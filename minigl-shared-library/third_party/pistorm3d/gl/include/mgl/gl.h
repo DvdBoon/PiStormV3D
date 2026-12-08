@@ -431,7 +431,9 @@ typedef unsigned int    GLenum;
  * because GL says querying an unimplemented capability is valid and the answer
  * is false -- a conformant save-and-restore helper queries everything it might
  * touch, and an error there is fatal to a client that asserts on glGetError
- * (Heretic II does). glEnable/glDisable still refuse them.
+ * (Heretic II does). Enabling one the driver does not implement records
+ * GL_INVALID_ENUM; disabling one is no error, the capability being off. The
+ * list is in glEnable's AutoDoc entry.
  *
  * APPENDED, per the rule above, and every one carries its REAL OpenGL value for
  * the same reason GL_TEXTURE0_ARB and the texgen four do: a client with its own
