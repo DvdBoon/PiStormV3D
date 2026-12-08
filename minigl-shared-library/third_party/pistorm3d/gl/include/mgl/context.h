@@ -1234,6 +1234,19 @@ struct GLcontext_t
 	GLboolean               Target565;
 	GLboolean               Target565Swap;
 
+	/*
+	 * SEVERAL CONTEXTS: values global in storage but per context in meaning,
+	 * saved here while another context runs (draw.c, mglv3d_ContextSwitch):
+	 * the frame number textures are stamped with, and dlist.c's lists, their
+	 * names, the list being compiled and its mode.
+	 */
+	int                     V3DFrameNumber;
+	void *                  DlList;        /* dlist.c's table (dl_list *) */
+	GLuint                  DlNList;
+	GLuint                  DlCompiling;
+	GLenum                  DlMode;
+	GLboolean               LiveCounted;   /* counted in context.c's s_live_contexts */
+
 };
 
 #define     CurrentT  (&(context->Texture[context->TextureNr]))

@@ -196,11 +196,19 @@ static void dl_FreeBatches(dl_list *L)
  * dl_FreeBatches left count 0 and batch NULL.
  */
 /* MGLDeleteContext, before v3d_free: every batch's GPU copy, the GPU idle.
- * dl_FreeAll, which runs after v3d_free, then finds none. */
-void dl_FreeGpuAll(void)
+ * dl_FreeAll, which runs after v3d_free, then finds none.
+ *
+ * ONLY FOR THE CONTEXT THAT MADE THEM. Copies are made for one context,
+ * s_gpu_context, and another context's replays draw through the gathers
+ * (dl_GpuCopy). With several contexts the deleted one may not be it: its own
+ * batches then have no copies, and resetting s_gpu_context would leave the
+ * owner's copies unfreeable (dl_FreeGpu returns without an owner). */
+void dl_FreeGpuAll(GLcontext context)
 {
     GLuint i, k;
 
+    if (s_gpu_context != context)
+        return;
     for (i = 0; i < s_nlist; i++)
         for (k = 0; k < s_list[i].count; k++)
             dl_FreeGpu(&s_list[i].batch[k], GL_TRUE);
@@ -218,6 +226,7 @@ void dl_FreeAll(void)
     s_list      = NULL;
     s_nlist     = 0;
     s_compiling = 0;
+    s_mode      = 0;
 }
 
 /* ---------------------------------------------------------------- names ---- */
@@ -232,6 +241,39 @@ GLuint dl_CompilingList(void)
 GLenum dl_CompilingMode(void)
 {
     return (s_compiling != 0) ? s_mode : (GLenum)0;
+}
+
+/* SEVERAL CONTEXTS (draw.c, mglv3d_ContextSwitch): the lists, their names and
+ * the list being compiled belong to the context that made them, so all of
+ * this file's state travels with it. One namespace for every program let two
+ * programs that name their lists themselves (glNewList(1, ...) without
+ * glGenLists) overwrite each other's, and another context's glEnd was
+ * captured into a list being compiled. With no context to switch to (before
+ * a create) the state is empty; MGLDeleteContext frees the running context's
+ * lists (dl_FreeAll). */
+void dl_SwapContext(GLcontext from, GLcontext to)
+{
+    if (from)
+    {
+        from->DlList      = (void *)s_list;
+        from->DlNList     = s_nlist;
+        from->DlCompiling = s_compiling;
+        from->DlMode      = s_mode;
+    }
+    if (to)
+    {
+        s_list      = (dl_list *)to->DlList;
+        s_nlist     = to->DlNList;
+        s_compiling = to->DlCompiling;
+        s_mode      = to->DlMode;
+    }
+    else
+    {
+        s_list      = NULL;
+        s_nlist     = 0;
+        s_compiling = 0;
+        s_mode      = 0;
+    }
 }
 
 /*
