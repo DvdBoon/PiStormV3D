@@ -614,6 +614,8 @@ GLboolean dl_CaptureBatch(GLcontext context)
     dl_batch *b;
     GLuint    nv = context->VertexBufferPointer;
     GLuint    nn;
+    GLboolean rec_norm;
+    GLfloat   last_norm[4];
 
     if (s_compiling == 0)
         return GL_FALSE;
@@ -739,6 +741,18 @@ GLboolean dl_CaptureBatch(GLcontext context)
 
     L->count++;
 
+    /* The same for a block that set normals (below): its last one is current
+     * after it, for the next block's vertices before their own and after the
+     * list (the replay puts the context's normal state back after each block).
+     * Taken NOW: b points into L->batch, which the colour op's dl_NewEntry
+     * may move (realloc). */
+    rec_norm = (nn > 1 && b->elems == NULL) ? GL_TRUE : GL_FALSE;
+    if (rec_norm)
+    {
+        last_norm[0] = b->norms[nn - 1].x; last_norm[1] = b->norms[nn - 1].y;
+        last_norm[2] = b->norms[nn - 1].z; last_norm[3] = 0.0f;
+    }
+
     /* A block that set colours leaves the last one current: recorded after
      * it, so the current colour after the list is GL's. */
     if (context->UpdateCurrentColor)
@@ -749,17 +763,8 @@ GLboolean dl_CaptureBatch(GLcontext context)
         v[2] = context->CurrentColor.b; v[3] = context->CurrentColor.a;
         (void)dl_RecordOp(context, DL_OP_COLOUR, v, 0, 0);
     }
-    /* The same for a block that set normals: its last one is current after
-     * it, for the next block's vertices before their own and after the list
-     * (the replay puts the context's normal state back after each block). */
-    if (nn > 1 && b->elems == NULL)
-    {
-        GLfloat v[4];
-
-        v[0] = b->norms[nn - 1].x; v[1] = b->norms[nn - 1].y;
-        v[2] = b->norms[nn - 1].z; v[3] = 0.0f;
-        (void)dl_RecordOp(context, DL_OP_NORMAL, v, 0, 0);
-    }
+    if (rec_norm)
+        (void)dl_RecordOp(context, DL_OP_NORMAL, last_norm, 0, 0);
     return (s_mode == GL_COMPILE) ? GL_TRUE : GL_FALSE;
 }
 
