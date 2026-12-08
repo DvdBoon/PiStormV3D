@@ -346,7 +346,8 @@ void dl_SwapContext(GLcontext from, GLcontext to)
     }
     /* Recording follows the list being compiled: the context switched to may
      * be compiling one, or not, whatever the one before was doing. A list's
-     * replay never spans a switch (glCallList holds the shell's lock). */
+     * replay never spans a switch: glCallList holds the shell's lock, or with
+     * one context alive is waited for by whoever takes it to switch. */
     dl_SetRecord();
 }
 
