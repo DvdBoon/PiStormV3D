@@ -581,8 +581,9 @@ mgl.lib/MGLCreateContextFromBitMap
 		two libraries fighting over one window.
 		
 		INPUTS
-		bitmap - a bitmap with FOUR BYTES PER PIXEL that LockBitMapTags
-		can lock. The size of the drawable is taken from the bitmap.
+		bitmap - a bitmap with FOUR BYTES PER PIXEL, or an R5G6B5PC one, that
+		LockBitMapTags can lock. The size of the drawable is taken from the
+		bitmap.
 		AllocBitMap(w, h, 32, BMF_MINPLANES|BMF_DISPLAYABLE, friend) is
 		what the driver allocates for itself and is what to pass.
 		
@@ -594,10 +595,17 @@ mgl.lib/MGLCreateContextFromBitMap
 		expects it.
 		
 		The bytes-per-pixel requirement is checked off the lock's
-		bytes-per-row, NOT off GetBitMapAttr(BMA_DEPTH): a truecolour
-		bitmap reports depth 24 on CGX because alpha is not depth. A
-		16-bit bitmap is refused rather than rendered as garbage, since
-		V3D writes RGBA8 and this driver has no format-conversion step.
+		bytes-per-row, NOT off GetBitMapAttr(BMA_DEPTH): a truecolour bitmap
+		reports depth 24 on CGX because alpha is not depth.
+		
+		A 16-BIT R5G6B5PC BITMAP, Picasso96's usual 16-bit format, is written
+		through V3D's BGR565 store, dithered like the 32-bit one; the driver's
+		own scratch buffer stays RGBA8. The bitmap has no alpha: while no
+		framebuffer object is bound, GL_RED_BITS, GL_GREEN_BITS, GL_BLUE_BITS
+		and GL_ALPHA_BITS answer 5, 6, 5 and 0 and blending reads destination
+		alpha as 1. MGLLockBack is refused on such a context. Every other
+		16-bit layout, B5G6R5PC and big-endian R5G6B5 included, is refused:
+		the store cannot write them.
 		
 		THE BYTE ORDER FOLLOWS THE BITMAP'S PIXEL FORMAT. A PIXFMT_BGRA32
 		bitmap is written B,G,R,A and a PIXFMT_RGBA32 one R,G,B,A, and
@@ -1116,8 +1124,8 @@ mgl.lib/MGLLockBack
 		What this call takes is the cybergraphics.library bitmap lock that
 		makes base_address valid, and nothing more.
 		
-		depth is always 32 and pixel_format always 0, meaning RGBA8: V3D
-		has one fixed format and nothing to negotiate.
+		depth is 32 and pixel_format 0, meaning RGBA8, on every lock it
+		grants.
 		
 		ANY FRAME IN FLIGHT IS COLLECTED FIRST, so the GPU is not writing
 		the buffer the caller is about to read or write.
@@ -1134,6 +1142,9 @@ mgl.lib/MGLLockBack
 		It is refused for a fullscreen double-buffered context for a
 		second, independent reason: after the flip the address names the
 		buffer now on display, so writing through it would be visible.
+		
+		It is refused for a context on a 16-bit R5G6B5PC bitmap, whose layout
+		info cannot describe; that refusal reports depth 16.
 		
 		demos/smtest.c is the worked example. It checks the return and
 		prints "Unable to lock back buffer" on the refusal.
