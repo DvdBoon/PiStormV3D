@@ -750,6 +750,9 @@ static int mgl_QueryState(GLcontext context, GLenum pname, GLfloat *v)
 			v[0] = (GLfloat)MGL_MAX_TEXTURE_SIZE;
 			return 1;
 		case GL_MAX_TEXTURE_UNITS_ARB: v[0] = (GLfloat)MAX_TEXUNIT; return 1;
+		/* GL_EXT_texture_filter_anisotropic: the sampler's own top step,
+		 * 16x (v3d_texture_emit_state). */
+		case GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT: v[0] = 16.0f; return 1;
 		case GL_MAX_RENDERBUFFER_SIZE_EXT: v[0] = (GLfloat)MGL_MAX_TEXTURE_SIZE;        return 1;
 		case GL_MAX_COLOR_ATTACHMENTS_EXT: v[0] = 1.0f;                                 return 1;
 		case GL_FRAMEBUFFER_BINDING_EXT:   v[0] = (GLfloat)context->FramebufferBinding;  return 1;
@@ -908,7 +911,7 @@ const GLubyte * GLGetString(GLcontext context, GLenum name)
 			 * (multitexture, with and without fog). Clients look for the
 			 * name before they use GL_ADD at all (Zod drew its hit flash
 			 * plain on PiStorm3D for want of it). */
-			return (const GLubyte*)"GL_MGL_ARB_multitexture GL_EXT_compiled_vertex_array GL_MGL_packed_pixels GL_EXT_color_table GL_EXT_paletted_texture GL_EXT_shared_texture_palette GL_ARB_vertex_buffer_object GL_EXT_framebuffer_object GL_EXT_texture_env_add GL_SGIS_texture_edge_clamp GL_EXT_texture_edge_clamp GL_EXT_bgra GL_EXT_rescale_normal GL_SGIS_texture_lod GL_EXT_separate_specular_color GL_ARB_texture_border_clamp";
+			return (const GLubyte*)"GL_MGL_ARB_multitexture GL_EXT_compiled_vertex_array GL_MGL_packed_pixels GL_EXT_color_table GL_EXT_paletted_texture GL_EXT_shared_texture_palette GL_ARB_vertex_buffer_object GL_EXT_framebuffer_object GL_EXT_texture_env_add GL_SGIS_texture_edge_clamp GL_EXT_texture_edge_clamp GL_EXT_bgra GL_EXT_rescale_normal GL_SGIS_texture_lod GL_EXT_separate_specular_color GL_ARB_texture_border_clamp GL_EXT_texture_filter_anisotropic";
 
 		/*
 		 * GL says an unrecognised name is GL_INVALID_ENUM and the return is 0.

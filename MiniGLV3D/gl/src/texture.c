@@ -892,6 +892,16 @@ static void tex_SetLod(GLcontext context, GLenum pname, GLint lod)
 	tex->lod_key = V3D_TEX_LOD_KEY(tex);
 }
 
+/* GL_EXT_texture_filter_anisotropic on the bound texture (see
+ * V3DTexture.max_aniso); `aniso` is 1 or more. */
+static void tex_SetAnisotropy(GLcontext context, GLint aniso)
+{
+	V3DTexture *tex = tex_Bound(context);
+
+	if (!tex) return;
+	tex->max_aniso = (v3d_u8)((aniso > 16) ? 16 : aniso);
+}
+
 /* Out of line: GLTexParameterfv and GLTexParameteriv below call it, and
  * -finline-functions would give each a copy. */
 __attribute__((noinline)) void GLTexParameteri(GLcontext context, GLenum target, GLenum pname, GLint param)
@@ -939,6 +949,15 @@ __attribute__((noinline)) void GLTexParameteri(GLcontext context, GLenum target,
 			tex_SetLod(context, pname, param);
 			break;
 
+		/* GL_EXT_texture_filter_anisotropic. Below 1 is GL_INVALID_VALUE;
+		 * above the 16 GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT answers is 16. */
+		case GL_TEXTURE_MAX_ANISOTROPY_EXT:
+			if (param < 1)
+				GLFlagError(context, 1, GL_INVALID_VALUE);
+			else
+				tex_SetAnisotropy(context, param);
+			break;
+
 		/* GL_TEXTURE_BORDER_COLOR is four values: GLTexParameterfv and
 		 * GLTexParameteriv take it, and here it is GL_INVALID_ENUM, as GL
 		 * has it for the one-value forms. */
@@ -975,9 +994,11 @@ static __attribute__((noinline)) void tex_SetBorder(GLcontext context, const GLf
 
 /*
  * glTexParameterfv. GL_TEXTURE_BORDER_COLOR takes all four values; every
- * other name takes the first, as glTexParameterf would: through
- * GLTexParameteri, a value no GLint holds being no name it takes
- * (GL_INVALID_ENUM, the library's glTexParameterf's rule).
+ * other name takes the first, as glTexParameterf would: the maximum
+ * anisotropy checked as the float it is, so 0.5 is GL_INVALID_VALUE and not
+ * a 0 that happens to be refused too, and the rest through GLTexParameteri,
+ * a value no GLint holds being no name it takes (GL_INVALID_ENUM, the
+ * library's glTexParameterf's rule).
  */
 void GLTexParameterfv(GLcontext context, GLenum target, GLenum pname, const GLfloat *params)
 {
@@ -990,7 +1011,17 @@ void GLTexParameterfv(GLcontext context, GLenum target, GLenum pname, const GLfl
 	}
 
 	v = params[0];
-	if (!(v >= -2147483648.0f && v < 2147483648.0f))
+	if (pname == GL_TEXTURE_MAX_ANISOTROPY_EXT)
+	{
+		if (!(v >= 1.0f))
+		{
+			GLFlagError(context, 1, GL_INVALID_VALUE);
+			return;
+		}
+		if (v > 16.0f)
+			v = 16.0f;
+	}
+	else if (!(v >= -2147483648.0f && v < 2147483648.0f))
 	{
 		GLFlagError(context, 1, GL_INVALID_ENUM);
 		return;
@@ -1085,6 +1116,9 @@ static int tex_QueryWhole(const V3DTexture *tex, GLenum pname, GLint *v)
 			return 1;
 		case GL_TEXTURE_WRAP_S: *v = tex_V3DWrap2GL(tex->wrap_s, tex->wrap_clamp_gl & 1); return 1;
 		case GL_TEXTURE_WRAP_T: *v = tex_V3DWrap2GL(tex->wrap_t, tex->wrap_clamp_gl & 2); return 1;
+		case GL_TEXTURE_MAX_ANISOTROPY_EXT:
+			*v = (tex->max_aniso > 1) ? (GLint)tex->max_aniso : 1;
+			return 1;
 		case GL_TEXTURE_BASE_LEVEL: *v = (GLint)tex->base_level; return 1;
 		case GL_TEXTURE_MAX_LEVEL:
 			*v = (tex->max_level_gl == 255) ? 1000 : (GLint)tex->max_level_gl;
@@ -1253,6 +1287,7 @@ static void tex_SetDefaults(V3DTexture *tex)
 	tex->min_lod            = -128;     /* GL_TEXTURE_MIN_LOD -1000 */
 	tex->max_lod            = 127;      /* GL_TEXTURE_MAX_LOD 1000 */
 	tex->lod_key            = V3D_TEX_LOD_KEY(tex);
+	tex->max_aniso          = 1;        /* GL_TEXTURE_MAX_ANISOTROPY_EXT 1, off */
 	/* GL_TEXTURE_BORDER_COLOR (0,0,0,0): the memset's zeros. */
 	tex->border_key         = V3D_TEX_BORDER_KEY(tex);
 }
@@ -2027,7 +2062,7 @@ void GLTexImage2DNoMIP(GLcontext context, GLenum gltarget, GLint level, GLint in
 	v3d_u8 save_min, save_mag, save_mipnear, save_wraps, save_wrapt, save_env;
 	v3d_u8 save_base, save_maxlevel;
 	signed char save_minlod, save_maxlod;
-	v3d_u8 save_border[4], save_clampgl;
+	v3d_u8 save_border[4], save_aniso, save_clampgl;
 
 	if(context->ActiveTexture)
 		current = context->VirtualBinding;
@@ -2223,6 +2258,7 @@ void GLTexImage2DNoMIP(GLcontext context, GLenum gltarget, GLint level, GLint in
 		save_border[1] = tex->border_g;
 		save_border[2] = tex->border_b;
 		save_border[3] = tex->border_a;
+		save_aniso   = tex->max_aniso;
 		save_clampgl = tex->wrap_clamp_gl;
 
 		if (v3d_texture_alloc(&context->device, tex, (v3d_u16)width, (v3d_u16)height) < 0)
@@ -2274,6 +2310,7 @@ void GLTexImage2DNoMIP(GLcontext context, GLenum gltarget, GLint level, GLint in
 		tex->border_b           = save_border[2];
 		tex->border_a           = save_border[3];
 		tex->border_key         = V3D_TEX_BORDER_KEY(tex);
+		tex->max_aniso          = save_aniso;
 		tex->wrap_clamp_gl      = save_clampgl;
 
 		context->textureObjects[current] = tex;

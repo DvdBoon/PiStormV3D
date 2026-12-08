@@ -286,6 +286,13 @@ typedef struct V3DTexture {
      * reallocation like the filters. Appended last. */
     v3d_u8  wrap_clamp_gl;
     v3d_u32 border_key;
+
+    /* GL_EXT_texture_filter_anisotropic: GL_TEXTURE_MAX_ANISOTROPY_EXT in
+     * whole steps, 1 to 16 (glTexParameterf reaches glTexParameteri as an
+     * integer); 0 and 1 are off, GL's default. The sampler takes 2x, 4x, 8x
+     * or 16x (v3d_texture_emit_state). Set and carried as the two above.
+     * Appended last. */
+    v3d_u8  max_aniso;
 } V3DTexture;
 
 #define V3D_TEX_BORDER_KEY(t) (((v3d_u32)(t)->border_r << 24) | ((v3d_u32)(t)->border_g << 16) | \

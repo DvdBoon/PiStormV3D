@@ -517,13 +517,18 @@ typedef unsigned int    GLenum;
 /* GL_ARB_texture_border_clamp (GL 1.3's GL_CLAMP_TO_BORDER), a wrap mode that
  * samples the texture's border colour outside [0,1], and GL_TEXTURE_BORDER_COLOR,
  * that colour: four values, (0,0,0,0) until set, so GLTexParameterfv and
- * GLTexParameteriv set it and glTexParameteri refuses it (texture.c).
+ * GLTexParameteriv set it and glTexParameteri refuses it. GL_EXT_texture_
+ * filter_anisotropic: a texture's GL_TEXTURE_MAX_ANISOTROPY_EXT, 1 (off) to
+ * the 16 that GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT answers (texture.c,
+ * others.c).
  *
  * APPENDED, per the rule above, and every one carries its REAL OpenGL value. */
 #define GL_TEXTURE_BORDER_COLOR          0x1004
 #define GL_CLAMP_TO_BORDER               0x812D
 #define GL_CLAMP_TO_BORDER_ARB           0x812D
 #define GL_CLAMP_TO_BORDER_SGIS          0x812D
+#define GL_TEXTURE_MAX_ANISOTROPY_EXT    0x84FE
+#define GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT 0x84FF
 
 /* OpenGL's own values. These are a MASK, so a program that passes
  * GL's 0x4000 while the driver tests 0x1 gets a glClear that silently

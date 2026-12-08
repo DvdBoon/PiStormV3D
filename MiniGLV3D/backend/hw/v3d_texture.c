@@ -1216,10 +1216,9 @@ void v3d_texture_emit_state(V3DDevice* device, V3DContext* context, V3DTexture* 
     *outTextureSamplerStateAddress = (ULONG)ss;
 
     /* Same as v3d_texture_shader_state above -- this struct has its own
-     * set of never-explicitly-assigned bitfields (srgb_disable,
-     * anisotropy_enable, fixed_bias, maximum_anisotropy, wrap_i_border,
-     * wrap_r, and more further down), and the border colour fields are
-     * assigned only when a texture asks for them.
+     * set of never-explicitly-assigned bitfields (srgb_disable, fixed_bias,
+     * wrap_i_border, wrap_r, and more further down), and the anisotropy and
+     * border colour fields are assigned only when a texture asks for them.
      * Zero it up front for the same reason. */
     memset(ss, 0, sizeof(*ss));
 
@@ -1298,6 +1297,19 @@ void v3d_texture_emit_state(V3DDevice* device, V3DContext* context, V3DTexture* 
         ss->max_level_of_detail = V3D_FLOAT_TO_U4_8(1.f / 256.f);
     }
 
+    /* GL_EXT_texture_filter_anisotropic, as MESA's v3dx_state.c sets it:
+     * enabled above 1, capped at the smallest of 2x, 4x, 8x and 16x that
+     * holds the value (3 is 4x, 5 is 8x, 9 is 16x). Nothing else changes, as
+     * in MESA: the filters and the LOD clamps above stand, and the TMU's own
+     * anisotropic filter picks the level and the samples. 1 (or 0, a
+     * reallocated texture's memset) leaves both fields at the memset's 0. */
+    if (tex->max_aniso > 1)
+    {
+        ss->anisotropy_enable = 1;
+        ss->maximum_anisotropy = (tex->max_aniso > 8) ? 3 :
+                                 (tex->max_aniso > 4) ? 2 :
+                                 (tex->max_aniso > 2) ? 1 : 0;
+    }
     if (borderMode != V3D_BORDER_COLOR_0000)
         ss->border_color_mode = borderMode;
 
