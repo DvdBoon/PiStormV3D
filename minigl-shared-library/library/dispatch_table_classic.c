@@ -204,6 +204,238 @@ static void Dispatch_GLGetTexParameterivNone(GLcontext context, GLenum target, G
     GLFlagError(context, 1, GL_INVALID_ENUM);
 }
 
+/* Slots 237-251, GL_ARB_vertex_blend and GL_ARB_matrix_palette: no classic
+ * backend has them (its GL_EXTENSIONS names neither), so they do nothing --
+ * a NULL slot would be a jump to address 0 for a client built against the
+ * 251-slot header. */
+static void ClassicStub_GLWeightbvARB(GLcontext context, GLint size, const GLbyte *weights)
+{
+    (void)context; (void)size; (void)weights;
+}
+
+static void ClassicStub_GLWeightsvARB(GLcontext context, GLint size, const GLshort *weights)
+{
+    (void)context; (void)size; (void)weights;
+}
+
+static void ClassicStub_GLWeightivARB(GLcontext context, GLint size, const GLint *weights)
+{
+    (void)context; (void)size; (void)weights;
+}
+
+static void ClassicStub_GLWeightfvARB(GLcontext context, GLint size, const GLfloat *weights)
+{
+    (void)context; (void)size; (void)weights;
+}
+
+static void ClassicStub_GLWeightdvARB(GLcontext context, GLint size, const GLdouble *weights)
+{
+    (void)context; (void)size; (void)weights;
+}
+
+static void ClassicStub_GLWeightubvARB(GLcontext context, GLint size, const GLubyte *weights)
+{
+    (void)context; (void)size; (void)weights;
+}
+
+static void ClassicStub_GLWeightusvARB(GLcontext context, GLint size, const GLushort *weights)
+{
+    (void)context; (void)size; (void)weights;
+}
+
+static void ClassicStub_GLWeightuivARB(GLcontext context, GLint size, const GLuint *weights)
+{
+    (void)context; (void)size; (void)weights;
+}
+
+static void ClassicStub_GLWeightPointerARB(GLcontext context, GLint size, GLenum type, GLsizei stride, const GLvoid *pointer)
+{
+    (void)context; (void)size; (void)type; (void)stride; (void)pointer;
+}
+
+static void ClassicStub_GLVertexBlendARB(GLcontext context, GLint count)
+{
+    (void)context; (void)count;
+}
+
+static void ClassicStub_GLCurrentPaletteMatrixARB(GLcontext context, GLint index)
+{
+    (void)context; (void)index;
+}
+
+static void ClassicStub_GLMatrixIndexubvARB(GLcontext context, GLint size, const GLubyte *indices)
+{
+    (void)context; (void)size; (void)indices;
+}
+
+static void ClassicStub_GLMatrixIndexusvARB(GLcontext context, GLint size, const GLushort *indices)
+{
+    (void)context; (void)size; (void)indices;
+}
+
+static void ClassicStub_GLMatrixIndexuivARB(GLcontext context, GLint size, const GLuint *indices)
+{
+    (void)context; (void)size; (void)indices;
+}
+
+static void ClassicStub_GLMatrixIndexPointerARB(GLcontext context, GLint size, GLenum type, GLsizei stride, const GLvoid *pointer)
+{
+    (void)context; (void)size; (void)type; (void)stride; (void)pointer;
+}
+
+/* Slots 206-214 and 216-232, buffer and framebuffer objects: no classic
+ * backend has them (its GL_EXTENSIONS names neither), so they answer "none":
+ * no object, nothing mapped, an unsupported framebuffer, name 0 for every
+ * name asked for. A NULL slot would be a jump to address 0 for a client
+ * built against the 31.x header. */
+static void ClassicStub_GLGenBuffers(GLcontext context, GLsizei n, GLuint *buffers)
+{
+    GLsizei i;
+
+    (void)context;
+    for (i = 0; i < n; i++)
+        buffers[i] = 0;
+}
+
+static void ClassicStub_GLDeleteBuffers(GLcontext context, GLsizei n, const GLuint *buffers)
+{
+    (void)context; (void)n; (void)buffers;
+}
+
+static GLboolean ClassicStub_GLIsBuffer(GLcontext context, GLuint buffer)
+{
+    (void)context; (void)buffer;
+    return GL_FALSE;
+}
+
+static void ClassicStub_GLBindBuffer(GLcontext context, GLenum target, GLuint buffer)
+{
+    (void)context; (void)target; (void)buffer;
+}
+
+static void ClassicStub_GLBufferData(GLcontext context, GLenum target, GLsizeiptr size, const GLvoid *data, GLenum usage)
+{
+    (void)context; (void)target; (void)size; (void)data; (void)usage;
+}
+
+static void ClassicStub_GLBufferSubData(GLcontext context, GLenum target, GLintptr offset, GLsizeiptr size, const GLvoid *data)
+{
+    (void)context; (void)target; (void)offset; (void)size; (void)data;
+}
+
+static void ClassicStub_GLGetBufferParameteriv(GLcontext context, GLenum target, GLenum pname, GLint *params)
+{
+    (void)context; (void)target; (void)pname; (void)params;
+}
+
+static GLvoid * ClassicStub_GLMapBuffer(GLcontext context, GLenum target, GLenum access)
+{
+    (void)context; (void)target; (void)access;
+    return NULL;
+}
+
+static GLboolean ClassicStub_GLUnmapBuffer(GLcontext context, GLenum target)
+{
+    (void)context; (void)target;
+    return GL_FALSE;
+}
+
+static GLboolean ClassicStub_GLIsRenderbuffer(GLcontext context, GLuint renderbuffer)
+{
+    (void)context; (void)renderbuffer;
+    return GL_FALSE;
+}
+
+static void ClassicStub_GLBindRenderbuffer(GLcontext context, GLenum target, GLuint renderbuffer)
+{
+    (void)context; (void)target; (void)renderbuffer;
+}
+
+static void ClassicStub_GLDeleteRenderbuffers(GLcontext context, GLsizei n, const GLuint *renderbuffers)
+{
+    (void)context; (void)n; (void)renderbuffers;
+}
+
+static void ClassicStub_GLGenRenderbuffers(GLcontext context, GLsizei n, GLuint *renderbuffers)
+{
+    GLsizei i;
+
+    (void)context;
+    for (i = 0; i < n; i++)
+        renderbuffers[i] = 0;
+}
+
+static void ClassicStub_GLRenderbufferStorage(GLcontext context, GLenum target, GLenum internalformat, GLsizei width, GLsizei height)
+{
+    (void)context; (void)target; (void)internalformat; (void)width; (void)height;
+}
+
+static void ClassicStub_GLGetRenderbufferParameteriv(GLcontext context, GLenum target, GLenum pname, GLint *params)
+{
+    (void)context; (void)target; (void)pname; (void)params;
+}
+
+static GLboolean ClassicStub_GLIsFramebuffer(GLcontext context, GLuint framebuffer)
+{
+    (void)context; (void)framebuffer;
+    return GL_FALSE;
+}
+
+static void ClassicStub_GLBindFramebuffer(GLcontext context, GLenum target, GLuint framebuffer)
+{
+    (void)context; (void)target; (void)framebuffer;
+}
+
+static void ClassicStub_GLDeleteFramebuffers(GLcontext context, GLsizei n, const GLuint *framebuffers)
+{
+    (void)context; (void)n; (void)framebuffers;
+}
+
+static void ClassicStub_GLGenFramebuffers(GLcontext context, GLsizei n, GLuint *framebuffers)
+{
+    GLsizei i;
+
+    (void)context;
+    for (i = 0; i < n; i++)
+        framebuffers[i] = 0;
+}
+
+static GLenum ClassicStub_GLCheckFramebufferStatus(GLcontext context, GLenum target)
+{
+    (void)context; (void)target;
+    return GL_FRAMEBUFFER_UNSUPPORTED_EXT;
+}
+
+static void ClassicStub_GLFramebufferTexture1D(GLcontext context, GLenum target, GLenum attachment, GLenum textarget, GLuint texture, GLint level)
+{
+    (void)context; (void)target; (void)attachment; (void)textarget; (void)texture; (void)level;
+}
+
+static void ClassicStub_GLFramebufferTexture2D(GLcontext context, GLenum target, GLenum attachment, GLenum textarget, GLuint texture, GLint level)
+{
+    (void)context; (void)target; (void)attachment; (void)textarget; (void)texture; (void)level;
+}
+
+static void ClassicStub_GLFramebufferTexture3D(GLcontext context, GLenum target, GLenum attachment, GLenum textarget, GLuint texture, GLint level, GLint zoffset)
+{
+    (void)context; (void)target; (void)attachment; (void)textarget; (void)texture; (void)level; (void)zoffset;
+}
+
+static void ClassicStub_GLFramebufferRenderbuffer(GLcontext context, GLenum target, GLenum attachment, GLenum renderbuffertarget, GLuint renderbuffer)
+{
+    (void)context; (void)target; (void)attachment; (void)renderbuffertarget; (void)renderbuffer;
+}
+
+static void ClassicStub_GLGetFramebufferAttachmentParameteriv(GLcontext context, GLenum target, GLenum attachment, GLenum pname, GLint *params)
+{
+    (void)context; (void)target; (void)attachment; (void)pname; (void)params;
+}
+
+static void ClassicStub_GLGenerateMipmap(GLcontext context, GLenum target)
+{
+    (void)context; (void)target;
+}
+
 const MGLDispatchTable MiniGLDispatchTable = {
     MINIGL_DISPATCH_ABI_VERSION,
     (ULONG)sizeof(MGLDispatchTable),
@@ -433,4 +665,45 @@ const MGLDispatchTable MiniGLDispatchTable = {
     .GLTexParameteriv = Dispatch_GLTexParameterivFirst,
     .GLGetTexParameterfv = Dispatch_GLGetTexParameterfvNone,
     .GLGetTexParameteriv = Dispatch_GLGetTexParameterivNone,
+    .GLWeightbvARB = ClassicStub_GLWeightbvARB,
+    .GLWeightsvARB = ClassicStub_GLWeightsvARB,
+    .GLWeightivARB = ClassicStub_GLWeightivARB,
+    .GLWeightfvARB = ClassicStub_GLWeightfvARB,
+    .GLWeightdvARB = ClassicStub_GLWeightdvARB,
+    .GLWeightubvARB = ClassicStub_GLWeightubvARB,
+    .GLWeightusvARB = ClassicStub_GLWeightusvARB,
+    .GLWeightuivARB = ClassicStub_GLWeightuivARB,
+    .GLWeightPointerARB = ClassicStub_GLWeightPointerARB,
+    .GLVertexBlendARB = ClassicStub_GLVertexBlendARB,
+    .GLCurrentPaletteMatrixARB = ClassicStub_GLCurrentPaletteMatrixARB,
+    .GLMatrixIndexubvARB = ClassicStub_GLMatrixIndexubvARB,
+    .GLMatrixIndexusvARB = ClassicStub_GLMatrixIndexusvARB,
+    .GLMatrixIndexuivARB = ClassicStub_GLMatrixIndexuivARB,
+    .GLMatrixIndexPointerARB = ClassicStub_GLMatrixIndexPointerARB,
+    .GLGenBuffers = ClassicStub_GLGenBuffers,
+    .GLDeleteBuffers = ClassicStub_GLDeleteBuffers,
+    .GLIsBuffer = ClassicStub_GLIsBuffer,
+    .GLBindBuffer = ClassicStub_GLBindBuffer,
+    .GLBufferData = ClassicStub_GLBufferData,
+    .GLBufferSubData = ClassicStub_GLBufferSubData,
+    .GLGetBufferParameteriv = ClassicStub_GLGetBufferParameteriv,
+    .GLMapBuffer = ClassicStub_GLMapBuffer,
+    .GLUnmapBuffer = ClassicStub_GLUnmapBuffer,
+    .GLIsRenderbuffer = ClassicStub_GLIsRenderbuffer,
+    .GLBindRenderbuffer = ClassicStub_GLBindRenderbuffer,
+    .GLDeleteRenderbuffers = ClassicStub_GLDeleteRenderbuffers,
+    .GLGenRenderbuffers = ClassicStub_GLGenRenderbuffers,
+    .GLRenderbufferStorage = ClassicStub_GLRenderbufferStorage,
+    .GLGetRenderbufferParameteriv = ClassicStub_GLGetRenderbufferParameteriv,
+    .GLIsFramebuffer = ClassicStub_GLIsFramebuffer,
+    .GLBindFramebuffer = ClassicStub_GLBindFramebuffer,
+    .GLDeleteFramebuffers = ClassicStub_GLDeleteFramebuffers,
+    .GLGenFramebuffers = ClassicStub_GLGenFramebuffers,
+    .GLCheckFramebufferStatus = ClassicStub_GLCheckFramebufferStatus,
+    .GLFramebufferTexture1D = ClassicStub_GLFramebufferTexture1D,
+    .GLFramebufferTexture2D = ClassicStub_GLFramebufferTexture2D,
+    .GLFramebufferTexture3D = ClassicStub_GLFramebufferTexture3D,
+    .GLFramebufferRenderbuffer = ClassicStub_GLFramebufferRenderbuffer,
+    .GLGetFramebufferAttachmentParameteriv = ClassicStub_GLGetFramebufferAttachmentParameteriv,
+    .GLGenerateMipmap = ClassicStub_GLGenerateMipmap,
 };
