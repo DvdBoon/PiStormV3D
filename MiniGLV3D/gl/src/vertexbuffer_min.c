@@ -69,6 +69,17 @@ extern void d_DrawTriangleStrip(GLcontext context);
 extern void d_DrawQuads(GLcontext context);
 extern void d_DrawQuadStrip(GLcontext context);
 
+/* Display lists (dlist.c): while one is compiled, a glColor or glNormal
+ * outside a block records itself; GL_TRUE means GL_COMPILE, not executed. */
+extern int       g_mglv3d_dl_record;
+extern GLboolean dl_RecordColour(GLcontext context, GLfloat r, GLfloat g, GLfloat b, GLfloat a);
+extern GLboolean dl_RecordNormal(GLcontext context, GLfloat x, GLfloat y, GLfloat z);
+
+/* The vertex count of the block being built at its first glColor (set when
+ * UpdateCurrentColor goes from FALSE to TRUE inside a block): dl_CaptureBatch's
+ * first_own, the vertices that take the colour current at a list's execution. */
+int g_mglv3d_first_colour_vertex = 0;
+
 void GLBegin(GLcontext context, GLenum mode)
 {
 	context->CurrentTexQValid = GL_FALSE;
@@ -425,7 +436,7 @@ static inline GLfloat vb_ClampUnit(GLfloat v)
 	return v;
 }
 
-static inline void SetCurrentColor(GLcontext context, GLfloat red, GLfloat green, GLfloat blue, GLfloat alpha)
+static inline void SetCurrentColorBody(GLcontext context, GLfloat red, GLfloat green, GLfloat blue, GLfloat alpha)
 {
 	red   = vb_ClampUnit(red);
 	green = vb_ClampUnit(green);
@@ -443,6 +454,35 @@ static inline void SetCurrentColor(GLcontext context, GLfloat red, GLfloat green
 		| ((v3d_u32)(blue  * 255.0f) << 16)
 		| ((v3d_u32)(green * 255.0f) << 8)
 		|  (v3d_u32)(red   * 255.0f);
+}
+
+/* A glColor while a list is compiled: outside a block it is recorded (and
+ * under GL_COMPILE not run); inside one the first glColor marks where the
+ * block's own colours begin (dl_CaptureBatch's first_own). Out of line and
+ * doing the whole call, so SetCurrentColor returns straight after it: no
+ * value has to live across a call there, and every other glColor keeps the
+ * registers it had before lists recorded anything (GLBench state.color). */
+static __attribute__((noinline)) void SetCurrentColorListed(GLcontext context, GLfloat red, GLfloat green,
+                                                            GLfloat blue, GLfloat alpha)
+{
+	if (context->CurrentPrimitive == GL_BASE)
+	{
+		if (dl_RecordColour(context, red, green, blue, alpha))
+			return;
+	}
+	else if (!context->UpdateCurrentColor)
+		g_mglv3d_first_colour_vertex = (int)context->VertexBufferPointer;
+	SetCurrentColorBody(context, red, green, blue, alpha);
+}
+
+static inline void SetCurrentColor(GLcontext context, GLfloat red, GLfloat green, GLfloat blue, GLfloat alpha)
+{
+	if (g_mglv3d_dl_record)
+	{
+		SetCurrentColorListed(context, red, green, blue, alpha);
+		return;
+	}
+	SetCurrentColorBody(context, red, green, blue, alpha);
 }
 
 void GLColor4f(GLcontext context, GLfloat red, GLfloat green, GLfloat blue, GLfloat alpha)
@@ -540,6 +580,8 @@ void GLNormal3f(GLcontext context, GLfloat x, GLfloat y, GLfloat z)
 
 	if (context->CurrentPrimitive == GL_BASE)
 	{
+		if (g_mglv3d_dl_record && dl_RecordNormal(context, x, y, z))
+			return;
 		context->NormalBufferPointer = 1;
 		context->NormalBuffer[1].x = x;
 		context->NormalBuffer[1].y = y;
