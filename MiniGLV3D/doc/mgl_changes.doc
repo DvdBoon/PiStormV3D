@@ -22,7 +22,7 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
-	1.26 (20261208) - 13 AREAS, one revision for the day.
+	1.26 (20261208) - 14 AREAS, one revision for the day.
 	
 	                  MULTITEXTURE TAKES THE PRIMARY COLOUR, AND THE GL_GREATER ALPHA TEST. With
 	                  GL_MODULATE on both units and no fog a multitextured draw is now colour x texel0 x
@@ -108,6 +108,12 @@ mgl.lib/--changelog--
 	                  so it came out skewed column by column. Uploads, rendering into such a texture
 	                  through a framebuffer object and glReadPixels from one now all use the padded
 	                  height.
+	
+	                  A BITMAP CONTEXT'S BITMAP HOLDS THE NEW FRAME WHEN mglSwitchDisplay RETURNS. The
+	                  switch now does a CachePostDMA over the bitmap after the render, so the CPU no
+	                  longer reads the previous frame in the bitmap's first cache lines. One call a
+	                  frame, for a context made by mglCreateContextFromBitMap only; windows and
+	                  fullscreen are unchanged.
 	
 	1.25 (20261207) - 17 AREAS, one revision for the day.
 	

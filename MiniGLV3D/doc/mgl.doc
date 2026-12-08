@@ -1755,9 +1755,11 @@ mgl.lib/MGLSwitchDisplay
 		that grew after the create is left alone. A GimmeZeroZero window
 		gets the picture at its inner (0,0).
 		
-		For a context created from a bitmap it finishes the frame and
-		returns. NOTHING IS BLITTED -- the host presents. That is the
-		point of that entry point.
+		For a context created from a bitmap it finishes the frame and returns.
+		NOTHING IS BLITTED -- the host presents. That is the point of that
+		entry point. When it returns the bitmap holds the frame as the CPU
+		reads it: the render's cache lines are invalidated (CachePostDMA over
+		the bitmap) first, one call a frame.
 		
 		Fullscreen double buffering waits for the render, releases the
 		lock and calls ChangeScreenBuffer once, which on this RTG stack
