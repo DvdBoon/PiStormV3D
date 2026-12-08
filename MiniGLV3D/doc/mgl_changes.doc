@@ -22,7 +22,7 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
-	1.26 (20261208) - 15 AREAS, one revision for the day.
+	1.26 (20261208) - 16 AREAS, one revision for the day.
 	
 	                  MULTITEXTURE TAKES THE PRIMARY COLOUR, AND THE GL_GREATER ALPHA TEST. With
 	                  GL_MODULATE on both units and no fog a multitextured draw is now colour x texel0 x
@@ -123,6 +123,13 @@ mgl.lib/--changelog--
 	                  GL_TEXTURE_MIN_LOD and GL_TEXTURE_MAX_LOD, the LODs in whole levels. glLightModel
 	                  takes GL_LIGHT_MODEL_COLOR_CONTROL: GL_SEPARATE_SPECULAR_COLOR adds the specular
 	                  after the texture for a textured GL_MODULATE draw lit by one light.
+	
+	                  A DISPLAY LIST RECORDS glColor, glNormal3f, glBindTexture AND glCallList. Made
+	                  outside a block while a list is compiled, they are recorded and replayed in order,
+	                  and GL_COMPILE leaves the current colour, normal and texture bindings as they were.
+	                  A block keeps the colours and normals it set itself; its vertices before them take
+	                  the ones current at execution, and its last ones are current after it. A list may
+	                  call lists, up to 64 deep.
 	
 	1.25 (20261207) - 17 AREAS, one revision for the day.
 	

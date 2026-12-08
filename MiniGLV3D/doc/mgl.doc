@@ -347,8 +347,9 @@ mgl.lib/--info--
 	  - Selection and feedback: glRenderMode, glSelectBuffer, glFeedbackBuffer.
 	  - Pixel and bitmap drawing: glDrawPixels, glCopyPixels, glBitmap,
 	    glRasterPos, glPixelZoom, glPixelTransfer, glPixelMap.
-	  - Display-list state capture. A list records GEOMETRY only -- see
-	    glNewList.
+	  - Display-list capture of state beyond glColor, glNormal3f and
+	    glBindTexture. A list records geometry, those three and glCallList
+	    -- see glNewList.
 	  - The `i`, `s`, `d` and `b` spellings of most calls, where a provided
 	    spelling is usually a macro onto the float form and an absent one
 	    simply does not exist. glTexCoord and glVertex are the exception:
@@ -5788,28 +5789,32 @@ mgl.lib/glCallList
 		list - display list name
 		
 		NOTES
-		A LIST IS A CAPTURED VERTEX BATCH, NOT A COMMAND STREAM. Only
-		glBegin/glEnd geometry was recorded. Any other GL call made between
-		glNewList and glEndList executed immediately and is NOT replayed, so a
-		list whose effect depends on a glBindTexture, glColor or glMatrixMode
-		inside it will not reproduce that on replay. Real GL records most of
-		those calls.
+		A LIST IS CAPTURED VERTEX BATCHES AND A FEW STATE CALLS, NOT A FULL
+		COMMAND STREAM: its blocks, and the glColor, glNormal3f, glBindTexture
+		and glCallList calls made outside them, replay in order. Any other
+		call made between glNewList and glEndList executed immediately and is
+		NOT replayed, so a list whose effect depends on a glMatrixMode or
+		glEnable inside it will not reproduce that; see glNewList.
 		
 		An undefined or zero name is silently ignored, which is what GL says.
 		
-		COLOUR. A captured block whose vertex colours were all identical is
-		treated as having said nothing about colour, and replay re-latches the
-		colour current at that moment into it. A block with genuinely varying
-		per-vertex colours replays its captured colours. This matches GL,
-		where a vertex that set no colour of its own takes the colour current
-		at execution time.
+		COLOUR AND NORMALS, as GL 1.1 5.4 has them: a vertex that set no
+		colour of its own takes the colour current at execution. A block with
+		no glColor inside it takes the current colour throughout; one with its
+		own keeps them, and its vertices before its first glColor take the
+		current one. Its last colour is current after it. Normals the same
+		way: the vertices before a block's first glNormal take the normal
+		current at execution, and its last normal is current after it.
 		
 		glCallLists and glListBase do not exist. There is no way to call a
 		list by offset from a base, and no way to call several names in one
 		call.
 		
-		A nested glCallList made while a list is being compiled executes
-		immediately and is not captured into the enclosing list.
+		A glCallList made while a list is being compiled is recorded into it
+		by name, so the list called is the one that name holds at execution;
+		under GL_COMPILE it is not run, under GL_COMPILE_AND_EXECUTE it is.
+		Calls nest 64 deep (GL_MAX_LIST_NESTING is 64); a call past that is
+		ignored.
 		
 		SEEALSO
 		glNewList(), glEndList(), glGenLists(), glIsList(), glDeleteLists()
@@ -7375,10 +7380,20 @@ mgl.lib/glNewList
 		mode - GL_COMPILE or GL_COMPILE_AND_EXECUTE
 		
 		NOTES
-		ONLY glBegin/glEnd GEOMETRY IS RECORDED. Every other GL call between
-		here and glEndList EXECUTES IMMEDIATELY and is not replayed. Real GL
-		records most of them. A list that expects to set its own texture,
-		colour or matrix will not do so on replay.
+		WHAT IS RECORDED: glBegin/glEnd geometry, and, outside a block,
+		glColor, glNormal3f, glBindTexture and glCallList, replayed in the
+		order they were made. Every other GL call between here and glEndList
+		EXECUTES IMMEDIATELY and is not replayed -- glEnable, the matrix
+		calls, glMaterial, a glTexCoord outside a block; real GL records most
+		of them. A block without a glTexCoord of its own keeps the coordinate
+		current when it was compiled.
+		
+		UNDER GL_COMPILE the recorded calls are not run, and glEndList puts
+		back the colour, the normal and both units' texture bindings found at
+		glNewList. A glBindTexture runs as well, though, so the glTexImage2D
+		and glTexParameter calls of the list, which are not recorded, reach
+		the texture it names; on replay it binds on the unit that was active
+		when it was compiled.
 		
 		GL_COMPILE_AND_EXECUTE is supported: each block is captured and also
 		drawn as it is reached.
