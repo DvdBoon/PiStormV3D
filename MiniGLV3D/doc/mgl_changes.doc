@@ -22,7 +22,7 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
-	1.26 (20261208) - 2 AREAS, one revision for the day.
+	1.26 (20261208) - 3 AREAS, one revision for the day.
 	
 	                  MULTITEXTURE TAKES THE PRIMARY COLOUR, AND THE GL_GREATER ALPHA TEST. With
 	                  GL_MODULATE on both units and no fog a multitextured draw is now colour x texel0 x
@@ -37,6 +37,12 @@ mgl.lib/--changelog--
 	                  now takes GL_N3F_V3F, GL_C4F_N3F_V3F, GL_T2F_N3F_V3F and GL_T2F_C4F_N3F_V3F,
 	                  setting the normal array. glGenLists records GL_OUT_OF_MEMORY when it returns 0 for
 	                  a range it cannot hold.
+	
+	                  BINNER SPILL: A FRAME THAT CANNOT HAVE MORE TILE MEMORY IS DROPPED, THE GPU KEEPS
+	                  RUNNING. A spill block is refused when its allocation fails or less than 8 MB of
+	                  free memory would be left; the binning job is now finished on a spare block and the
+	                  frame dropped, and the next frame draws. The binner no longer stays waiting for
+	                  memory, with every later frame timing out until the Pi is power-cycled.
 	
 	1.25 (20261207) - 17 AREAS, one revision for the day.
 	
