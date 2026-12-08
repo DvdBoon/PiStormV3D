@@ -7446,13 +7446,24 @@ static const char* g_fragment_shader_multitexture_add_fog_assembly[] = {
     "nop ; fmul rf10, rf3.h, rf18.h",
     "fmin rf7, rf7, rf20 ; nop",
     "fmin rf8, rf8, rf20 ; nop",
+    /* EYE DISTANCE for the fog: rf1 = U0*W + U1*Z + U2 (three uniforms ahead of
+     * A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
+     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+    "nop ; nop ; ldunif",                  // U0
+    "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
+    "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
+    "fadd rf1, rf1, r0 ; nop",
+    "fadd rf1, rf1, r5 ; nop",             // the eye distance
+    "fsub r0, r0, r0 ; nop",              // 0 (it holds U1*Z, finite)
+    "fsub r0, r0, rf1 ; nop",
+    "fmax rf1, rf1, r0 ; nop",             // |c|: GL's distance, as Mesa's EYE_PLANE_ABSOLUTE
     "fmin rf9, rf9, rf20 ; nop ; ldunifrf.rf11",
     "nop ; nop ; ldunifrf.rf12",             // B
-    "nop ; fmul rf12, rf12, rf0",
+    "nop ; fmul rf12, rf12, rf1",
     "fadd rf11, rf11, rf12 ; nop ; ldunifrf.rf12",             // linear factor
-    "nop ; fmul rf12, rf12, rf0 ; ldunifrf.rf13",
-    "nop ; fmul rf13, rf13, rf0",
-    "nop ; fmul rf13, rf13, rf0",
+    "nop ; fmul rf12, rf12, rf1 ; ldunifrf.rf13",
+    "nop ; fmul rf13, rf13, rf1",
+    "nop ; fmul rf13, rf13, rf1",
     "fadd rf12, rf12, rf13 ; nop",             // C*c + D*c*c
     "or exp, rf12, rf12 ; nop",               // SFU: r4 = 2^x
     "nop ; nop",                            // SFU latency
