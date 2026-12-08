@@ -2371,11 +2371,7 @@ static GLubyte tex_WideToByte(const GLubyte *p, GLenum type, GLboolean swap)
 		case GL_UNSIGNED_SHORT: f = (GLfloat)*(const GLushort *)p / 65535.0f;                  break;
 		default:                f = (GLfloat)((double)*(const GLuint *)p / 4294967295.0);      break;
 	}
-	if (!(f > 0.0f))          /* also NaN */
-		return 0;
-	if (f >= 1.0f)
-		return 255;
-	return (GLubyte)(f * 255.0f + 0.5f);
+	return tex_UnitToByte(f);
 }
 
 /* The client's texels as tightly packed bytes (tex_Alloc'd), or NULL. */
