@@ -774,16 +774,29 @@ static v3d_u32 v3d_texture_tiling_h(const V3DTexture* tex, v3d_u8 level, v3d_u32
  * height the tiler addresses with is the layout's, though
  * (v3d_texture_tiling_h): the box is the data, the height is where it goes.
  */
+static void v3d_texture_upload_at(V3DDevice* device, V3DTexture* tex, v3d_u8 face, v3d_u8 level,
+                                  const void* src, v3d_u32 srcStride);
+
 void v3d_texture_upload_rgba8_level(V3DDevice* device, V3DTexture* tex, v3d_u8 level,
                                      const void* src, v3d_u32 srcStride)
 {
-    v3d_texture_upload_rgba8_face(device, tex, 0, level, src, srcStride);
+    v3d_texture_upload_at(device, tex, 0, level, src, srcStride);
+}
+
+/* A cube map's face only: nothing is written into a texture that is not one
+ * (texture.c refuses the target, GL_INVALID_OPERATION, before it gets here). */
+void v3d_texture_upload_rgba8_face(V3DDevice* device, V3DTexture* tex, v3d_u8 face, v3d_u8 level,
+                                   const void* src, v3d_u32 srcStride)
+{
+    if (!tex->cube || face >= 6)
+        return;
+    v3d_texture_upload_at(device, tex, face, level, src, srcStride);
 }
 
 /* The one upload implementation: a 2D texture is face 0. A cube map's face f
  * is a whole mip tree at f * cube_stride (V3DTexture.cube). */
-void v3d_texture_upload_rgba8_face(V3DDevice* device, V3DTexture* tex, v3d_u8 face, v3d_u8 level,
-                                   const void* src, v3d_u32 srcStride)
+static void v3d_texture_upload_at(V3DDevice* device, V3DTexture* tex, v3d_u8 face, v3d_u8 level,
+                                  const void* src, v3d_u32 srcStride)
 {
     struct ExecBase* const SysBase = device->sysbase;
     char* tiledData;
@@ -793,8 +806,6 @@ void v3d_texture_upload_rgba8_face(V3DDevice* device, V3DTexture* tex, v3d_u8 fa
     ULONG len;
 
     if (level >= tex->num_levels) return;
-
-    if (face >= 6 || (face > 0 && !tex->cube)) return;
 
     level_w = v3d_minify((v3d_u32)tex->width, (v3d_u32)level);
     level_h = v3d_minify((v3d_u32)tex->height, (v3d_u32)level);
@@ -841,17 +852,30 @@ void v3d_texture_upload_rgba8(V3DDevice* device, V3DTexture* tex, const void* sr
     v3d_texture_upload_rgba8_level(device, tex, 0, src, srcStride);
 }
 
+static void v3d_texture_upload_box_at(V3DDevice* device, V3DTexture* tex, v3d_u8 face, v3d_u8 level,
+                                      const void* src, v3d_u32 srcStride,
+                                      int xoffset, int yoffset, int width, int height);
+
 void v3d_texture_upload_rgba8_subimage(V3DDevice* device, V3DTexture* tex, v3d_u8 level,
                                         const void* src, v3d_u32 srcStride,
                                         int xoffset, int yoffset, int width, int height)
 {
-    v3d_texture_upload_rgba8_face_subimage(device, tex, 0, level, src, srcStride,
-                                           xoffset, yoffset, width, height);
+    v3d_texture_upload_box_at(device, tex, 0, level, src, srcStride, xoffset, yoffset, width, height);
 }
 
+/* A cube map's face only, as v3d_texture_upload_rgba8_face. */
 void v3d_texture_upload_rgba8_face_subimage(V3DDevice* device, V3DTexture* tex, v3d_u8 face, v3d_u8 level,
                                             const void* src, v3d_u32 srcStride,
                                             int xoffset, int yoffset, int width, int height)
+{
+    if (!tex->cube || face >= 6)
+        return;
+    v3d_texture_upload_box_at(device, tex, face, level, src, srcStride, xoffset, yoffset, width, height);
+}
+
+static void v3d_texture_upload_box_at(V3DDevice* device, V3DTexture* tex, v3d_u8 face, v3d_u8 level,
+                                      const void* src, v3d_u32 srcStride,
+                                      int xoffset, int yoffset, int width, int height)
 {
     struct ExecBase* const SysBase = device->sysbase;
     char* tiledData;
@@ -861,8 +885,6 @@ void v3d_texture_upload_rgba8_face_subimage(V3DDevice* device, V3DTexture* tex, 
     ULONG len;
 
     if (level >= tex->num_levels) return;
-
-    if (face >= 6 || (face > 0 && !tex->cube)) return;
 
     level_w = v3d_minify((v3d_u32)tex->width,  (v3d_u32)level);
     level_h = v3d_minify((v3d_u32)tex->height, (v3d_u32)level);

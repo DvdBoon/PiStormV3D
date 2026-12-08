@@ -418,8 +418,8 @@ void v3d_texture_upload_rgba8_subimage(V3DDevice* device, V3DTexture* tex, v3d_u
 
 /*
  * A cube map's face (0-5, GL's order) as the two above: level `level` whole,
- * or the box. Face 0 of a 2D texture is the texture itself, so these with
- * face 0 do what the two above do.
+ * or the box. Only into a cube map (V3DTexture.cube): a texture that is not
+ * one is left alone.
  */
 void v3d_texture_upload_rgba8_face(V3DDevice* device, V3DTexture* tex, v3d_u8 face, v3d_u8 level,
                                    const void* src, v3d_u32 srcStride);

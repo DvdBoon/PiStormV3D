@@ -2203,6 +2203,16 @@ void GLTexImage2DNoMIP(GLcontext context, GLenum gltarget, GLint level, GLint in
 		GLFlagError(context, 1, GL_INVALID_OPERATION);
 		return;
 	}
+	/* The object must be of the target's kind: a face only into a cube map,
+	 * GL_TEXTURE_2D only into a 2D texture. They can disagree: an allocation
+	 * that fails frees the object and leaves its name bound, and a bind on
+	 * the other target then makes one of that kind under the name. */
+	if (context->textureObjects[current] != NULL &&
+	    (context->textureObjects[current]->cube ? (face < 0) : (face >= 0)))
+	{
+		GLFlagError(context, 1, GL_INVALID_OPERATION);
+		return;
+	}
 
 	/* Float, short, int ... texels: converted to bytes and uploaded through
 	 * the byte path below (tex_WideToBytes). NULL pixels need no conversion
@@ -2561,8 +2571,11 @@ void GLTexSubImage2DNoMIP(GLcontext context, GLenum target, GLint level, GLint x
 	}
 
 	tex = context->textureObjects[current];
-	/* No cube map bound (name 0) has no faces to update. */
+	/* No cube map bound (name 0) has no faces to update; and the object must
+	 * be of the target's kind (see GLTexImage2DNoMIP). */
 	if (face >= 0 && current == 0)
+		tex = NULL;
+	if (tex != NULL && (tex->cube ? (face < 0) : (face >= 0)))
 		tex = NULL;
 	GLFlagError(context, tex == NULL, GL_INVALID_OPERATION);
 	/* GLFlagError records the error but does not return (gl.h) -- without
