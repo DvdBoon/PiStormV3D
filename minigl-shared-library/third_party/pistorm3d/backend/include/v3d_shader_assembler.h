@@ -507,6 +507,16 @@ enum {
     V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_SEPSPEC,
     V3D_SHADER_VARIANT_FRAGMENT_TEXTURED_SMOOTH_SEPSPEC,
 
+    /* The multi-light shaders' spot twins, for a draw with at least one spot
+     * light: the same splice with a light block that also works out the spot factor
+     * (v3d_assemble_multilight, spot set). */
+    V3D_SHADER_VARIANT_VERTEX_LIT_SPOT_N2,
+    V3D_SHADER_VARIANT_VERTEX_LIT_SPOT_N4,
+    V3D_SHADER_VARIANT_VERTEX_LIT_SPOT_N8,
+    V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_SPOT_N2,
+    V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_SPOT_N4,
+    V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_SPOT_N8,
+
     /* Counts the entries above: no literal to keep in step, so two appends
      * merged from different changes cannot leave it short. */
     V3D_MAX_SHADER_VARIANTS

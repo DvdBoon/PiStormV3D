@@ -31,9 +31,11 @@
  * TWO PLACES THIS FILE IS DELIBERATELY MORE COMPLETE THAN THE SHADER, because
  * the alternative is worse:
  *
- *   - Spot parameters are stored and answered by glGetLightfv even though
- *     nothing consumes them yet (the attenuation factors are read by the
- *     multi-light shaders). A parameter dropped on the way in cannot be
+ *   - The spot and attenuation parameters are stored for every light and
+ *     answered by glGetLightfv, though only the multi-light shaders read them
+ *     (draw.c, d_LitTier: a spot light or an attenuated one takes those; the
+ *     one-light shaders and the colour-material, multitexture and real-w
+ *     shapes ignore both). A parameter dropped on the way in cannot be
  *     answered later.
  *
  *   - All eight lights exist. The demo that drove this work uses exactly one,
@@ -384,22 +386,35 @@ void GLLightf(GLcontext context, GLenum light, GLenum pname, GLfloat param)
 
 	switch (pname)
 	{
-		/* The spot parameters are stored, never read -- no spot term exists in
-		 * the lit shaders yet; stored anyway so glGetLightfv answers
-		 * truthfully (see this file's header comment). The attenuation
-		 * factors are read by the multi-light shaders (draw.c, d_LitTier). */
+		/* The spot and attenuation parameters are read by the multi-light
+		 * shaders (draw.c, d_LitTier and its tail writer; see this file's
+		 * header comment). GL 1.1: an exponent outside [0,128], or a cutoff
+		 * outside [0,90] other than 180, is GL_INVALID_VALUE, the light left
+		 * as it was -- a negative exponent would make the shader's power
+		 * infinite. Written so a NaN fails the test too. */
 		case GL_SPOT_EXPONENT:
+			if (!(param >= 0.0f && param <= 128.0f))
+			{
+				GLFlagError(context, 1, GL_INVALID_VALUE);
+				return;
+			}
 			L->SpotExponent = param;
 			break;
 		case GL_SPOT_CUTOFF:
+			if (!((param >= 0.0f && param <= 90.0f) || param == 180.0f))
+			{
+				GLFlagError(context, 1, GL_INVALID_VALUE);
+				return;
+			}
 			L->SpotCutoff = param;
 			break;
 		case GL_CONSTANT_ATTENUATION:
 		case GL_LINEAR_ATTENUATION:
 		case GL_QUADRATIC_ATTENUATION:
 			/* GL 1.1: a negative factor is GL_INVALID_VALUE, the light left
-			 * as it was. It would reach the shader's recip now. */
-			if (param < 0.0f)
+			 * as it was. It would reach the shader's recip now -- and so would
+			 * a NaN, which this form refuses too. */
+			if (!(param >= 0.0f))
 			{
 				GLFlagError(context, 1, GL_INVALID_VALUE);
 				return;
