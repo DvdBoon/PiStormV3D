@@ -846,6 +846,34 @@ void MGLDrawMultitexBuffer(GLcontext context, GLenum BSrc, GLenum BDst, GLenum T
 	GLBlendFunc(context, BSrc, BDst);
 }
 
+/* GL_SGIS_texture_lod on the bound texture (see V3DTexture.base_level). */
+static void tex_SetLevelRange(GLcontext context, GLenum pname, GLint level)
+{
+	V3DTexture *tex = tex_Bound(context);
+
+	if (!tex) return;
+	if (level > 255) level = 255;
+	if (pname == GL_TEXTURE_BASE_LEVEL)
+		tex->base_level = (v3d_u8)level;
+	else
+		tex->max_level_gl = (v3d_u8)level;
+	tex->lod_key = V3D_TEX_LOD_KEY(tex);
+}
+
+static void tex_SetLod(GLcontext context, GLenum pname, GLint lod)
+{
+	V3DTexture *tex = tex_Bound(context);
+
+	if (!tex) return;
+	if (lod < -128) lod = -128;
+	if (lod > 127) lod = 127;
+	if (pname == GL_TEXTURE_MIN_LOD)
+		tex->min_lod = (signed char)lod;
+	else
+		tex->max_lod = (signed char)lod;
+	tex->lod_key = V3D_TEX_LOD_KEY(tex);
+}
+
 void GLTexParameteri(GLcontext context, GLenum target, GLenum pname, GLint param)
 {
 	switch(pname)
@@ -875,6 +903,20 @@ void GLTexParameteri(GLcontext context, GLenum target, GLenum pname, GLint param
 
 		case GL_TEXTURE_WRAP_T:
 			tex_SetWrapT(context, (GLenum)param);
+			break;
+
+		/* GL_SGIS_texture_lod. A negative level is GL_INVALID_VALUE; the LODs
+		 * take any value, clamped to what the hardware holds. */
+		case GL_TEXTURE_BASE_LEVEL:
+		case GL_TEXTURE_MAX_LEVEL:
+			if (param < 0)
+				GLFlagError(context, 1, GL_INVALID_VALUE);
+			else
+				tex_SetLevelRange(context, pname, param);
+			break;
+		case GL_TEXTURE_MIN_LOD:
+		case GL_TEXTURE_MAX_LOD:
+			tex_SetLod(context, pname, param);
 			break;
 		default:
 			GLFlagError(context, 1, GL_INVALID_ENUM);
@@ -984,6 +1026,10 @@ static V3DTexture *tex_NewObject(GLcontext context, GLuint name)
 	tex->wrap_s             = V3D_TEXWRAP_REPEAT;
 	tex->wrap_t             = V3D_TEXWRAP_REPEAT;
 	tex->texenv_mode        = V3D_TEXENV_MODULATE;
+	tex->max_level_gl       = 255;      /* GL_TEXTURE_MAX_LEVEL 1000 */
+	tex->min_lod            = -128;     /* GL_TEXTURE_MIN_LOD -1000 */
+	tex->max_lod            = 127;      /* GL_TEXTURE_MAX_LOD 1000 */
+	tex->lod_key            = V3D_TEX_LOD_KEY(tex);
 
 	context->textureObjects[name] = tex;
 	return tex;
@@ -1736,6 +1782,8 @@ void GLTexImage2DNoMIP(GLcontext context, GLenum gltarget, GLint level, GLint in
 	GLboolean was_new;
 	/* GL-level sampler state, carried across v3d_texture_alloc (see below). */
 	v3d_u8 save_min, save_mag, save_mipnear, save_wraps, save_wrapt, save_env;
+	v3d_u8 save_base, save_maxlevel;
+	signed char save_minlod, save_maxlod;
 
 	if(context->ActiveTexture)
 		current = context->VirtualBinding;
@@ -1923,6 +1971,10 @@ void GLTexImage2DNoMIP(GLcontext context, GLenum gltarget, GLint level, GLint in
 		save_wraps   = tex->wrap_s;
 		save_wrapt   = tex->wrap_t;
 		save_env     = tex->texenv_mode;
+		save_base    = tex->base_level;
+		save_maxlevel = tex->max_level_gl;
+		save_minlod  = tex->min_lod;
+		save_maxlod  = tex->max_lod;
 
 		if (v3d_texture_alloc(&context->device, tex, (v3d_u16)width, (v3d_u16)height) < 0)
 		{
@@ -1963,6 +2015,11 @@ void GLTexImage2DNoMIP(GLcontext context, GLenum gltarget, GLint level, GLint in
 		tex->wrap_s             = save_wraps;
 		tex->wrap_t             = save_wrapt;
 		tex->texenv_mode        = save_env;
+		tex->base_level         = save_base;
+		tex->max_level_gl       = save_maxlevel;
+		tex->min_lod            = save_minlod;
+		tex->max_lod            = save_maxlod;
+		tex->lod_key            = V3D_TEX_LOD_KEY(tex);
 
 		context->textureObjects[current] = tex;
 	}

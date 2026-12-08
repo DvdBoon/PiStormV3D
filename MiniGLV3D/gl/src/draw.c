@@ -1582,6 +1582,7 @@ typedef struct
 	v3d_u16     width, height;
 	v3d_u8      max_level_uploaded, tiling_format, ub_pad;
 	v3d_u8      min_filter, mag_filter, mip_filter_nearest, wrap_s, wrap_t;
+	v3d_u32     lod_key;            /* V3DTexture.lod_key: the four GL_SGIS_texture_lod values */
 } d_texcache_entry;
 
 static d_texcache_entry s_texcache[D_TEXCACHE_SIZE];
@@ -1600,7 +1601,8 @@ static inline int d_TexCacheHit(const d_texcache_entry* e, const V3DTexture* tex
 	       e->width == tex->width && e->height == tex->height &&
 	       e->max_level_uploaded == tex->max_level_uploaded && e->tiling_format == tex->tiling_format &&
 	       e->ub_pad == tex->ub_pad && e->min_filter == tex->min_filter && e->mag_filter == tex->mag_filter &&
-	       e->mip_filter_nearest == tex->mip_filter_nearest && e->wrap_s == tex->wrap_s && e->wrap_t == tex->wrap_t;
+	       e->mip_filter_nearest == tex->mip_filter_nearest && e->wrap_s == tex->wrap_s && e->wrap_t == tex->wrap_t &&
+	       e->lod_key == tex->lod_key;
 }
 
 /* After v3d_texture_emit_state: sb_start is read now, so a claim that grew
@@ -1627,6 +1629,7 @@ static inline void d_TexCacheFill(d_texcache_entry* e, V3DTexture* tex, const v3
 	e->mip_filter_nearest = tex->mip_filter_nearest;
 	e->wrap_s             = tex->wrap_s;
 	e->wrap_t             = tex->wrap_t;
+	e->lod_key            = tex->lod_key;
 }
 
 #pragma pack(pop)

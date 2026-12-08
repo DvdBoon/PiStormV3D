@@ -100,6 +100,9 @@ enum {
  * trusting that. */
 #define V3D_MAX_MIP_LEVELS 13
 
+#define V3D_TEX_LOD_KEY(t) (((v3d_u32)(t)->base_level << 24) | ((v3d_u32)(t)->max_level_gl << 16) | \
+                            ((v3d_u32)(v3d_u8)(t)->min_lod << 8) | (v3d_u32)(v3d_u8)(t)->max_lod)
+
 typedef struct V3DTexture {
     struct V3DTexture* next;    /* meant as the link for V3DContext.texture_list, replacing rpiv3d.library's AddTail(&context->restex,...) -- nothing links or walks that list */
 
@@ -189,6 +192,17 @@ typedef struct V3DTexture {
      * THIS, so the TMU is not told about levels above the highest one
      * uploaded -- otherwise a minified surface would sample garbage. */
     v3d_u8  max_level_uploaded;
+
+    /* GL_SGIS_texture_lod: GL_TEXTURE_BASE_LEVEL and MAX_LEVEL (255 standing
+     * for GL's 1000), and GL_TEXTURE_MIN_LOD and MAX_LOD in whole levels
+     * (-128 and 127 for GL's -1000 and 1000; glTexParameterf reaches
+     * glTexParameteri as an integer). Set where the texture object is made
+     * (texture.c), kept across a reallocation like the filters. */
+    v3d_u8      base_level, max_level_gl;
+    signed char min_lod, max_lod;
+    /* The four packed (V3D_TEX_LOD_KEY), refreshed wherever they change: the
+     * draw path's texture-state cache compares this one word, not four. */
+    v3d_u32     lod_key;
 
     struct {
         v3d_u32 offset;           /* byte offset of this level within texture_mem */

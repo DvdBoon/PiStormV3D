@@ -374,6 +374,16 @@ typedef unsigned int    GLenum;
 	 * first component in its most significant byte (_REV: least). */
 #define GL_UNSIGNED_INT_8_8_8_8          0x8035
 #define GL_UNSIGNED_INT_8_8_8_8_REV      0x8367
+	/* GL_SGIS_texture_lod (GL 1.2): a texture's level range and LOD clamps,
+	 * set with glTexParameteri (glTexParameterf passes them as integers). */
+#define GL_TEXTURE_MIN_LOD               0x813A
+#define GL_TEXTURE_MAX_LOD               0x813B
+#define GL_TEXTURE_BASE_LEVEL            0x813C
+#define GL_TEXTURE_MAX_LEVEL             0x813D
+#define GL_TEXTURE_MIN_LOD_SGIS          0x813A
+#define GL_TEXTURE_MAX_LOD_SGIS          0x813B
+#define GL_TEXTURE_BASE_LEVEL_SGIS       0x813C
+#define GL_TEXTURE_MAX_LEVEL_SGIS        0x813D
 #define MGL_UBYTE_BGRA                   0x7018
 #define MGL_UBYTE_ARGB                   0x7019
 #define MGL_UNSIGNED_SHORT_5_6_5         0x701A
