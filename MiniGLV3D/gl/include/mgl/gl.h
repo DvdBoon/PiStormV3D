@@ -363,6 +363,17 @@ typedef unsigned int    GLenum;
 	 * accepts these two targets and refuses any other with
 	 * GL_INVALID_OPERATION (texture.c). */
 #define GL_COLOR_TABLE                   0x80D0
+	/* GL_EXT_bgra (GL 1.2's BGR and BGRA): pixel data with blue first, for
+	 * glTexImage2D, glTexSubImage2D and glReadPixels. */
+#define GL_BGR                           0x80E0
+#define GL_BGRA                          0x80E1
+#define GL_BGR_EXT                       0x80E0
+#define GL_BGRA_EXT                      0x80E1
+	/* GL 1.2's packed 32-bit texel types, taken by glTexImage2D and
+	 * glTexSubImage2D with GL_RGBA and GL_BGRA: one GLuint a texel, the
+	 * first component in its most significant byte (_REV: least). */
+#define GL_UNSIGNED_INT_8_8_8_8          0x8035
+#define GL_UNSIGNED_INT_8_8_8_8_REV      0x8367
 #define MGL_UBYTE_BGRA                   0x7018
 #define MGL_UBYTE_ARGB                   0x7019
 #define MGL_UNSIGNED_SHORT_5_6_5         0x701A

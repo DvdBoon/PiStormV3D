@@ -904,7 +904,7 @@ const GLubyte * GLGetString(GLcontext context, GLenum name)
 			 * (multitexture, with and without fog). Clients look for the
 			 * name before they use GL_ADD at all (Zod drew its hit flash
 			 * plain on PiStorm3D for want of it). */
-			return (const GLubyte*)"GL_MGL_ARB_multitexture GL_EXT_compiled_vertex_array GL_MGL_packed_pixels GL_EXT_color_table GL_EXT_paletted_texture GL_EXT_shared_texture_palette GL_ARB_vertex_buffer_object GL_EXT_framebuffer_object GL_EXT_texture_env_add GL_SGIS_texture_edge_clamp GL_EXT_texture_edge_clamp";
+			return (const GLubyte*)"GL_MGL_ARB_multitexture GL_EXT_compiled_vertex_array GL_MGL_packed_pixels GL_EXT_color_table GL_EXT_paletted_texture GL_EXT_shared_texture_palette GL_ARB_vertex_buffer_object GL_EXT_framebuffer_object GL_EXT_texture_env_add GL_SGIS_texture_edge_clamp GL_EXT_texture_edge_clamp GL_EXT_bgra";
 
 		/*
 		 * GL says an unrecognised name is GL_INVALID_ENUM and the return is 0.
@@ -1381,8 +1381,10 @@ static int mgl_ReadFormatComponents(GLenum format)
 		case GL_ALPHA:
 		case GL_LUMINANCE:       return 1;
 		case GL_LUMINANCE_ALPHA: return 2;
-		case GL_RGB:             return 3;
-		case GL_RGBA:            return 4;
+		case GL_RGB:
+		case GL_BGR:             return 3;
+		case GL_RGBA:
+		case GL_BGRA:            return 4;
 	}
 	return 0;
 }
@@ -1584,6 +1586,12 @@ static void mgl_ReadColor(GLcontext context, GLint x, GLint y, GLsizei width, GL
 					break;
 				case GL_RGB:
 					c[0] = r; c[1] = g; c[2] = b;
+					break;
+				case GL_BGR:
+					c[0] = b; c[1] = g; c[2] = r;
+					break;
+				case GL_BGRA:
+					c[0] = b; c[1] = g; c[2] = r; c[3] = al;
 					break;
 				default: /* GL_RGBA */
 					c[0] = r; c[1] = g; c[2] = b; c[3] = al;

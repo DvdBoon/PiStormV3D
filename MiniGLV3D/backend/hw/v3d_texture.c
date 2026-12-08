@@ -869,6 +869,30 @@ void v3d_texture_convert_row(v3d_u32* dst, const v3d_u8* src, v3d_u32 count, v3d
             src += 4;
         }
     }
+    else if (srcFormat == V3D_SRCFMT_BGRA8)
+    {
+        while (count--)
+        {
+            *dst++ = LE32(((v3d_u32)src[3] << 24) | ((v3d_u32)src[0] << 16) | ((v3d_u32)src[1] << 8) | ((v3d_u32)src[2] << 0));
+            src += 4;
+        }
+    }
+    else if (srcFormat == V3D_SRCFMT_ABGR8)
+    {
+        while (count--)
+        {
+            *dst++ = LE32(((v3d_u32)src[0] << 24) | ((v3d_u32)src[1] << 16) | ((v3d_u32)src[2] << 8) | ((v3d_u32)src[3] << 0));
+            src += 4;
+        }
+    }
+    else if (srcFormat == V3D_SRCFMT_BGR8)
+    {
+        while (count--)
+        {
+            *dst++ = LE32((0xffUL << 24) | ((v3d_u32)src[0] << 16) | ((v3d_u32)src[1] << 8) | ((v3d_u32)src[2] << 0));
+            src += 3;
+        }
+    }
     else if (srcFormat == V3D_SRCFMT_RGB8)
     {
         while (count--)

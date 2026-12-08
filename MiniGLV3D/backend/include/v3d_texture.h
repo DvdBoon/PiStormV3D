@@ -86,7 +86,12 @@ enum {
     V3D_SRCFMT_RGB565,
     V3D_SRCFMT_LA8,
     V3D_SRCFMT_L8,          /* one byte per texel: L -> (L,L,L,1), GL_LUMINANCE */
-    V3D_SRCFMT_A8           /* one byte per texel: A -> (1,1,1,A), GL_ALPHA     */
+    V3D_SRCFMT_A8,          /* one byte per texel: A -> (1,1,1,A), GL_ALPHA     */
+    /* GL_EXT_bgra and the GL 1.2 packed 32-bit types (texture.c maps them):
+     * the bytes as they lie in memory on the big-endian 68k. */
+    V3D_SRCFMT_BGRA8,       /* B,G,R,A: GL_BGRA bytes, or GL_UNSIGNED_INT_8_8_8_8 */
+    V3D_SRCFMT_ABGR8,       /* A,B,G,R: GL_RGBA as GL_UNSIGNED_INT_8_8_8_8_REV */
+    V3D_SRCFMT_BGR8         /* B,G,R: GL_BGR bytes, alpha 255 */
 };
 
 /* Enough for a 4096x4096 base (13 levels: 4096 down to 1). V3D 4.2's own
