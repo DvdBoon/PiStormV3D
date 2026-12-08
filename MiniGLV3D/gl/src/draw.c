@@ -767,6 +767,9 @@ static const UBYTE g_shader_variant[] =
 	V3D_SHADER_VARIANT_FRAGMENT_TEXTURED_SMOOTH_ENVADD_ALPHATEST_LEQUAL,   /* 112 */
 	V3D_SHADER_VARIANT_FRAGMENT_TEXTURED_SMOOTH_ENVADD_ALPHATEST_NOTEQUAL, /* 113 */
 	V3D_SHADER_VARIANT_FRAGMENT_TEXTURED_SMOOTH_ENVADD_ALPHATEST_NEVER,    /* 114 */
+	V3D_SHADER_VARIANT_VERTEX_MULTITEXTURE_COLOUR,                         /* 115 */
+	V3D_SHADER_VARIANT_FRAGMENT_MULTITEXTURE_COLOUR_ALPHATEST_GREATER,     /* 116 */
+	V3D_SHADER_VARIANT_FRAGMENT_MULTITEXTURE_ALPHATEST_GREATER,            /* 117 */
 };
 
 /* EXACTLY ONE ENTRY PER VARIANT, checked by the compiler: a table one short
@@ -2003,6 +2006,12 @@ static int s_lit_excl_said;
  * raw words, no conversion on the way through the fetcher. Part of the shape
  * because it changes the record template, which is cached on shape alone. */
 #define D_SR_BESWAP           0x1000UL
+/* An unlit multitextured draw that takes the vertex colour (mt_colour in
+ * gl_EmitPrimitiveV3DEx): a third record, r,g,b,a, after the two texcoord
+ * pairs, eight varyings and two VPM input sectors. MTALPHATEST: the same
+ * under GL_GREATER, whose shader carries the tlbu depth write. */
+#define D_SR_MTCOLOUR         0x2000UL
+#define D_SR_MTALPHATEST      0x4000UL
 
 /* The lit uniform tail, read in this order by the lit vertex shaders; the
  * stream is positional so the order is the contract, not a convention:
@@ -2064,6 +2073,8 @@ static __attribute__((noinline)) void d_BuildShaderRecord(V3DContext* backend, v
 	GLboolean lit              = (shape & D_SR_LIT)              ? GL_TRUE : GL_FALSE;
 	GLboolean smooth_shape_alphatest = (shape & D_SR_SMOOTH_SHAPE_ALPHATEST) ? GL_TRUE : GL_FALSE;
 	GLboolean colormaterial    = (shape & D_SR_COLORMATERIAL)    ? GL_TRUE : GL_FALSE;
+	GLboolean mtcolour         = (shape & D_SR_MTCOLOUR)         ? GL_TRUE : GL_FALSE;
+	GLboolean mtalphatest      = (shape & D_SR_MTALPHATEST)      ? GL_TRUE : GL_FALSE;
 	v3d_gl_shader_state_record* shader = (v3d_gl_shader_state_record*)dst;
 	v3d_static_buffer attrs;
 	v3d_static_buffer* saved_buf = backend->current_buf;
@@ -2099,7 +2110,8 @@ static __attribute__((noinline)) void d_BuildShaderRecord(V3DContext* backend, v
 	 * rather than honouring it. */
 	shader->number_of_varyings_in_fragment_shader =
 		lit ? (multitextured ? 8 : (textured ? 6 : 4))
-		    : ((combined || smooth_alphatest) ? 6 : (smooth ? 4 : (multitextured ? 4 : (textured ? 2 : 0))));
+		    : (mtcolour ? 8 :
+		       ((combined || smooth_alphatest) ? 6 : (smooth ? 4 : (multitextured ? 4 : (textured ? 2 : 0)))));
 
 	/* MESA sets this from prog_data.fs->lock_scoreboard_on_first_thrsw
 	 * (v3dx_draw.c:490 and :583), and sets that flag true whenever a thrsw is
@@ -2151,7 +2163,7 @@ static __attribute__((noinline)) void d_BuildShaderRecord(V3DContext* backend, v
 		 * alpha test under GL_FLAT, where `alphatest` is set but the shader
 		 * taken is a smooth one. Both carry the same tlbu write. */
 		GLboolean zwrite_shader = (alphatest || smooth_alphatest || smooth_point ||
-		                           smooth_shape_alphatest) ? GL_TRUE : GL_FALSE;
+		                           smooth_shape_alphatest || mtalphatest) ? GL_TRUE : GL_FALSE;
 		shader->turn_off_early_z_test      = zwrite_shader ? TRUE : FALSE;
 		shader->fragment_shader_does_z_writes = zwrite_shader ? TRUE : FALSE;
 	}
@@ -2170,7 +2182,7 @@ static __attribute__((noinline)) void d_BuildShaderRecord(V3DContext* backend, v
 	 *   smooth tex cs  4 position + 2 texcoord + 4 colour   = 10 -> 2 */
 	shader->vertex_shader_input_vpm_segment_size =
 		(((combined || smooth_alphatest) && !lit) || (lit && needs_real_w)
-		  || (lit && multitextured) || (lit && colormaterial))
+		  || (lit && multitextured) || (lit && colormaterial) || mtcolour)
 			? 2 : 1;
 	shader->address_of_default_attribute_values = LE32(default_attr_values_address);
 
@@ -2371,6 +2383,14 @@ static __attribute__((noinline)) void d_BuildShaderRecord(V3DContext* backend, v
 	{
 		glShaderStateAttributeRecord(backend, texbuf2, FALSE, FALSE, FALSE, v3d_VEC_2,
 		                              v3d_ATTRIBUTE_FLOAT, 2, 0, 0, (2 * sizeof(float)), 0xFFFFFF);
+	}
+	else if (mtcolour)
+	{
+		/* Unlit multitextured with the vertex colour: texbuf2 is r,g,b,a,
+		 * after texbuf's s0,t0,s1,t1 -- VPM words 7-10, where
+		 * g_vertex_shader_multitexture_colour_assembly reads them. */
+		glShaderStateAttributeRecord(backend, texbuf2, FALSE, FALSE, FALSE, v3d_VEC_4,
+		                              v3d_ATTRIBUTE_FLOAT, 4, 0, 0, (4 * sizeof(float)), 0xFFFFFF);
 	}
 
 	/* THE FOURTH RECORD, and the only shape that has one: lit, textured and
@@ -2736,6 +2756,9 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	GLboolean clipspace_multitextured;
 	GLboolean lit;
 	GLboolean colormaterial;
+	GLboolean mt_colour;
+	GLboolean mt_alphatest;
+	ULONG     mt_bits;          /* D_SR_MTCOLOUR | D_SR_MTALPHATEST, from the two above */
 	GLboolean needs_real_w;
 	GLboolean draw_has_real_w;
 	GLboolean real_w_combined;
@@ -3242,6 +3265,43 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 		}
 	}
 
+	/* THE VERTEX COLOUR OF AN UNLIT MULTITEXTURED DRAW. GL 1.1 3.8.9: unit 0
+	 * modulates the primary colour and unit 1 the result, so the fragment is
+	 * colour x texel0 x texel1. FRAGMENT_MULTITEXTURE computes texel0 x texel1
+	 * and its vertex shader passes no colour, so a draw that has one takes
+	 * VERTEX_MULTITEXTURE_COLOUR and FRAGMENT_LIT_MULTITEXTURE, which reads it
+	 * as four varyings. A draw in white keeps the colourless pair -- white x
+	 * t0 x t1 is t0 x t1 -- and whether a colour is there comes from where the
+	 * vertices came from, as for d_FlatWanted, never from scanning them.
+	 *
+	 * AND ITS ALPHA TEST: GL_GREATER, the compare function games use for
+	 * cut-outs, has a shader with the colour and one without; the other
+	 * compare functions draw untested.
+	 *
+	 * GL_MODULATE on both units only, no fog, no clip space or real w: the
+	 * colour shaders are the modulate combine, and the other shapes have
+	 * their own shaders without a colour input. A draw that is not
+	 * multitextured stops at the first test, one in another environment at
+	 * the second or third. mt_bits carries both as shape bits, which the
+	 * shape and the fragment selector read without a test of their own. */
+	mt_colour = GL_FALSE;
+	mt_alphatest = GL_FALSE;
+	mt_bits = 0;
+	if (multitextured && context->TexEnv[0] == GL_MODULATE && context->TexEnv[1] == GL_MODULATE
+	    && !lit && !fog && !use_clip_space && !needs_real_w)
+	{
+		mt_alphatest = (context->backend.alpha_test_enable == GL_TRUE &&
+		                context->backend.alpha_func == V3D_ALPHAFUNC_GREATER) ? GL_TRUE : GL_FALSE;
+		/* An array draw: its colour array. A glBegin or list block: a glColor
+		 * inside it (UpdateCurrentColor). Either: the current colour. A
+		 * glArrayElement block is drawn through GLDrawElements, an array draw. */
+		mt_colour = ((g_mglv3d_vb_gather ? (context->ClientState & GLCS_COLOR) != 0
+		                                 : context->UpdateCurrentColor != GL_FALSE) ||
+		             context->CurrentColor.r != 1.0f || context->CurrentColor.g != 1.0f ||
+		             context->CurrentColor.b != 1.0f || context->CurrentColor.a != 1.0f) ? GL_TRUE : GL_FALSE;
+		mt_bits = (mt_colour ? D_SR_MTCOLOUR : 0) | (mt_alphatest ? D_SR_MTALPHATEST : 0);
+	}
+
 	if (!s_lit_excl_said && context->Lighting_State && !lit)
 	{
 		s_lit_excl_said = 1;
@@ -3268,6 +3328,14 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	 * word for word. */
 	lit_alphatest = (lit && context->backend.alpha_test_enable == GL_TRUE &&
 	                 context->backend.alpha_func != V3D_ALPHAFUNC_ALWAYS) ? GL_TRUE : GL_FALSE;
+	/* A lit multitextured draw under the alpha test: its varyings (four
+	 * texcoords, the lit colour) and its uniforms (the TMU pairs, alpha_ref,
+	 * the TLB word) are what FRAGMENT_MULTITEXTURE_COLOUR_ALPHATEST_GREATER
+	 * reads, so GL_GREATER takes that shader. The other compare functions keep
+	 * FRAGMENT_LIT_MULTITEXTURE, untested -- and without the depth-write flag:
+	 * that shader has no tlbu, and with the flag set it writes no depth. The
+	 * GL_GREATER test sits behind lit_alphatest in the shape and inside the
+	 * lit multitextured arm of the selector, so other draws pay nothing. */
 
 	/* Unit 0's environment, read from the UNIT and not from the bound texture:
 	 * GL 1.1 3.8.9 makes it unit state, so binding a different texture must not
@@ -3883,9 +3951,14 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	}
 	else
 	{
+		/* mt_colour's r,g,b,a follow its two texcoord pairs (i is 4) in the
+		 * same claim (the single-claim rule above): added, not tested.
+		 * texbuf2 is read only by shapes with a third record, and among the
+		 * draws that come here that is mt_colour alone. */
 		texbuf = (FLOAT*)v3d_cl_claim_fast(&context->device, sm, sb,
-		                                    count * i * sizeof(float), &backend->frame);
-		texbuf2 = NULL;
+		                                    count * (i + ((ULONG)mt_colour << 2)) * sizeof(float),
+		                                    &backend->frame);
+		texbuf2 = texbuf + (count * i);
 	}
 
 	/* GL_TEXTURE_ENV_MODE for unit 0, set on the texture object by texture.c's
@@ -4070,6 +4143,22 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 			for (i = 0; i < count; i++, t += 4)
 				d_PackMulti(t, &vb[indices[i]]);
 		}
+		if (mt_colour)
+		{
+			/* r,g,b,a in order: the vertex shader passes them straight to the
+			 * varyings FRAGMENT_LIT_MULTITEXTURE multiplies channel by channel. */
+			FLOAT* c = texbuf2;
+
+			for (i = 0; i < count; i++, c += 4)
+			{
+				const MGLVertex* v = &vb[seq ? i : indices[i]];
+
+				swap_float32_into(&c[0], v->color.r);
+				swap_float32_into(&c[1], v->color.g);
+				swap_float32_into(&c[2], v->color.b);
+				swap_float32_into(&c[3], v->color.a);
+			}
+		}
 	}
 	else if (!texmat_on && textured)
 	{
@@ -4172,6 +4261,13 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 			swap_float32_into(&texbuf[i*4+1], TEXMAT_T(texmat_on, texmat, v));
 			swap_float32_into(&texbuf[i*4+2], v->v.u1);
 			swap_float32_into(&texbuf[i*4+3], v->v.v1);
+			if (mt_colour)
+			{
+				swap_float32_into(&texbuf2[i*4+0], v->color.r);
+				swap_float32_into(&texbuf2[i*4+1], v->color.g);
+				swap_float32_into(&texbuf2[i*4+2], v->color.b);
+				swap_float32_into(&texbuf2[i*4+3], v->color.a);
+			}
 		}
 		else if (textured)
 		{
@@ -4344,9 +4440,18 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 			D(("gl_EmitPrimitiveV3D: multitextured, texShaderState2=%08lx texSamplerState2=%08lx\n",
 			   (ULONG)textureShaderStateAddress2, (ULONG)textureSamplerStateAddress2));
 
-			/* No 5th uniform here: only the software-blend variants read one
-			 * (ldunifrf.rf24, right after the two wrtmuc-consumed TMU config
-			 * pairs), and those are gone. The combine shaders stop at four. */
+			/* The combine shaders stop at four. The unlit GL_GREATER pair
+			 * (mt_alphatest) reads alpha_ref and the TLB word next, as the
+			 * alpha-test block further down writes them for every other
+			 * shape. Nothing between here and that block is written for this
+			 * draw (no colour words, no fog), so the stream is the same, and
+			 * a draw that is not multitextured pays no test for it. */
+			if (mt_alphatest)
+			{
+				ULONG* au = (ULONG*)v3d_cl_claim_fast(&context->device, sm, sb, 2 * sizeof(ULONG), &backend->frame);
+				swap_float32_into(&au[0], backend->alpha_ref);
+				au[1] = LE32(0xffffff84u);
+			}
 		}
 		/* The plain textured+flat case dispatches to
 		 * FRAGMENT_TEXTURED_COLORMOD (see frag_code_offset's terminal
@@ -4902,7 +5007,8 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	                              (needs_real_w ? 84 : (textured ? 65 : 64)))) :
 	                  ((clipspace_combined || real_w_combined) ? 14 :
 	                   (clipspace_multitextured ? 15 :
-	                   ((combined || smooth_alphatest) ? 5 : ((smooth && !multitextured) ? 3 : (multitextured ? 11 : 0)))));
+	                   ((combined || smooth_alphatest) ? 5 : ((smooth && !multitextured) ? 3 :
+	                    (multitextured ? (mt_colour ? V3D_SLOT(V3D_SHADER_VARIANT_VERTEX_MULTITEXTURE_COLOUR) : 11) : 0)))));
 	/* THE BYTESWAP PAIR IS TESTED ON THE CHAIN'S ANSWER, NOT ALONGSIDE IT.
 	 * Slot 95 swaps exactly the five inputs slot 0 reads, so it may only
 	 * replace slot 0 -- asking the chain first is what guarantees that,
@@ -4965,16 +5071,18 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	 * nothing below it. */
 	/* MULTITEXTURE FIRST INSIDE THE LIT ARM. A multitextured draw is also
 	 * `textured`, and lit_alphatest does not exclude it, so without this the
-	 * arms below would hand it a single-texture shader. Its alpha test is
-	 * dropped, as it already is for an unlit multitextured draw -- no
-	 * multitexture alphatest variant exists for either. */
+	 * arms below would hand it a single-texture shader. Under the alpha test
+	 * with GL_GREATER it takes the colour alpha-test shader (its varyings and
+	 * uniforms are the ones that shader reads); the other compare functions
+	 * draw untested, as for an unlit multitextured draw. */
 	/* THE ENVIRONMENT ARM, ahead of everything: 93/94 for a combined draw and
 	 * 91/92 for the flat one. False for every draw in every game, so the chain
 	 * below is reached through a single comparison. */
 	frag_code_offset = (env_add || env_blend || env_decal)
 	                   ? (combined ? (env_add ? 93 : (env_decal ? V3D_SLOT(V3D_SHADER_VARIANT_FRAGMENT_TEXTURED_SMOOTH_ENVDECAL) : 94))
 	                               : (env_add ? 91 : (env_decal ? V3D_SLOT(V3D_SHADER_VARIANT_FRAGMENT_TEXTURED_COLORMOD_ENVDECAL) : 92))) :
-	                   lit ? (multitextured ? 86 :
+	                   lit ? (multitextured ? ((lit_alphatest && context->backend.alpha_func == V3D_ALPHAFUNC_GREATER)
+	                                           ? V3D_SLOT(V3D_SHADER_VARIANT_FRAGMENT_MULTITEXTURE_COLOUR_ALPHATEST_GREATER) : 86) :
 	                          smooth_point ? (textured ? 69 : 67) :
 	                          lit_alphatest ? lit_alphatest_code_offset :
 	                          (textured ? (fog ? 53 : 6) : (fog ? 52 : 4))) :
@@ -4997,8 +5105,18 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	                     * modes reach it. */
 	                    ((fog && multitextured) ?
 	                        (multitex_env == 1 ? 62 : (multitex_env == 2 ? 63 : (multitex_env == 3 ? V3D_SLOT(V3D_SHADER_VARIANT_FRAGMENT_MULTITEXTURE_ADD_FOG) : 61))) :
+	                    /* Inside it, an unlit multitextured draw with its
+	                     * vertex colour (mt_bits): the lit pair's fragment half
+	                     * reads the colour as varyings, and its GL_GREATER twin
+	                     * tests the alpha. A draw that is not multitextured
+	                     * never reads mt_bits. */
 	                    (multitextured ?
-	                        (multitex_env == 1 ? 16 : (multitex_env == 2 ? 17 : (multitex_env == 3 ? V3D_SLOT(V3D_SHADER_VARIANT_FRAGMENT_MULTITEXTURE_ADD) : 12))) :
+	                        (mt_bits ?
+	                            ((mt_bits & D_SR_MTALPHATEST)
+	                                ? ((mt_bits & D_SR_MTCOLOUR) ? V3D_SLOT(V3D_SHADER_VARIANT_FRAGMENT_MULTITEXTURE_COLOUR_ALPHATEST_GREATER)
+	                                                             : V3D_SLOT(V3D_SHADER_VARIANT_FRAGMENT_MULTITEXTURE_ALPHATEST_GREATER))
+	                                : 86) :
+	                        (multitex_env == 1 ? 16 : (multitex_env == 2 ? 17 : (multitex_env == 3 ? V3D_SLOT(V3D_SHADER_VARIANT_FRAGMENT_MULTITEXTURE_ADD) : 12)))) :
 	                    /* Combined arm FIRST: it must be tested ahead of both
 	                     * single-feature arms, or the `alphatest` arm below would
 	                     * swallow the case and drop the fog. fog_alphatest_code_offset
@@ -5033,10 +5151,12 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 		              (needs_real_w     ? D_SR_NEEDS_REAL_W     : 0) |
 		              (lit              ? D_SR_LIT              : 0) |
 		              (colormaterial    ? D_SR_COLORMATERIAL    : 0) |
-		              ((smooth_untex_alphatest || lit_alphatest) ?
+		              ((smooth_untex_alphatest || (lit_alphatest && (!multitextured ||
+		                 context->backend.alpha_func == V3D_ALPHAFUNC_GREATER))) ?
 		                                  D_SR_SMOOTH_SHAPE_ALPHATEST : 0) |
 		              (direct           ? D_SR_DIRECT           : 0) |
-		              (beswap           ? D_SR_BESWAP           : 0);
+		              (beswap           ? D_SR_BESWAP           : 0) |
+		              mt_bits;
 		/* A lit TEXTURED draw is the third three-record shape, alongside combined
 		 * and smooth_alphatest: position, s/t, normal. Lit untextured has two,
 		 * position and normal, which is the same count as the default arm.
@@ -5045,12 +5165,15 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 		 * lit untextured draw, a FOURTH for a lit textured one, which is the only
 		 * shape in the driver that has four. This expression is repeated by the
 		 * rec[] patch below and by d_glShaderState's argument, and all three must
-		 * agree. */
+		 * agree. mt_colour's third record is added, not tested: it excludes the
+		 * other terms (it is unlit and multitextured, combined and
+		 * smooth_alphatest are not). */
 		ULONG nrec   = direct
 		             ? (ULONG)(2 + ((textured && smooth) ? 1 : 0))
 		             : (ULONG)(2
 		                + ((combined || smooth_alphatest || (lit && textured)
 		                    || (lit && colormaterial)) ? 1 : 0)
+		                + (ULONG)mt_colour
 		                + ((lit && textured && colormaterial) ? 1 : 0));
 		ULONG nwords = (sizeof(v3d_gl_shader_state_record) +
 		                nrec * sizeof(v3d_gl_shader_state_attribute_record)) / 4;
@@ -5341,6 +5464,7 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	                : (ULONG)(2
 	                 + ((combined || smooth_alphatest || (lit && textured)
 	                     || (lit && colormaterial)) ? 1 : 0)
+	                 + (ULONG)mt_colour
 	                 + ((lit && textured && colormaterial) ? 1 : 0)));
 
 	/*

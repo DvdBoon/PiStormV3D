@@ -627,8 +627,8 @@ static void dl_ReplayBatch(GLcontext context, dl_batch *b)
     context->CurrentPrimitive    = b->primitive;
     context->VBRealW             = b->realw;
     /* What GLBegin clears and glColor sets: whether the batch's vertices can
-     * differ from the current colour, which GL_FLAT looks at (draw.c,
-     * d_FlatWanted). A colour-agnostic batch was given it just above. */
+     * differ from the current colour, which GL_FLAT and the multitexture
+     * colour look at (draw.c, d_FlatWanted, mt_colour). A colour-agnostic batch was given it just above. */
     context->UpdateCurrentColor  = b->colour_agnostic ? GL_FALSE : GL_TRUE;
 
     /*
