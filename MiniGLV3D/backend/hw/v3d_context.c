@@ -309,10 +309,9 @@ int v3d_context_init(V3DContext* context, V3DDevice* device, v3d_u16 width, v3d_
     context->scratch_stride = 0;
 
     v3d_frame_begin(&context->frame, tilesX, tilesY);
-    /* The sacrificial spill block, while memory allows: needed exactly when
-     * an allocation is refused (v3d_wait_binning_timeout). A failure here is
-     * not fatal; the refused job's own last block serves instead. */
-    (void)v3d_frame_sacrificial_block(device);
+    /* The shared sacrificial spill block (v3d_wait_binning_timeout): this
+     * context holds it from here to v3d_context_free. */
+    v3d_frame_hold_sacrifice(device, &context->frame);
 
     /* The current colour packed for the flat shaders (R in the low byte): white,
      * GL's initial current colour, which context.c gives CurrentColor. 0 here
@@ -428,15 +427,18 @@ int v3d_context_resize(V3DContext* context, V3DDevice* device, v3d_u16 width, v3
     context->doing_intermediate_pass = 0;
 
     v3d_frame_begin(&context->frame, tilesX, tilesY);
-    /* v3d_frame_end above freed the sacrificial block: allocate it again,
-     * or a resized context would have none when a spill is refused. */
-    (void)v3d_frame_sacrificial_block(device);
+    /* The shared sacrificial block survives v3d_frame_end. Holding it again
+     * (a no-op for a context that holds it) also retries an allocation that
+     * failed before, and keeps a context whose backend a failed open freed
+     * from allocating a block no one holds. */
+    v3d_frame_hold_sacrifice(device, &context->frame);
     return 0;
 }
 
 void v3d_context_free(V3DDevice* device, V3DContext* context)
 {
     v3d_frame_end(device, &context->frame);
+    v3d_frame_release_sacrifice(device, &context->frame);
     v3d_mem_free(device, &context->state_mem[0]);
     v3d_mem_free(device, &context->state_mem[1]);
 

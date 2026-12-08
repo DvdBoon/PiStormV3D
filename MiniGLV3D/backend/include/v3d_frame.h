@@ -61,6 +61,9 @@ typedef struct V3DFrame {
      * Start at 0 (the context is allocated cleared). */
     v3d_u32 jobs_submitted;
     int     job_spills;
+    /* This context counts among the sacrificial block's holders
+     * (v3d_frame_hold_sacrifice). */
+    int     holds_sacrifice;
 } V3DFrame;
 
 /* Event counters, monotonic, never reset. For diagnostics and hardware tests. */
@@ -136,15 +139,24 @@ void v3d_frame_retire(V3DDevice* device, V3DFrame* frame);
 v3d_mem* v3d_frame_add_spill_block(V3DDevice* device, V3DFrame* frame);
 
 /*
- * When v3d_frame_add_spill_block refuses: one block, allocated at context
- * creation and kept until v3d_frame_end, that the binner may be handed again
- * and again so the job runs to its end. Its tile lists are garbage, so the
- * job's render must never run -- the caller drops the frame. Without it a
- * refused binner waits for memory for good, and every later job times out
- * until the Pi is power-cycled. Without one, the job's own last spill block;
- * NULL only if neither exists and the allocation fails.
+ * When v3d_frame_add_spill_block refuses: one block, shared by every context,
+ * allocated when the first context is created and kept until the last one
+ * goes (v3d_frame_hold_sacrifice / v3d_frame_release_sacrifice), that the
+ * binner may be handed again and again so the job runs to its end. Its tile
+ * lists are garbage, so the job's render must never run -- the caller drops
+ * the frame. Without it a refused binner waits for memory for good, and every
+ * later job times out until the Pi is power-cycled. Without one, the refusing
+ * job's own last spill block (`frame`'s, never another context's: that one
+ * may still be read by its render); NULL only if neither exists and the
+ * allocation fails. `frame` NULL: only the shared block, allocated if missing.
  */
-v3d_mem* v3d_frame_sacrificial_block(V3DDevice* device);
+v3d_mem* v3d_frame_sacrificial_block(V3DDevice* device, V3DFrame* frame);
+
+/* A context takes its place among the sacrificial block's holders (at
+ * creation; the block is allocated if it is missing), and gives it up (at
+ * teardown; the last one frees the block). Each frame counts once. */
+void v3d_frame_hold_sacrifice(V3DDevice* device, V3DFrame* frame);
+void v3d_frame_release_sacrifice(V3DDevice* device, V3DFrame* frame);
 
 /*
  * A refused job whose binning has finished and which is dropped, never

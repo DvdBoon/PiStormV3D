@@ -122,7 +122,7 @@ v3d_wait_result v3d_wait_binning_timeout(V3DDevice* device, V3DFrame* frame, v3d
                     E_FEW(("v3d_wait_binning_timeout: still asking after %ld sacrificial blocks -- giving up\n", (LONG)V3D_SACRIFICE_FEEDS));
                     return v3d_wait_result_timed_out;
                 }
-                spill = v3d_frame_sacrificial_block(device);
+                spill = v3d_frame_sacrificial_block(device, frame);
                 if (!spill)
                 {
                     E_FEW(("v3d_wait_binning_timeout: no sacrificial block either\n"));

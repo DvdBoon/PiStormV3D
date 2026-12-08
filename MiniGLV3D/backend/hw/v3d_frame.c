@@ -153,6 +153,7 @@ static int     s_retire_cap = 0;
 static int     s_retire_count = 0;
 static v3d_mem s_sacrifice;       /* v3d_frame_sacrificial_block's block, shared by every context */
 static int     s_sacrifice_valid = 0;
+static int     s_sacrifice_users = 0;   /* contexts holding it (v3d_frame_hold_sacrifice) */
 
 /* Free memory a new spill block must leave behind (all free memory, not the
  * largest chunk: whether the block fits is AllocVec's question, and a
@@ -250,13 +251,8 @@ void v3d_frame_end(V3DDevice* device, V3DFrame* frame)
     }
     frame->spill_count = 0;
     frame->job_spills = 0;
-    /* The sacrificial block is shared by every context: freed, like the
-     * array above, only when no context has an entry left. */
-    if (s_sacrifice_valid && s_retire_count == 0)
-    {
-        v3d_mem_free(device, &s_sacrifice);
-        s_sacrifice_valid = 0;
-    }
+    /* The sacrificial block stays: it is shared by every context and goes
+     * with the last of them (v3d_frame_release_sacrifice). */
 }
 
 void v3d_frame_binning_job_begin(V3DFrame* frame)
@@ -320,21 +316,92 @@ v3d_mem* v3d_frame_add_spill_block(V3DDevice* device, V3DFrame* frame)
     return &e->mem;
 }
 
-v3d_mem* v3d_frame_sacrificial_block(V3DDevice* device)
+v3d_mem* v3d_frame_sacrificial_block(V3DDevice* device, V3DFrame* frame)
 {
+    struct ExecBase* const SysBase = device->sysbase;
+    v3d_mem m;
+    int     won;
+
     if (s_sacrifice_valid)
         return &s_sacrifice;
-    /* None (its allocation at context creation failed): this job's last
-     * spill block will do -- the job is dropped, nothing renders from it.
-     * During a binning wait only the refusing job appends, so the list's last
-     * entry is its own if its context has spills in this job. */
-    if (s_retire_count > 0 && s_retire[s_retire_count - 1].is_spill
-        && s_retire[s_retire_count - 1].owner && s_retire[s_retire_count - 1].owner->job_spills > 0)
+    /* None (its allocation failed): the refusing job's own last spill block
+     * will do -- the job is dropped, nothing renders from it. During a binning
+     * wait only the refusing job appends, so the list's last entry is its own
+     * if it is this frame's and this frame has spills in this job. Never
+     * another context's: its render may still read it. */
+    if (frame && s_retire_count > 0 && s_retire[s_retire_count - 1].is_spill
+        && s_retire[s_retire_count - 1].owner == frame && frame->job_spills > 0)
         return &s_retire[s_retire_count - 1].mem;
-    if (!alloc_spill_block(device, &s_sacrifice))
+    if (!alloc_spill_block(device, &m))
         return 0;
-    s_sacrifice_valid = 1;
+    /* Published whole, under Forbid: a second context may be created while
+     * another task is still in a direct binning wait that wants the block
+     * too (the shell's direct-to-wrapped switch). The loser frees its own. */
+    Forbid();
+    won = !s_sacrifice_valid;
+    if (won)
+    {
+        s_sacrifice = m;
+        s_sacrifice_valid = 1;
+    }
+    Permit();
+    if (!won)
+    {
+        v3d_mem_free(device, &m);
+        return &s_sacrifice;
+    }
+    /* Counted against no context: the context that allocates it need not
+     * be the one that frees it (v3d_frame_release_sacrifice counts it back
+     * just before). Each device's leak check stays balanced. m, not the
+     * global: the global is only read under Forbid from here on. */
+    device->BytesAllocated -= m.size;
     return &s_sacrifice;
+}
+
+void v3d_frame_hold_sacrifice(V3DDevice* device, V3DFrame* frame)
+{
+    struct ExecBase* const SysBase = device->sysbase;
+
+    if (!frame->holds_sacrifice)
+    {
+        Forbid();
+        s_sacrifice_users++;
+        Permit();
+        frame->holds_sacrifice = 1;
+    }
+    /* While memory allows: needed exactly when an allocation is refused. A
+     * failure is not fatal; the refused job's own last block serves then. */
+    (void)v3d_frame_sacrificial_block(device, 0);
+}
+
+void v3d_frame_release_sacrifice(V3DDevice* device, V3DFrame* frame)
+{
+    struct ExecBase* const SysBase = device->sysbase;
+    v3d_mem m;
+    int     last;
+
+    if (!frame->holds_sacrifice)
+        return;
+    frame->holds_sacrifice = 0;
+    /* Taken out whole under Forbid and freed from the copy: a block another
+     * task publishes right after Permit is not touched. */
+    Forbid();
+    last = (--s_sacrifice_users == 0 && s_sacrifice_valid);
+    if (last)
+    {
+        m = s_sacrifice;
+        s_sacrifice.size = 0;
+        s_sacrifice.handle = 0;
+        s_sacrifice.busaddr = 0;
+        s_sacrifice.hostptr = 0;
+        s_sacrifice_valid = 0;
+    }
+    Permit();
+    if (last)
+    {
+        device->BytesAllocated += m.size;
+        v3d_mem_free(device, &m);
+    }
 }
 
 void v3d_frame_job_dropped(V3DDevice* device, V3DFrame* frame)
