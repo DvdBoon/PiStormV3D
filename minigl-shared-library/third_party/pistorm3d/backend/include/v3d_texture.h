@@ -270,6 +270,22 @@ typedef struct V3DTexture {
      * GL_MODULATE when the environment is GL_ADD. Set by GLTexImage2DNoMIP
      * after v3d_texture_alloc, like no_alpha. Appended last. */
     v3d_u8  alpha_only;
+
+    /* ---- CUBE MAPS (GL_ARB_texture_cube_map) -----------------------------
+     *
+     * cube 1: the object was made for GL_TEXTURE_CUBE_MAP (texture.c), and
+     * its allocation holds six faces in GL's order (+X -X +Y -Y +Z -Z), each
+     * a whole mip tree laid out as a 2D texture's (levels[] describes one
+     * face), face f's at f * cube_stride. MESA's v3d_setup_slices: the
+     * stride is level 0's end, 64-byte aligned (cube_map_stride), and the
+     * texture state carries it as the array stride with image depth 6. Set
+     * by v3d_texture_alloc_cube after its memset, kept by
+     * v3d_texture_alloc_mipchain, which moves all six faces; a 2D texture
+     * has 0 in all three. cube_faces: bit f set once face f's level 0 was
+     * specified (a cube map is complete with all six). Appended last. */
+    v3d_u8  cube;
+    v3d_u8  cube_faces;
+    v3d_u32 cube_stride;
 } V3DTexture;
 
 /*
@@ -291,6 +307,14 @@ int v3d_texture_alloc(V3DDevice* device, V3DTexture* tex, v3d_u16 width, v3d_u16
  * Returns 0 on success, -1 if the new allocation fails.
  */
 int v3d_texture_alloc_mipchain(V3DDevice* device, V3DTexture* tex, v3d_u8 want_levels);
+
+/*
+ * A cube map's storage (GL_ARB_texture_cube_map): v3d_texture_alloc's level-0
+ * layout for one size x size face, six of them at cube_stride (see
+ * V3DTexture.cube), with the same defaults as v3d_texture_alloc and cube set.
+ * No data is uploaded. Returns 0 on success.
+ */
+int v3d_texture_alloc_cube(V3DDevice* device, V3DTexture* tex, v3d_u16 size);
 
 /* Frees the GPU memory allocated by v3d_texture_alloc. Only safe when no
  * command list the GPU has yet to finish can still name this texture's address
@@ -391,6 +415,17 @@ void v3d_texture_upload_rgba8_level(V3DDevice* device, V3DTexture* tex, v3d_u8 l
 void v3d_texture_upload_rgba8_subimage(V3DDevice* device, V3DTexture* tex, v3d_u8 level,
                                         const void* src, v3d_u32 srcStride,
                                         int xoffset, int yoffset, int width, int height);
+
+/*
+ * A cube map's face (0-5, GL's order) as the two above: level `level` whole,
+ * or the box. Face 0 of a 2D texture is the texture itself, so these with
+ * face 0 do what the two above do.
+ */
+void v3d_texture_upload_rgba8_face(V3DDevice* device, V3DTexture* tex, v3d_u8 face, v3d_u8 level,
+                                   const void* src, v3d_u32 srcStride);
+void v3d_texture_upload_rgba8_face_subimage(V3DDevice* device, V3DTexture* tex, v3d_u8 face, v3d_u8 level,
+                                            const void* src, v3d_u32 srcStride,
+                                            int xoffset, int yoffset, int width, int height);
 
 /* Level 0's UIF column height in UIF blocks as the TMU reads it: its padded
  * height, ub_pad included, for UIF_XOR and UIF_NO_XOR alike (the TMU pads a

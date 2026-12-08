@@ -5688,6 +5688,17 @@ void MGLSetState(GLcontext context, const GLenum cap, const GLboolean flag)
 		case GL_TEXTURE_GEN_T:
 			context->TextureGenT_State = flag;
 			break;
+		/* GL_ARB_texture_cube_map: the active unit's cube map, which takes
+		 * precedence over its 2D texture and draws through the generated
+		 * shaders (drawext.c). */
+		case GL_TEXTURE_CUBE_MAP:
+			{
+				extern void tex_UpdateExtended(GLcontext context);
+
+				context->TexUnit[active].EnabledCube = flag;
+				tex_UpdateExtended(context);
+			}
+			break;
 		case GL_FOG:
 			/* backend.fog_enable is fog_Set's job (fog.c), not mirrored
 			 * here -- see this file's header comment. */

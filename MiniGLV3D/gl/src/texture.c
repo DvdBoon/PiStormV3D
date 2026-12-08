@@ -201,6 +201,12 @@ void tex_UnitDefaults(GLcontext context)
 	context->CurTexST23[0][0] = context->CurTexST23[0][1] = 0.0f;
 	context->CurTexST23[1][0] = context->CurTexST23[1][1] = 0.0f;
 	context->ExtTexDraw = GL_FALSE;
+	/* Cube maps and texgen per unit, and the r coordinate (texcube.c). */
+	{
+		extern void tex_CubeDefaults(GLcontext context);
+
+		tex_CubeDefaults(context);
+	}
 }
 
 static ULONG Allocated_Size = 0;
@@ -451,6 +457,15 @@ void GLDeleteTextures(GLcontext context, GLsizei n, const GLuint *textures)
 			context->TexUnit[2].Binding = 0;
 		if (context->TexUnit[3].Binding == (GLint)name)
 			context->TexUnit[3].Binding = 0;
+		/* Every unit's cube map binding (stage C), which the draw resolves
+		 * by name too. */
+		{
+			int u;
+
+			for (u = 0; u < MGL_TEXUNITS; u++)
+				if (context->TexUnit[u].CubeBinding == (GLint)name)
+					context->TexUnit[u].CubeBinding = 0;
+		}
 
 		if (context->textureObjects[name])
 		{
@@ -1056,8 +1071,86 @@ static void tex_SetLod(GLcontext context, GLenum pname, GLint lod)
 	tex->lod_key = V3D_TEX_LOD_KEY(tex);
 }
 
+/*
+ * glTexParameteri on GL_TEXTURE_CUBE_MAP (stage C): the same parameters as the
+ * 2D target's below, on the cube map bound at the active unit -- the
+ * TexUnit[].CubeBinding name, never the 2D binding. GL_TEXTURE_WRAP_R is
+ * GL 1.2's and checked as the other two wraps are, but a cube map's r is a
+ * direction's third component and nothing reads it. No cube map bound (name
+ * 0, the default cube map, which this driver does not have): nothing to set.
+ */
+static void tex_CubeParameteri(GLcontext context, GLenum pname, GLint param)
+{
+	GLint name = context->TexUnit[context->ActiveTexture].CubeBinding;
+	V3DTexture *tex = (name != 0) ? context->textureObjects[name] : NULL;
+	v3d_u8 mode;
+
+	switch (pname)
+	{
+		case GL_TEXTURE_MIN_FILTER:
+			if (tex)
+			{
+				tex->min_filter = tex_GLFilter2V3D((GLenum)param);
+				tex->mip_filter_nearest = tex_GLMipFilterNearest((GLenum)param);
+			}
+			break;
+		case GL_TEXTURE_MAG_FILTER:
+			if (tex)
+				tex->mag_filter = tex_GLFilter2V3D((GLenum)param);
+			break;
+		case GL_TEXTURE_WRAP_S:
+			if (tex_WrapMode(context, (GLenum)param, &mode) && tex)
+				tex->wrap_s = mode;
+			break;
+		case GL_TEXTURE_WRAP_T:
+			if (tex_WrapMode(context, (GLenum)param, &mode) && tex)
+				tex->wrap_t = mode;
+			break;
+		case GL_TEXTURE_WRAP_R:
+			(void)tex_WrapMode(context, (GLenum)param, &mode);
+			break;
+		case GL_TEXTURE_BASE_LEVEL:
+		case GL_TEXTURE_MAX_LEVEL:
+			if (param < 0)
+				GLFlagError(context, 1, GL_INVALID_VALUE);
+			else if (tex)
+			{
+				if (param > 255) param = 255;
+				if (pname == GL_TEXTURE_BASE_LEVEL)
+					tex->base_level = (v3d_u8)param;
+				else
+					tex->max_level_gl = (v3d_u8)param;
+				tex->lod_key = V3D_TEX_LOD_KEY(tex);
+			}
+			break;
+		case GL_TEXTURE_MIN_LOD:
+		case GL_TEXTURE_MAX_LOD:
+			if (tex)
+			{
+				if (param < -128) param = -128;
+				if (param > 127) param = 127;
+				if (pname == GL_TEXTURE_MIN_LOD)
+					tex->min_lod = (signed char)param;
+				else
+					tex->max_lod = (signed char)param;
+				tex->lod_key = V3D_TEX_LOD_KEY(tex);
+			}
+			break;
+		default:
+			GLFlagError(context, 1, GL_INVALID_ENUM);
+	}
+}
+
 void GLTexParameteri(GLcontext context, GLenum target, GLenum pname, GLint param)
 {
+	/* The cube map's own (stage C). Every other target keeps reaching the
+	 * 2D binding below, as it always has. */
+	if (target == GL_TEXTURE_CUBE_MAP)
+	{
+		tex_CubeParameteri(context, pname, param);
+		return;
+	}
+
 	switch(pname)
 	{
 		/*
@@ -1220,6 +1313,46 @@ static V3DTexture *tex_NewObject(GLcontext context, GLuint name)
 extern int       g_mglv3d_dl_record;   /* dlist.c */
 extern void      dl_RecordBindTexture(GLcontext context, GLenum target, GLuint texture);
 
+/*
+ * glBindTexture(GL_TEXTURE_CUBE_MAP) (GL_ARB_texture_cube_map): the active
+ * unit's cube map binding, a separate one from its 2D binding, as GL has it.
+ * The first bind of an unused name makes a cube map object (V3DTexture.cube)
+ * -- as for GL_TEXTURE_2D, so the faces' glTexImage2D and glTexParameteri
+ * have an object to reach; a name already made for GL_TEXTURE_2D is refused
+ * with GL_INVALID_OPERATION, as GLBindTexture refuses a cube map on the 2D
+ * target. Name 0, the default cube map, binds nothing: this driver has no
+ * default cube map, and a unit with it samples nothing. The backend caches no
+ * pointer: the extended draw resolves the name at each draw (drawext.c).
+ */
+static void tex_BindCube(GLcontext context, GLuint texture)
+{
+	V3DTexture *tex;
+
+	if (texture != 0 && !tex_NameInRange(context, texture))
+	{
+		GLFlagError(context, 1, GL_INVALID_VALUE);
+		return;
+	}
+	if (context->textureObjects == NULL)
+		return;
+	if (texture != 0)
+	{
+		tex = context->textureObjects[texture];
+		if (tex == NULL)
+		{
+			tex = tex_NewObject(context, texture);
+			if (tex != NULL)
+				tex->cube = 1;
+		}
+		else if (!tex->cube)
+		{
+			GLFlagError(context, 1, GL_INVALID_OPERATION);
+			return;
+		}
+	}
+	context->TexUnit[context->ActiveTexture].CubeBinding = (GLint)texture;
+}
+
 void GLBindTexture(GLcontext context, GLenum target, GLuint texture)
 {
    int active;
@@ -1229,8 +1362,15 @@ void GLBindTexture(GLcontext context, GLenum target, GLuint texture)
 	if (g_mglv3d_dl_record)
 		dl_RecordBindTexture(context, target, texture);
 
-	/* GL_TEXTURE_2D is the only target this driver has; any other one is
-	 * refused, and the binding is left alone. */
+	/* GL_TEXTURE_CUBE_MAP: the active unit's cube map binding (stage C). */
+	if (target == GL_TEXTURE_CUBE_MAP)
+	{
+		tex_BindCube(context, texture);
+		return;
+	}
+
+	/* GL_TEXTURE_2D is the only other target this driver has; any other one
+	 * is refused, and the binding is left alone. */
 	if (target != GL_TEXTURE_2D) { GLFlagError(context, 1, GL_INVALID_ENUM); return; }
 
 	/* A name past the end of the tables is refused, not indexed.
@@ -1260,6 +1400,14 @@ void GLBindTexture(GLcontext context, GLenum target, GLuint texture)
 	 * the slot NULL, which the draw path treats as no texture. */
 	if (texture != 0 && context->textureObjects[texture] == NULL)
 		(void)tex_NewObject(context, texture);
+
+	/* A name made for the cube map target is not a 2D texture (GL 1.3
+	 * 3.8.12: GL_INVALID_OPERATION, the binding left alone). */
+	if (texture != 0 && context->textureObjects[texture] != NULL && context->textureObjects[texture]->cube)
+	{
+		GLFlagError(context, 1, GL_INVALID_OPERATION);
+		return;
+	}
 
    active = context->ActiveTexture;
 
@@ -1968,6 +2116,35 @@ static void tex_RestoreUnpack(GLcontext context, const tex_UnpackSave *sv)
 	context->UnpackAlign         = sv->align;
 }
 
+/* A cube map face's target as its index (GL's order, +X -X +Y -Y +Z -Z), or
+ * -1 for any other target (stage C). */
+static int tex_CubeFace(GLenum target)
+{
+	if (target >= GL_TEXTURE_CUBE_MAP_POSITIVE_X && target <= GL_TEXTURE_CUBE_MAP_NEGATIVE_Z)
+		return (int)(target - GL_TEXTURE_CUBE_MAP_POSITIVE_X);
+	return -1;
+}
+
+/* One level's texels into a 2D texture (face -1) or a cube map's face. */
+static void tex_UploadLevel(GLcontext context, V3DTexture *tex, int face, GLint level,
+                            const void *src, v3d_u32 stride)
+{
+	if (face < 0)
+		v3d_texture_upload_rgba8_level(&context->device, tex, (v3d_u8)level, src, stride);
+	else
+		v3d_texture_upload_rgba8_face(&context->device, tex, (v3d_u8)face, (v3d_u8)level, src, stride);
+}
+
+/*
+ * A CUBE MAP'S FACE (stage C) comes through here too, with its face target:
+ * the texture is the one bound to the active unit's cube map binding, every
+ * face square and of one size -- the first face's level 0 allocates all six
+ * (v3d_texture_alloc_cube), one of another size allocates them again, at the
+ * new size (GL calls a cube map with faces of two sizes incomplete; the faces
+ * specified before are then undefined until respecified) -- and each level
+ * lands in its face (v3d_texture_upload_rgba8_face). A level above 0 promotes
+ * all six faces to a mip chain at once (v3d_texture_alloc_mipchain).
+ */
 void GLTexImage2DNoMIP(GLcontext context, GLenum gltarget, GLint level, GLint internalformat, GLsizei width, GLsizei height, GLint border, GLenum format, GLenum type, const GLvoid *pixels)
 {
 	int current;
@@ -1979,8 +2156,10 @@ void GLTexImage2DNoMIP(GLcontext context, GLenum gltarget, GLint level, GLint in
 	v3d_u8 save_min, save_mag, save_mipnear, save_wraps, save_wrapt, save_env;
 	v3d_u8 save_base, save_maxlevel;
 	signed char save_minlod, save_maxlod;
+	int face = tex_CubeFace(gltarget);
 
-	current = *tex_UnitBinding(context, (int)context->ActiveTexture);
+	current = (face >= 0) ? context->TexUnit[context->ActiveTexture].CubeBinding
+	                      : *tex_UnitBinding(context, (int)context->ActiveTexture);
 
 	/* Both refused before anything is touched (tex_TypeError). */
 	{
@@ -1993,7 +2172,7 @@ void GLTexImage2DNoMIP(GLcontext context, GLenum gltarget, GLint level, GLint in
 		}
 	}
 	type = tex_UnpackType(context, type);
-	if (gltarget != GL_TEXTURE_2D) { GLFlagError(context, 1, GL_INVALID_ENUM); return; }
+	if (gltarget != GL_TEXTURE_2D && face < 0) { GLFlagError(context, 1, GL_INVALID_ENUM); return; }
 
 	/* GL 1.1 3.8.1 errors: a negative level, a size outside
 	 * 0..MGL_MAX_TEXTURE_SIZE, or a border this driver cannot honour. Size
@@ -2005,6 +2184,18 @@ void GLTexImage2DNoMIP(GLcontext context, GLenum gltarget, GLint level, GLint in
 	    height < 0 || height > MGL_MAX_TEXTURE_SIZE)
 	{
 		GLFlagError(context, 1, GL_INVALID_VALUE);
+		return;
+	}
+	/* A cube map's faces are square (GL 1.3 3.8.1: GL_INVALID_VALUE); and
+	 * name 0, the default cube map, is not here to take one. */
+	if (face >= 0 && width != height)
+	{
+		GLFlagError(context, 1, GL_INVALID_VALUE);
+		return;
+	}
+	if (face >= 0 && current == 0)
+	{
+		GLFlagError(context, 1, GL_INVALID_OPERATION);
 		return;
 	}
 
@@ -2100,20 +2291,18 @@ void GLTexImage2DNoMIP(GLcontext context, GLenum gltarget, GLint level, GLint in
 		 * incomplete anyway. NULL pixels define the level without data. */
 		if (pixels == NULL)
 		{
-			v3d_texture_upload_rgba8_level(&context->device, mip, (v3d_u8)level, NULL, 0);
+			tex_UploadLevel(context, mip, face, level, NULL, 0);
 		}
 		else if (srcfmt == V3D_SRCFMT_RGBA8 && !mip->no_alpha
 		    && tex_UnpackIsTrivial(context, width))
 		{
-			v3d_texture_upload_rgba8_level(&context->device, mip, (v3d_u8)level,
-			                               pixels, (v3d_u32)(width * 4));
+			tex_UploadLevel(context, mip, face, level, pixels, (v3d_u32)(width * 4));
 		}
 		else
 		{
 			void *lvl = tex_ConvertToRGBA8(context, (const GLubyte *)pixels, width, height, srcfmt, mip->no_alpha);
 			if (!lvl) return;
-			v3d_texture_upload_rgba8_level(&context->device, mip, (v3d_u8)level,
-			                               lvl, (v3d_u32)(width * 4));
+			tex_UploadLevel(context, mip, face, level, lvl, (v3d_u32)(width * 4));
 			tex_Free(lvl);
 		}
 		return;
@@ -2143,6 +2332,8 @@ void GLTexImage2DNoMIP(GLcontext context, GLenum gltarget, GLint level, GLint in
 			tex = tex_NewObject(context, current);
 			if (!tex) return;
 			was_new = GL_TRUE;
+			if (face >= 0)
+				tex->cube = 1;
 		}
 		else
 		{
@@ -2168,7 +2359,8 @@ void GLTexImage2DNoMIP(GLcontext context, GLenum gltarget, GLint level, GLint in
 		save_minlod  = tex->min_lod;
 		save_maxlod  = tex->max_lod;
 
-		if (v3d_texture_alloc(&context->device, tex, (v3d_u16)width, (v3d_u16)height) < 0)
+		if ((face >= 0) ? v3d_texture_alloc_cube(&context->device, tex, (v3d_u16)width) < 0
+		                : v3d_texture_alloc(&context->device, tex, (v3d_u16)width, (v3d_u16)height) < 0)
 		{
 			/* GL 1.1 2.5: an allocation that cannot be satisfied is
 			 * GL_OUT_OF_MEMORY. There is no fallback (see the slot
@@ -2231,13 +2423,13 @@ void GLTexImage2DNoMIP(GLcontext context, GLenum gltarget, GLint level, GLint in
 	if (pixels == NULL)
 	{
 		/* No data: the storage a framebuffer object renders into. */
-		v3d_texture_upload_rgba8(&context->device, tex, NULL, 0);
+		tex_UploadLevel(context, tex, face, 0, NULL, 0);
 	}
 	else if (srcfmt == V3D_SRCFMT_RGBA8 && !tex->no_alpha
 	    && tex_UnpackIsTrivial(context, width))
 	{
 		/* Already exactly what the backend wants -- no scratch buffer. */
-		v3d_texture_upload_rgba8(&context->device, tex, pixels, (v3d_u32)(width * 4));
+		tex_UploadLevel(context, tex, face, 0, pixels, (v3d_u32)(width * 4));
 	}
 	else
 	{
@@ -2245,11 +2437,19 @@ void GLTexImage2DNoMIP(GLcontext context, GLenum gltarget, GLint level, GLint in
 		 * alpha set, which cannot be done in the caller's own buffer. */
 		rgba8 = tex_ConvertToRGBA8(context, (const GLubyte *)pixels, width, height, srcfmt, tex->no_alpha);
 		if (!rgba8) return;
-		v3d_texture_upload_rgba8(&context->device, tex, rgba8, (v3d_u32)(width * 4));
+		tex_UploadLevel(context, tex, face, 0, rgba8, (v3d_u32)(width * 4));
 		tex_Free(rgba8);
 	}
 
 	tex->format = V3D_SRCFMT_RGBA8; /* always RGBA8 once resident, regardless of source format */
+
+	/* A cube map: this face's level 0 is specified; the environment belongs
+	 * to the unit's 2D texture's bookkeeping below, not to a face. */
+	if (face >= 0)
+	{
+		tex->cube_faces |= (v3d_u8)(1 << face);
+		return;
+	}
 
 	/* The ACTIVE unit's own cached env value, not unit 0's: tex_SetEnv writes
 	 * whichever object is bound at the active unit (CurrentBinding/
@@ -2299,11 +2499,14 @@ void GLTexSubImage2DNoMIP(GLcontext context, GLenum target, GLint level, GLint x
 	int srcfmt;
 	void *rgba8;
 	V3DTexture *tex;
+	/* A cube map's face (stage C): the active unit's cube map, that face. */
+	int face = tex_CubeFace(target);
 
-	current = *tex_UnitBinding(context, (int)context->ActiveTexture);
+	current = (face >= 0) ? context->TexUnit[context->ActiveTexture].CubeBinding
+	                      : *tex_UnitBinding(context, (int)context->ActiveTexture);
 
 	/* Refused, not uploaded -- see GLTexImage2DNoMIP. */
-	if (target != GL_TEXTURE_2D) { GLFlagError(context, 1, GL_INVALID_ENUM); return; }
+	if (target != GL_TEXTURE_2D && face < 0) { GLFlagError(context, 1, GL_INVALID_ENUM); return; }
 
 	/* The type refusal GLTexImage2DNoMIP has (tex_TypeError). */
 	{
@@ -2353,6 +2556,9 @@ void GLTexSubImage2DNoMIP(GLcontext context, GLenum target, GLint level, GLint x
 	}
 
 	tex = context->textureObjects[current];
+	/* No cube map bound (name 0) has no faces to update. */
+	if (face >= 0 && current == 0)
+		tex = NULL;
 	GLFlagError(context, tex == NULL, GL_INVALID_OPERATION);
 	/* GLFlagError records the error but does not return (gl.h) -- without
 	 * this explicit bail-out, `tex` being NULL here would fall straight
@@ -2422,9 +2628,14 @@ void GLTexSubImage2DNoMIP(GLcontext context, GLenum target, GLint level, GLint x
 	if (srcfmt == V3D_SRCFMT_RGBA8 && !tex->no_alpha
 	    && tex_UnpackIsTrivial(context, width))
 	{
-		v3d_texture_upload_rgba8_subimage(&context->device, tex, (v3d_u8)level,
-		                                  pixels, (v3d_u32)(width * 4),
-		                                  xoffset, yoffset, width, height);
+		if (face >= 0)
+			v3d_texture_upload_rgba8_face_subimage(&context->device, tex, (v3d_u8)face, (v3d_u8)level,
+			                                       pixels, (v3d_u32)(width * 4),
+			                                       xoffset, yoffset, width, height);
+		else
+			v3d_texture_upload_rgba8_subimage(&context->device, tex, (v3d_u8)level,
+			                                  pixels, (v3d_u32)(width * 4),
+			                                  xoffset, yoffset, width, height);
 		return;
 	}
 
@@ -2437,8 +2648,12 @@ void GLTexSubImage2DNoMIP(GLcontext context, GLenum target, GLint level, GLint x
 	 * pointer. */
 	if (rgba8 == NULL) return;
 
-	v3d_texture_upload_rgba8_subimage(&context->device, tex, (v3d_u8)level, rgba8, (v3d_u32)(width * 4),
-	                                   xoffset, yoffset, width, height);
+	if (face >= 0)
+		v3d_texture_upload_rgba8_face_subimage(&context->device, tex, (v3d_u8)face, (v3d_u8)level,
+		                                       rgba8, (v3d_u32)(width * 4), xoffset, yoffset, width, height);
+	else
+		v3d_texture_upload_rgba8_subimage(&context->device, tex, (v3d_u8)level, rgba8, (v3d_u32)(width * 4),
+		                                  xoffset, yoffset, width, height);
 
 	tex_Free(rgba8);
 }
@@ -2672,7 +2887,10 @@ static void tex_UploadCopiedRect(GLcontext context, GLenum target, GLint level,
 static int tex_CopyArgsBad(GLcontext context, GLenum target,
                            GLsizei width, GLsizei height)
 {
-	if (target != GL_TEXTURE_2D)
+	/* A cube map's face too (stage C): the copy goes through
+	 * glTexImage2D/glTexSubImage2D with the face's target. */
+	if (target != GL_TEXTURE_2D &&
+	    !(target >= GL_TEXTURE_CUBE_MAP_POSITIVE_X && target <= GL_TEXTURE_CUBE_MAP_NEGATIVE_Z))
 	{
 		GLFlagError(context, 1, GL_INVALID_ENUM);
 		return 1;

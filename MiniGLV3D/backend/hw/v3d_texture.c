@@ -182,11 +182,15 @@ static void v3d_texture_level_layout(v3d_u32 level_w, v3d_u32 level_h,
     }
 }
 
-int v3d_texture_alloc(V3DDevice* device, V3DTexture* tex, v3d_u16 width, v3d_u16 height)
+/* v3d_texture_alloc for `faces` faces: 1, a 2D texture; 6, a cube map, each
+ * face's level 0 at f * cube_stride (V3DTexture.cube). */
+static int v3d_texture_alloc_faces(V3DDevice* device, V3DTexture* tex, v3d_u16 width, v3d_u16 height,
+                                   int faces)
 {
     v3d_u32 numComponents = 4;
     v3d_u32 utile_w, utile_h, mb_width, mb_height;
     v3d_u32 padded_width, padded_height;
+    v3d_u32 bytes, stride = 0;
     enum v3d_memory_format format;
 
     memset(tex, 0, sizeof(*tex));
@@ -227,7 +231,15 @@ int v3d_texture_alloc(V3DDevice* device, V3DTexture* tex, v3d_u16 width, v3d_u16
 
     tex->tiling_format = (v3d_u8)format;
 
-    if (v3d_mem_alloc(device, &tex->texture_mem, padded_width * padded_height * numComponents + 256) < 0)
+    /* A cube map: six faces, each starting 64-byte aligned after the one
+     * before (MESA's cube_map_stride: level 0's end, aligned to 64). */
+    bytes = padded_width * padded_height * numComponents;
+    if (faces > 1)
+    {
+        stride = V3D_ALIGN(bytes, 64);
+        bytes = stride * (v3d_u32)faces;
+    }
+    if (v3d_mem_alloc(device, &tex->texture_mem, bytes + 256) < 0)
         return -1;
 
     tex->width = width;
@@ -258,7 +270,22 @@ int v3d_texture_alloc(V3DDevice* device, V3DTexture* tex, v3d_u16 width, v3d_u16
     tex->levels[0].tiling_format = (v3d_u8)format;
     tex->levels[0].ub_pad = tex->ub_pad;
 
+    if (faces > 1)
+    {
+        tex->cube = 1;
+        tex->cube_stride = stride;
+    }
     return 0;
+}
+
+int v3d_texture_alloc(V3DDevice* device, V3DTexture* tex, v3d_u16 width, v3d_u16 height)
+{
+    return v3d_texture_alloc_faces(device, tex, width, height, 1);
+}
+
+int v3d_texture_alloc_cube(V3DDevice* device, V3DTexture* tex, v3d_u16 size)
+{
+    return v3d_texture_alloc_faces(device, tex, size, size, 6);
 }
 
 /*
@@ -296,6 +323,11 @@ int v3d_texture_alloc_mipchain(V3DDevice* device, V3DTexture* tex, v3d_u8 want_l
     v3d_mem old_mem;
     v3d_u32 level0_size;
     int i;
+    /* A cube map moves its six faces, each a whole tree at cube_stride
+     * (V3DTexture.cube); a 2D texture is the one face 0. */
+    int faces = tex->cube ? 6 : 1;
+    v3d_u32 old_stride = tex->cube_stride, new_stride = 0;
+    v3d_u32 old_level0 = tex->levels[0].offset;
     /* The layout loop below rewrites levels[] before the allocation, so a
      * failed allocation must put the old table back. */
     v3d_u8 saved_levels[sizeof(tex->levels)];
@@ -351,6 +383,14 @@ int v3d_texture_alloc_mipchain(V3DDevice* device, V3DTexture* tex, v3d_u8 want_l
 
     level0_size = (v3d_u32)tex->levels[0].padded_h * tex->levels[0].stride;
 
+    /* A cube map: six trees, each from a 64-byte aligned start after the one
+     * before (MESA: cube_map_stride = align(level 0's offset + size, 64)). */
+    if (faces > 1)
+    {
+        new_stride = V3D_ALIGN(tex->levels[0].offset + level0_size, 64);
+        total = new_stride * (v3d_u32)faces;
+    }
+
     /* Allocate the new home BEFORE touching the old one, so a failure leaves
      * the old allocation in place. */
     old_mem = tex->texture_mem;
@@ -364,10 +404,15 @@ int v3d_texture_alloc_mipchain(V3DDevice* device, V3DTexture* tex, v3d_u8 want_l
     }
 
     /* Carry level 0 across. Its tiled bytes are valid as-is: only the offset
-     * changed, not the layout. */
-    memcpy((char*)V3D_ALIGN_UP((v3d_uintptr)tex->texture_mem.hostptr, 256) + tex->levels[0].offset,
-           (const char*)V3D_ALIGN_UP((v3d_uintptr)old_mem.hostptr, 256),
-           level0_size);
+     * changed, not the layout. Every face's, for a cube map. */
+    for (i = 0; i < faces; i++)
+        memcpy((char*)V3D_ALIGN_UP((v3d_uintptr)tex->texture_mem.hostptr, 256)
+                   + (v3d_u32)i * new_stride + tex->levels[0].offset,
+               (const char*)V3D_ALIGN_UP((v3d_uintptr)old_mem.hostptr, 256)
+                   + (v3d_u32)i * old_stride + old_level0,
+               level0_size);
+    if (faces > 1)
+        tex->cube_stride = new_stride;
 
     /* PARKED, not freed: level 0's base address moves here, and a draw binned
      * earlier this frame may still name the old one. Park failure is not fatal
@@ -732,6 +777,14 @@ static v3d_u32 v3d_texture_tiling_h(const V3DTexture* tex, v3d_u8 level, v3d_u32
 void v3d_texture_upload_rgba8_level(V3DDevice* device, V3DTexture* tex, v3d_u8 level,
                                      const void* src, v3d_u32 srcStride)
 {
+    v3d_texture_upload_rgba8_face(device, tex, 0, level, src, srcStride);
+}
+
+/* The one upload implementation: a 2D texture is face 0. A cube map's face f
+ * is a whole mip tree at f * cube_stride (V3DTexture.cube). */
+void v3d_texture_upload_rgba8_face(V3DDevice* device, V3DTexture* tex, v3d_u8 face, v3d_u8 level,
+                                   const void* src, v3d_u32 srcStride)
+{
     struct ExecBase* const SysBase = device->sysbase;
     char* tiledData;
     v3d_u32 level_w, level_h, dstStride;
@@ -741,12 +794,14 @@ void v3d_texture_upload_rgba8_level(V3DDevice* device, V3DTexture* tex, v3d_u8 l
 
     if (level >= tex->num_levels) return;
 
+    if (face >= 6 || (face > 0 && !tex->cube)) return;
+
     level_w = v3d_minify((v3d_u32)tex->width, (v3d_u32)level);
     level_h = v3d_minify((v3d_u32)tex->height, (v3d_u32)level);
     dstStride = level_w * 4;
 
     tiledData = (char*)V3D_ALIGN_UP((v3d_uintptr)tex->texture_mem.hostptr, 256)
-                + tex->levels[level].offset;
+                + (v3d_u32)face * tex->cube_stride + tex->levels[level].offset;
 
     /* Use whatever format the allocation actually decided (LINEARTILE/
      * UBLINEAR_1/UBLINEAR_2/full UIF), never an assumed full UIF -- must
@@ -790,6 +845,14 @@ void v3d_texture_upload_rgba8_subimage(V3DDevice* device, V3DTexture* tex, v3d_u
                                         const void* src, v3d_u32 srcStride,
                                         int xoffset, int yoffset, int width, int height)
 {
+    v3d_texture_upload_rgba8_face_subimage(device, tex, 0, level, src, srcStride,
+                                           xoffset, yoffset, width, height);
+}
+
+void v3d_texture_upload_rgba8_face_subimage(V3DDevice* device, V3DTexture* tex, v3d_u8 face, v3d_u8 level,
+                                            const void* src, v3d_u32 srcStride,
+                                            int xoffset, int yoffset, int width, int height)
+{
     struct ExecBase* const SysBase = device->sysbase;
     char* tiledData;
     v3d_u32 level_w, level_h, dstStride;
@@ -799,12 +862,14 @@ void v3d_texture_upload_rgba8_subimage(V3DDevice* device, V3DTexture* tex, v3d_u
 
     if (level >= tex->num_levels) return;
 
+    if (face >= 6 || (face > 0 && !tex->cube)) return;
+
     level_w = v3d_minify((v3d_u32)tex->width,  (v3d_u32)level);
     level_h = v3d_minify((v3d_u32)tex->height, (v3d_u32)level);
     dstStride = level_w * 4;
 
     tiledData = (char*)V3D_ALIGN_UP((v3d_uintptr)tex->texture_mem.hostptr, 256)
-                + tex->levels[level].offset;
+                + (v3d_u32)face * tex->cube_stride + tex->levels[level].offset;
 
     /* Same rule as v3d_texture_upload_rgba8_level -- a sub-image update
      * targets the SAME already-resident texture, so it must use the same
@@ -1068,6 +1133,14 @@ void v3d_texture_emit_state(V3DDevice* device, V3DContext* context, V3DTexture* 
     ts->image_height = tex->height;
     ts->image_depth_lo = 1 & 0x3FF;
     ts->image_depth_hi = 1 >> 10;
+    /* A cube map: six layers (MESA: image depth last_layer - first_layer + 1)
+     * a cube_stride apart, which the TMU takes as the array stride; the base
+     * pointer above is face 0's level 0, and TMUSCM picks the face. */
+    if (tex->cube)
+    {
+        ts->image_depth_lo = 6;
+        ts->array_stride_64_byte_aligned = tex->cube_stride >> 6;
+    }
     ts->texture_type = V3D_TEXTURE_DATA_FORMAT_RGBA8;
     ts->swizzle_r = v3d_SWIZZLE_RED;
     ts->swizzle_g = v3d_SWIZZLE_GREEN;

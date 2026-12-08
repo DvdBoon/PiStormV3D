@@ -161,6 +161,7 @@ static int      s_replaying;    /* a glCallList is executing (nesting is GLCallL
 static MGLColor s_compile_colour;   /* current colour at glNewList: GL_COMPILE leaves it */
 static MGLNormal s_compile_normal;  /* the same for the current normal */
 static GLint    s_compile_bind[MGL_TEXUNITS];  /* and the four units' bindings, and the active unit */
+static GLint    s_compile_cube[MGL_TEXUNITS];  /* and their cube map bindings (TexUnit[].CubeBinding) */
 static GLuint   s_compile_active;
 
 /* Set while a list is compiled and none is being executed: the state calls
@@ -312,6 +313,8 @@ GLenum dl_CompilingMode(void)
  * lists (dl_FreeAll). */
 void dl_SwapContext(GLcontext from, GLcontext to)
 {
+    int u;
+
     if (from)
     {
         from->DlList      = (void *)s_list;
@@ -324,6 +327,8 @@ void dl_SwapContext(GLcontext from, GLcontext to)
         from->DlCompileBind[1] = s_compile_bind[1];
         from->DlCompileBind23[0] = s_compile_bind[2];
         from->DlCompileBind23[1] = s_compile_bind[3];
+        for (u = 0; u < MGL_TEXUNITS; u++)
+            from->DlCompileCube[u] = s_compile_cube[u];
         from->DlCompileActive  = s_compile_active;
         from->DlFirstColour    = g_mglv3d_first_colour_vertex;
     }
@@ -339,6 +344,8 @@ void dl_SwapContext(GLcontext from, GLcontext to)
         s_compile_bind[1] = to->DlCompileBind[1];
         s_compile_bind[2] = to->DlCompileBind23[0];
         s_compile_bind[3] = to->DlCompileBind23[1];
+        for (u = 0; u < MGL_TEXUNITS; u++)
+            s_compile_cube[u] = to->DlCompileCube[u];
         s_compile_active  = to->DlCompileActive;
         g_mglv3d_first_colour_vertex = to->DlFirstColour;
     }
@@ -490,7 +497,10 @@ void GLNewList(GLcontext context, GLuint list, GLenum mode)
      * glTexParameter, must reach the texture it names). */
     s_compile_normal = context->NormalBuffer[context->NormalBufferPointer];
     for (u = 0; u < MGL_TEXUNITS; u++)
+    {
         s_compile_bind[u] = *tex_UnitBinding(context, u);
+        s_compile_cube[u] = context->TexUnit[u].CubeBinding;
+    }
     s_compile_active  = context->ActiveTexture;
     dl_SetRecord();
 }
@@ -518,12 +528,25 @@ void GLEndList(GLcontext context)
             GLint  t   = s_compile_bind[u];
             GLint  now = *tex_UnitBinding(context, (int)u);
 
-            if (t != 0 && (context->textureObjects == NULL || context->textureObjects[t] == NULL))
+            if (t != 0 && (context->textureObjects == NULL || context->textureObjects[t] == NULL ||
+                           context->textureObjects[t]->cube))
                 t = 0;
             if (t != now)
             {
                 GLActiveTextureARB(context, GL_TEXTURE0_ARB + u);
                 GLBindTexture(context, GL_TEXTURE_2D, (GLuint)t);
+            }
+            /* The unit's cube map binding as well (a texture now gone, or
+             * made for the other target since, as 0). */
+            t   = s_compile_cube[u];
+            now = context->TexUnit[u].CubeBinding;
+            if (t != 0 && (context->textureObjects == NULL || context->textureObjects[t] == NULL ||
+                           !context->textureObjects[t]->cube))
+                t = 0;
+            if (t != now)
+            {
+                GLActiveTextureARB(context, GL_TEXTURE0_ARB + u);
+                GLBindTexture(context, GL_TEXTURE_CUBE_MAP, (GLuint)t);
             }
         }
         GLActiveTextureARB(context, GL_TEXTURE0_ARB + s_compile_active);

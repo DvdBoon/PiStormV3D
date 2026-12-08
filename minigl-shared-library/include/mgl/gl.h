@@ -449,6 +449,51 @@ typedef unsigned int    GLenum;
 #define GL_TEXTURE_MAX_LOD_SGIS          0x813B
 #define GL_TEXTURE_BASE_LEVEL_SGIS       0x813C
 #define GL_TEXTURE_MAX_LEVEL_SGIS        0x813D
+	/* GL_ARB_texture_cube_map (GL 1.3; GL_EXT_texture_cube_map has the same
+	 * values): cube map textures on any of the four units -- the target,
+	 * its binding, the six face targets for glTexImage2D and
+	 * glTexSubImage2D, the size limit -- and texture coordinate generation's
+	 * GL_NORMAL_MAP and GL_REFLECTION_MAP, for S, T and the r coordinate's
+	 * GL_R. A unit with a cube map draws through the generated shaders
+	 * (drawext.c). GL_TEXTURE_WRAP_R is accepted on the cube map target.
+	 * Real GL values. */
+#define GL_NORMAL_MAP                    0x8511
+#define GL_REFLECTION_MAP                0x8512
+#define GL_TEXTURE_CUBE_MAP              0x8513
+#define GL_TEXTURE_BINDING_CUBE_MAP      0x8514
+#define GL_TEXTURE_CUBE_MAP_POSITIVE_X   0x8515
+#define GL_TEXTURE_CUBE_MAP_NEGATIVE_X   0x8516
+#define GL_TEXTURE_CUBE_MAP_POSITIVE_Y   0x8517
+#define GL_TEXTURE_CUBE_MAP_NEGATIVE_Y   0x8518
+#define GL_TEXTURE_CUBE_MAP_POSITIVE_Z   0x8519
+#define GL_TEXTURE_CUBE_MAP_NEGATIVE_Z   0x851A
+#define GL_PROXY_TEXTURE_CUBE_MAP        0x851B
+#define GL_MAX_CUBE_MAP_TEXTURE_SIZE     0x851C
+#define GL_NORMAL_MAP_ARB                0x8511
+#define GL_REFLECTION_MAP_ARB            0x8512
+#define GL_TEXTURE_CUBE_MAP_ARB          0x8513
+#define GL_TEXTURE_BINDING_CUBE_MAP_ARB  0x8514
+#define GL_TEXTURE_CUBE_MAP_POSITIVE_X_ARB 0x8515
+#define GL_TEXTURE_CUBE_MAP_NEGATIVE_X_ARB 0x8516
+#define GL_TEXTURE_CUBE_MAP_POSITIVE_Y_ARB 0x8517
+#define GL_TEXTURE_CUBE_MAP_NEGATIVE_Y_ARB 0x8518
+#define GL_TEXTURE_CUBE_MAP_POSITIVE_Z_ARB 0x8519
+#define GL_TEXTURE_CUBE_MAP_NEGATIVE_Z_ARB 0x851A
+#define GL_PROXY_TEXTURE_CUBE_MAP_ARB    0x851B
+#define GL_MAX_CUBE_MAP_TEXTURE_SIZE_ARB 0x851C
+#define GL_NORMAL_MAP_EXT                0x8511
+#define GL_REFLECTION_MAP_EXT            0x8512
+#define GL_TEXTURE_CUBE_MAP_EXT          0x8513
+#define GL_TEXTURE_BINDING_CUBE_MAP_EXT  0x8514
+#define GL_TEXTURE_CUBE_MAP_POSITIVE_X_EXT 0x8515
+#define GL_TEXTURE_CUBE_MAP_NEGATIVE_X_EXT 0x8516
+#define GL_TEXTURE_CUBE_MAP_POSITIVE_Y_EXT 0x8517
+#define GL_TEXTURE_CUBE_MAP_NEGATIVE_Y_EXT 0x8518
+#define GL_TEXTURE_CUBE_MAP_POSITIVE_Z_EXT 0x8519
+#define GL_TEXTURE_CUBE_MAP_NEGATIVE_Z_EXT 0x851A
+#define GL_PROXY_TEXTURE_CUBE_MAP_EXT    0x851B
+#define GL_MAX_CUBE_MAP_TEXTURE_SIZE_EXT 0x851C
+#define GL_TEXTURE_WRAP_R                0x8072
 #define MGL_UBYTE_BGRA                   0x7018
 #define MGL_UBYTE_ARGB                   0x7019
 #define MGL_UNSIGNED_SHORT_5_6_5         0x701A

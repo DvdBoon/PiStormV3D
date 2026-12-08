@@ -354,6 +354,15 @@ typedef struct MGLTexUnit_t
 	GLenum      OperandAlpha[3];    /* GL_OPERANDn_ALPHA */
 	GLfloat     RGBScale;           /* GL_RGB_SCALE: 1, 2 or 4 */
 	GLfloat     AlphaScale;         /* GL_ALPHA_SCALE: 1, 2 or 4 */
+
+	/*
+	 * GL_ARB_texture_cube_map (stage C, texcube.c). APPENDED. The cube-map
+	 * enable and binding are here for all four units -- a cube map takes
+	 * precedence over the unit's 2D texture, and its binding is a separate
+	 * one (GL 1.3 3.8.12).
+	 */
+	GLboolean   EnabledCube;        /* glEnable(GL_TEXTURE_CUBE_MAP) */
+	GLint       CubeBinding;        /* the GL_TEXTURE_CUBE_MAP binding's name */
 } MGLTexUnit;
 
 /* Framebuffer and renderbuffer objects: defined in gl/src/fbo.c. */
@@ -1337,6 +1346,11 @@ struct GLcontext_t
 	 * back at glEndList (dlist.c). Appended rather than widening that
 	 * array, which would move every field after it. */
 	GLint                   DlCompileBind23[2];
+
+	/* Every unit's cube map binding at glNewList (stage C, TexUnit[].
+	 * CubeBinding), saved like DlCompileBind[] while another context runs:
+	 * GL_COMPILE puts them back at glEndList too (dlist.c). */
+	GLint                   DlCompileCube[MGL_TEXUNITS];
 };
 
 #define     CurrentT  (&(context->Texture[context->TextureNr]))

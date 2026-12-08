@@ -610,6 +610,13 @@ static int mgl_QueryState(GLcontext context, GLenum pname, GLfloat *v)
 		case MGL_MAX_LIST_NESTING:   v[0] = 64.0f;                                        return 1;
 		case GL_TEXTURE_GEN_S:       v[0] = (GLfloat)context->TextureGenS_State;         return 1;
 		case GL_TEXTURE_GEN_T:       v[0] = (GLfloat)context->TextureGenT_State;         return 1;
+		/* The cube map is the ACTIVE unit's (texcube.c). */
+		case GL_TEXTURE_CUBE_MAP:
+			v[0] = (GLfloat)context->TexUnit[context->ActiveTexture].EnabledCube;
+			return 1;
+		case GL_TEXTURE_BINDING_CUBE_MAP:
+			v[0] = (GLfloat)context->TexUnit[context->ActiveTexture].CubeBinding;
+			return 1;
 		case GL_TEXTURE_2D:
 			{
 				extern GLboolean *tex_UnitEnable(GLcontext context, int u);
@@ -756,6 +763,8 @@ static int mgl_QueryState(GLcontext context, GLenum pname, GLfloat *v)
 		/* Four: units 2 and 3, and any unit in GL_COMBINE, draw through the
 		 * generated shaders (drawext.c, mglv3d_ExtEmit). */
 		case GL_MAX_TEXTURE_UNITS_ARB: v[0] = (GLfloat)MGL_TEXUNITS; return 1;
+		/* A cube map's face is a 2D texture's level 0, the same limit. */
+		case GL_MAX_CUBE_MAP_TEXTURE_SIZE: v[0] = (GLfloat)MGL_MAX_TEXTURE_SIZE; return 1;
 		/* The server and client active units (GL_ARB_multitexture). */
 		case GL_ACTIVE_TEXTURE_ARB:
 			v[0] = (GLfloat)(GL_TEXTURE0_ARB + context->ActiveTexture);
@@ -1126,6 +1135,7 @@ GLboolean GLIsEnabled(GLcontext context, GLenum cap)
 		case GL_TEXTURE_GEN_S:
 		case GL_TEXTURE_GEN_T:
 		case GL_TEXTURE_2D:
+		case GL_TEXTURE_CUBE_MAP:
 		case GL_DEPTH_WRITEMASK:
 		case GL_LIGHTING:
 		case GL_COLOR_MATERIAL:
