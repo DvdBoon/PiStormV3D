@@ -22,7 +22,7 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
-	1.26 (20261208) - 22 AREAS, one revision for the day.
+	1.26 (20261208) - 25 AREAS, one revision for the day.
 	
 	                  MULTITEXTURE TAKES THE PRIMARY COLOUR, AND THE GL_GREATER ALPHA TEST. With
 	                  GL_MODULATE on both units and no fog a multitextured draw is now colour x texel0 x
@@ -172,6 +172,31 @@ mgl.lib/--changelog--
 	                  shaders, which read the matrices from GPU memory per vertex; any other draw with
 	                  GL_VERTEX_BLEND_ARB enabled is drawn unblended, and GL_EXTENSIONS names neither
 	                  extension.
+	
+	                  BORDER CLAMP AND ANISOTROPIC FILTERING (#50). GL_CLAMP_TO_BORDER wraps onto the
+	                  sampler's border, which samples GL_TEXTURE_BORDER_COLOR in the texture's own form;
+	                  GL_TEXTURE_MAX_ANISOTROPY_EXT, 1 to 16, turns on the sampler's anisotropic filter at
+	                  2x to 16x, and GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT answers 16. glTexParameterfv,
+	                  glTexParameteriv, glGetTexParameterfv and glGetTexParameteriv are entry points,
+	                  dispatch slots 233-236, so the table has 251 slots; the queries answer every parameter
+	                  glTexParameteri takes and the border colour. GL_EXTENSIONS names
+	                  GL_ARB_texture_border_clamp and GL_EXT_texture_filter_anisotropic.
+	
+	                  FOUR TEXTURE UNITS AND GL_COMBINE (#51). glActiveTextureARB, glClientActiveTextureARB
+	                  and glMultiTexCoord2fARB take units 0 to 3, and GL_MAX_TEXTURE_UNITS_ARB answers 4;
+	                  glTexEnv takes GL_COMBINE and its parameters per unit (GL_ARB_texture_env_combine,
+	                  _dot3 and _crossbar, all three in GL_EXTENSIONS). A draw with unit 2 or 3 enabled, or
+	                  GL_COMBINE on an enabled unit, is drawn by shaders generated for its texture state at
+	                  run time; every other draw keeps its shaders. GL_COMPILE puts back all four units'
+	                  bindings at glEndList.
+	
+	                  CUBE MAPS AND TEXGEN PER UNIT (#52). GL_TEXTURE_CUBE_MAP textures: a binding and an
+	                  enable per unit, the six faces through glTexImage2D, glTexSubImage2D, the copies and
+	                  gluBuild2DMipmaps, GL_TEXTURE_WRAP_R, and the border colour, anisotropy and
+	                  glGetTexParameter as for a 2D texture; GL_MAX_CUBE_MAP_TEXTURE_SIZE answers 4096.
+	                  glTexGen and GL_TEXTURE_GEN_S, _T and _R act on the active unit, with
+	                  GL_REFLECTION_MAP and GL_NORMAL_MAP; a cube map reads r from glTexCoord3f/4f or the
+	                  generated r. GL_EXTENSIONS names GL_ARB_texture_cube_map and GL_EXT_texture_cube_map.
 	
 	1.25 (20261207) - 17 AREAS, one revision for the day.
 	

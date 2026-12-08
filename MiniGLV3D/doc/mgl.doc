@@ -209,6 +209,10 @@ mgl.lib/glDeleteRenderbuffersEXT
 mgl.lib/glRenderbufferStorageEXT
 mgl.lib/glGetRenderbufferParameterivEXT
 mgl.lib/glGenerateMipmapEXT
+mgl.lib/glTexParameterfv
+mgl.lib/glTexParameteriv
+mgl.lib/glGetTexParameterfv
+mgl.lib/glGetTexParameteriv
 mgl.lib/glWeightbvARB
 mgl.lib/glWeightsvARB
 mgl.lib/glWeightivARB
@@ -354,7 +358,7 @@ mgl.lib/--info--
 	  - 1D textures: glTexImage1D, glTexSubImage1D, glCopyTexImage1D and
 	    glCopyTexSubImage1D. GL_TEXTURE_1D IS a token, so glEnable refuses
 	    it; see glEnable. All four 2D forms are here.
-	  - Texture queries of any kind: glGetTexImage, glGetTexParameter*,
+	  - Texture queries other than glGetTexParameterfv/iv: glGetTexImage,
 	    glGetTexLevelParameter*, glGetTexGen* and glGetTexEnv*. The
 	    state queries themselves are here -- glGetBooleanv, glGetFloatv,
 	    glGetIntegerv, glGetDoublev and glGetPointerv.
@@ -2859,7 +2863,8 @@ mgl.lib/glCopyTexImage2D
 		copy.
 
 		INPUTS
-		target - must be GL_TEXTURE_2D
+		target - GL_TEXTURE_2D, or a cube map face, GL_TEXTURE_CUBE_MAP_POSITIVE_X
+		         to GL_TEXTURE_CUBE_MAP_NEGATIVE_Z
 		level - the mipmap level to define
 		internalformat - the base internal format for the new level
 		x - window x of the source rectangle, bottom-origin
@@ -2901,7 +2906,8 @@ mgl.lib/glCopyTexImage2D
 		tightly packed.
 
 		border must be 0 or the call records GL_INVALID_VALUE. A target other
-		than GL_TEXTURE_2D is GL_INVALID_ENUM; a negative width or height is
+		than GL_TEXTURE_2D or a face (the active unit's cube map) is
+		GL_INVALID_ENUM; a negative width or height is
 		GL_INVALID_VALUE.
 
 		SEEALSO
@@ -2924,7 +2930,8 @@ mgl.lib/glCopyTexSubImage2D
 		the colour buffer.
 
 		INPUTS
-		target - must be GL_TEXTURE_2D
+		target - GL_TEXTURE_2D, or a cube map face, GL_TEXTURE_CUBE_MAP_POSITIVE_X
+		         to GL_TEXTURE_CUBE_MAP_NEGATIVE_Z
 		level - the mipmap level to update
 		xoffset - x offset within the texture level
 		yoffset - y offset within the texture level
@@ -2951,7 +2958,8 @@ mgl.lib/glCopyTexSubImage2D
 		The texture level must already exist at the right size --
 		glTexImage2D or glCopyTexImage2D has to define it first.
 
-		A target other than GL_TEXTURE_2D is GL_INVALID_ENUM; a negative
+		A target other than GL_TEXTURE_2D or a face (the active unit's cube
+		map) is GL_INVALID_ENUM; a negative
 		width or height is GL_INVALID_VALUE. A zero width or height is legal
 		and does nothing.
 
@@ -3017,7 +3025,7 @@ mgl.lib/glDeleteTextures
 
 		Deleting a texture that is still bound reverts that unit's binding to
 		the default texture and clears the unit's cached texture pointer, as
-		GL specifies, for both texture units.
+		GL specifies, for every texture unit, its cube map binding included.
 
 		The GPU allocation is PARKED rather than freed at once: a draw binned
 		earlier in the same frame can still name the block's address, and the
@@ -3251,7 +3259,9 @@ mgl.lib/glEnable
 		ACTED ON -- these reach the hardware or the shader selection:
 		GL_ALPHA_TEST (selects an alpha-test fragment shader variant),
 		GL_BLEND, GL_TEXTURE_2D (per texture unit, the ACTIVE one),
-		GL_TEXTURE_GEN_S, GL_TEXTURE_GEN_T, GL_FOG, GL_SCISSOR_TEST,
+		GL_TEXTURE_GEN_S, GL_TEXTURE_GEN_T, GL_TEXTURE_GEN_R and
+		GL_TEXTURE_CUBE_MAP (the ACTIVE unit's; see glTexGeni and
+		glBindTexture), GL_FOG, GL_SCISSOR_TEST,
 		GL_CULL_FACE, GL_DEPTH_TEST (also recomputes the early-Z direction),
 		GL_POLYGON_OFFSET_FILL, GL_LIGHTING, GL_LIGHT0 to GL_LIGHT7 (both
 		refold the light-times-material products), and MiniGL's own
@@ -3295,7 +3305,7 @@ mgl.lib/glEnable
 		Capabilities GL 1.1 has and this driver does not: GL_STENCIL_TEST,
 		GL_CLIP_PLANEi, GL_POLYGON_SMOOTH, GL_LINE_STIPPLE, GL_POLYGON_STIPPLE,
 		GL_TEXTURE_1D, GL_COLOR_LOGIC_OP, GL_INDEX_LOGIC_OP, GL_AUTO_NORMAL,
-		GL_TEXTURE_GEN_R, GL_TEXTURE_GEN_Q and the GL_MAP1_ and GL_MAP2_
+		GL_TEXTURE_GEN_Q and the GL_MAP1_ and GL_MAP2_
 		evaluator maps. Enabling one records GL_INVALID_ENUM; disabling one is
 		no error and changes nothing, the capability being off, as glIsEnabled
 		answers. Every one of those IS a token value in <mgl/gl.h>.
@@ -3621,14 +3631,16 @@ mgl.lib/glGetBooleanv
 		poll glGetError would otherwise read its own stack.
 
 		The table is not all of GL 1.1. Notable names it does NOT answer:
-		the fog state, the texture-object state (there is no
-		glGetTexParameter or glGetTexEnv at all), the texgen state,
+		the fog state, the texture environment and the texgen modes and
+		planes (there is no glGetTexEnv or glGetTexGen; a texture object's
+		parameters read back through glGetTexParameterfv),
 		GL_STENCIL_BITS and anything stencil, and GL_SUBPIXEL_BITS.
 
 		GL_POLYGON_MODE answers TWO values, front then back, as GL 6.1.1
 		specifies.
 
-		GL_TEXTURE_2D answers for the ACTIVE texture unit only.
+		GL_TEXTURE_2D, GL_TEXTURE_CUBE_MAP, GL_TEXTURE_BINDING_CUBE_MAP and
+		GL_TEXTURE_GEN_S, _T and _R answer for the ACTIVE texture unit only.
 
 		GL_DEPTH_WRITEMASK answers glDepthMask's field, which is also the
 		field glEnable(GL_DEPTH_WRITEMASK) writes -- see glEnable().
@@ -3637,6 +3649,12 @@ mgl.lib/glGetBooleanv
 		compiled and its mode, 0 outside glNewList/glEndList; GL_LIST_BASE
 		answers 0, there being no glListBase; GL_MAX_LIST_NESTING (0x0B31,
 		which <mgl/gl.h> does not name) answers 64, GL's minimum.
+
+		TEXTURE UNITS AND TEXTURES: GL_MAX_TEXTURE_UNITS_ARB answers 4, and
+		GL_ACTIVE_TEXTURE_ARB and GL_CLIENT_ACTIVE_TEXTURE_ARB the selected
+		units as GL_TEXTUREn_ARB; GL_MAX_CUBE_MAP_TEXTURE_SIZE answers 4096, a
+		face being a 2D texture's level 0, and
+		GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT 16.
 
 		FRAMEBUFFER OBJECTS: GL_FRAMEBUFFER_BINDING_EXT and
 		GL_RENDERBUFFER_BINDING_EXT answer the bound names,
@@ -3909,8 +3927,13 @@ mgl.lib/glGetString
 		GL_EXT_framebuffer_object, GL_EXT_texture_env_add (GL_ADD; see
 		glTexEnvi), GL_SGIS_texture_edge_clamp, GL_EXT_texture_edge_clamp,
 		GL_EXT_bgra (see glTexImage2D and glReadPixels), GL_EXT_rescale_normal
-		(see glLightfv), GL_SGIS_texture_lod (see glTexParameteri) and
-		GL_EXT_separate_specular_color (see glLightModelf).
+		(see glLightfv), GL_SGIS_texture_lod (see glTexParameteri),
+		GL_EXT_separate_specular_color (see glLightModelf),
+		GL_ARB_texture_border_clamp and GL_EXT_texture_filter_anisotropic
+		(see glTexParameteri), GL_ARB_texture_env_combine,
+		GL_ARB_texture_env_dot3 and GL_ARB_texture_env_crossbar (see
+		glTexEnvi), and GL_ARB_texture_cube_map and GL_EXT_texture_cube_map
+		(see glBindTexture).
 		THE MGL_ PREFIXES ARE DELIBERATE and
 		must stay: "GL_MGL_ARB_multitexture" contains
 		"GL_ARB_multitexture" as a substring, so strstr-based detection still
@@ -4003,8 +4026,8 @@ mgl.lib/glIsEnabled
 		those is valid. The list is explicit: GL_STENCIL_TEST,
 		GL_POLYGON_SMOOTH, GL_LINE_STIPPLE, GL_POLYGON_STIPPLE,
 		GL_COLOR_LOGIC_OP, GL_INDEX_LOGIC_OP, GL_TEXTURE_1D, GL_AUTO_NORMAL,
-		GL_TEXTURE_GEN_R, GL_TEXTURE_GEN_Q, the six GL_CLIP_PLANEn and the
-		eighteen GL_MAP1_/GL_MAP2_ evaluator maps -- 34 names. GL_NORMALIZE
+		GL_TEXTURE_GEN_Q, the six GL_CLIP_PLANEn and the eighteen
+		GL_MAP1_/GL_MAP2_ evaluator maps -- 33 names. GL_NORMALIZE
 		and GL_LINE_SMOOTH answer what glEnable set. GL_COLOR_MATERIAL is
 		not among them; see glColorMaterial.
 		
@@ -4026,7 +4049,8 @@ mgl.lib/glIsEnabled
 		palette matrix instead, as GL_ARB_matrix_palette specifies; only
 		glIsEnabled answers that name's enable.
 
-		GL_TEXTURE_2D answers for the ACTIVE texture unit only.
+		GL_TEXTURE_2D, GL_TEXTURE_CUBE_MAP and GL_TEXTURE_GEN_S, _T and _R
+		answer for the ACTIVE texture unit only.
 
 		GL_DEPTH_WRITEMASK answers glDepthMask's field, not the one
 		glEnable(GL_DEPTH_WRITEMASK) writes.
@@ -4608,9 +4632,9 @@ mgl.lib/glPrioritizeTextures
 		an upload goes into the texture's own allocation and nothing is ever
 		paged out to make room for another -- so there is no decision a
 		priority could influence. GL also makes the priority readable through
-		glGetTexParameter, which does not exist here, so a stored value could
-		never be asked for either. Validating the call is the complete
-		implementation.
+		glGetTexParameter, which does not answer GL_TEXTURE_PRIORITY here, so a
+		stored value could never be asked for either. Validating the call is
+		the complete implementation.
 
 		A negative n records GL_INVALID_VALUE; a call between glBegin and
 		glEnd records GL_INVALID_OPERATION. Names that are 0 or not textures
@@ -5104,7 +5128,8 @@ mgl.lib/glTexEnvfv
 		
 		INPUTS
 		target - GL_TEXTURE_ENV, the only accepted value
-		pname - GL_TEXTURE_ENV_COLOR, or GL_TEXTURE_ENV_MODE
+		pname - GL_TEXTURE_ENV_COLOR, GL_TEXTURE_ENV_MODE, or a GL_COMBINE
+		        parameter (see glTexEnvi), the two scales as floats
 		params - pointer to four GLfloats; one for the mode
 		
 		NOTES
@@ -5113,8 +5138,10 @@ mgl.lib/glTexEnvfv
 		is (0,0,0,0), which makes GL_BLEND darken toward black.
 		
 		THE COLOUR IS PER TEXTURE UNIT, like the mode (GL 1.1 3.8.9), so
-		glActiveTextureARB selects which unit this addresses. Unit 1 has no
-		GL_BLEND combine, so only unit 0's is read.
+		glActiveTextureARB selects which unit this addresses. Outside an
+		extended draw (see glTexEnvi) unit 1 has no GL_BLEND combine and only
+		unit 0's is read; an extended draw reads every unit's, for GL_BLEND and
+		for GL_COMBINE's GL_CONSTANT.
 		
 		THE COMPONENTS ARE CLAMPED to [0,1] on the way in, as GL specifies. The
 		shader multiplies the colour by a texel already in that range and the
@@ -5148,15 +5175,16 @@ mgl.lib/glTexEnvi
 
 		INPUTS
 		target - GL_TEXTURE_ENV, the only accepted value
-		pname - GL_TEXTURE_ENV_MODE, the only accepted value here;
+		pname - GL_TEXTURE_ENV_MODE, or one of GL_COMBINE's parameters (NOTES);
 		        GL_TEXTURE_ENV_COLOR needs four floats, so glTexEnvfv takes it
-		param - GL_MODULATE, GL_DECAL, GL_REPLACE, GL_BLEND or GL_ADD
+		param - GL_MODULATE, GL_DECAL, GL_REPLACE, GL_BLEND, GL_ADD or
+		        GL_COMBINE; for a combine parameter, its value
 
 		NOTES
 		target, pname AND param ARE ALL VALIDATED: any other value records
-		GL_INVALID_ENUM and changes nothing. GL_COMBINE and the rest of GL 1.3's
-		combiner family land there, as does GL_TEXTURE_ENV_COLOR, which needs four
-		floats -- glTexEnvfv takes that one.
+		GL_INVALID_ENUM (a scale other than 1, 2 or 4, GL_INVALID_VALUE) and
+		changes nothing. GL_TEXTURE_ENV_COLOR, which needs four floats, is refused
+		here -- glTexEnvfv takes that one.
 
 		ALL FIVE MODES ARE REAL ON UNIT 0, and three of them cost no shader:
 		GL_MODULATE is what the textured fragment shaders compute, and GL_REPLACE
@@ -5196,12 +5224,36 @@ mgl.lib/glTexEnvi
 		UNIT 1 TAKES GL_MODULATE, GL_DECAL, GL_REPLACE AND GL_ADD -- its combine is
 		a separate dispatch; see mglDrawMultitexBuffer. GL_ADD is drawn with and
 		without fog but not under lighting: a lit multitextured draw renders it
-		as GL_MODULATE. GL_BLEND on unit 1 renders as GL_MODULATE.
+		as GL_MODULATE. GL_BLEND on unit 1 renders as GL_MODULATE. An extended
+		draw (below) takes every unit's mode as its real combiner.
 
 		THE PRIMARY COLOUR ON A MULTITEXTURED DRAW: with GL_MODULATE on both
 		units and no fog it is colour x texel0 x texel1, GL 1.1 3.8.9, and a
 		draw in white takes the shader without the colour. The other unit 1
 		combines draw as if the primary colour were white.
+
+		GL_COMBINE (GL_ARB_texture_env_combine, _dot3 and _crossbar):
+		GL_COMBINE_RGB and GL_COMBINE_ALPHA take GL_REPLACE, GL_MODULATE,
+		GL_ADD, GL_ADD_SIGNED, GL_INTERPOLATE or GL_SUBTRACT, and
+		GL_COMBINE_RGB also GL_DOT3_RGB and GL_DOT3_RGBA; GL_SOURCE0_RGB to
+		GL_SOURCE2_ALPHA take GL_TEXTURE, GL_CONSTANT, GL_PRIMARY_COLOR,
+		GL_PREVIOUS or GL_TEXTURE0_ARB to GL_TEXTURE3_ARB; GL_OPERAND0_RGB to
+		GL_OPERAND2_RGB take GL_SRC_COLOR, GL_ONE_MINUS_SRC_COLOR,
+		GL_SRC_ALPHA or GL_ONE_MINUS_SRC_ALPHA, the alpha operands the last
+		two; GL_RGB_SCALE and GL_ALPHA_SCALE take 1, 2 or 4. They are kept per
+		unit whatever its mode and read when the mode is GL_COMBINE.
+
+		THE EXTENDED DRAW. A draw with texture unit 2 or 3 enabled, GL_COMBINE
+		on an enabled unit, a cube map (see glBindTexture), GL_REFLECTION_MAP
+		or GL_NORMAL_MAP texgen, or texgen on an enabled unit 1, 2 or 3 (see
+		glTexGeni) is drawn by shaders generated for its texture state and
+		assembled at the first draw that needs them, every unit's mode taken
+		as GL 1.3's combiner for it. Such a draw takes units 2 and 3's
+		coordinates from glMultiTexCoord2fARB in immediate mode and their
+		current coordinate in an array draw; only unit 0's texture matrix
+		applies, and a lit one ignores GL_COLOR_MATERIAL and a real w. A
+		buffer-object draw that is an extended one is gathered (see
+		glBufferData). Every other draw keeps the shaders described above.
 
 		THE MODE IS PER TEXTURE UNIT, as GL 1.1 3.8.9 requires, so binding a
 		different texture does not change it. glActiveTextureARB selects which
@@ -5231,15 +5283,14 @@ mgl.lib/glTexGenfv
 		usable.
 
 		INPUTS
-		coord - GL_S or GL_T
+		coord - GL_S, GL_T or GL_R
 		pname - GL_OBJECT_PLANE, GL_EYE_PLANE or GL_TEXTURE_GEN_MODE
 		params - four plane coefficients, or one mode value
 
 		NOTES
-		GL_R AND GL_Q ARE NOT SUPPORTED and are refused with
-		GL_INVALID_ENUM. The hardware-facing vertex carries u0/v0/u1/v1 and
-		no r or q, so generating them would mean changing the vertex format,
-		the attribute record and the shaders.
+		GL_Q IS NOT SUPPORTED and is refused with GL_INVALID_ENUM. The planes
+		are the ACTIVE unit's, as the mode is (see glTexGeni), and GL_R's is
+		read only by a cube map.
 
 		GL_EYE_PLANE IS TRANSFORMED ONCE, HERE, by the inverse of the
 		modelview current at this call, which is exactly what GL specifies. A
@@ -5273,28 +5324,38 @@ mgl.lib/glTexGeni
 
 		FUNCTION
 		Selects the automatic texture coordinate generation function for one
-		coordinate, used when GL_TEXTURE_GEN_S or GL_TEXTURE_GEN_T is
-		enabled.
+		coordinate of the ACTIVE texture unit, used when GL_TEXTURE_GEN_S,
+		GL_TEXTURE_GEN_T or GL_TEXTURE_GEN_R is enabled on it.
 
 		INPUTS
-		coord - GL_S or GL_T
+		coord - GL_S, GL_T or GL_R
 		mode - GL's pname; must be GL_TEXTURE_GEN_MODE
-		map - the generation function: GL_SPHERE_MAP, GL_OBJECT_LINEAR or
-		      GL_EYE_LINEAR
+		map - the generation function: GL_SPHERE_MAP (not for GL_R),
+		      GL_OBJECT_LINEAR, GL_EYE_LINEAR, GL_REFLECTION_MAP or
+		      GL_NORMAL_MAP
 
 		NOTES
 		The parameter names are misleading and are kept only because the
 		prototype is published: `mode` is GL's pname and `map` is its value.
 
-		THREE MODES ARE PERFORMED -- sphere map, object linear and eye
-		linear. Any other value is stored and then IGNORED by the draw path,
-		which leaves that coordinate exactly as the application supplied it,
-		and no error is recorded. The mode value is not validated here.
+		FIVE MODES ARE PERFORMED -- sphere map, object linear and eye linear,
+		and GL_REFLECTION_MAP and GL_NORMAL_MAP (GL_ARB_texture_cube_map). Any
+		other value is stored and then IGNORED by the draw path, which leaves
+		that coordinate exactly as the application supplied it, and no error
+		is recorded. The mode value is not validated here, except that GL_R
+		refuses GL_SPHERE_MAP with GL_INVALID_ENUM, as GL does.
+
+		PER UNIT, as GL 1.3 makes it: the call sets the active unit's mode,
+		and r is read by a cube map alone. Unit 0's S and T in the three GL
+		1.1 modes are generated where every other draw is; GL_REFLECTION_MAP
+		and GL_NORMAL_MAP and any mode on units 1-3 make the draw an extended
+		one (see glTexEnvi), as a cube map does, which generates them and r on
+		the CPU per vertex from the eye-space position and normal.
 
 		THE DEFAULT IS GL_EYE_LINEAR, GL 1.1 2.10.4's own, with the default
-		planes S = (1,0,0,0) and T = (0,1,0,0).
+		planes S = (1,0,0,0), T = (0,1,0,0) and R = (0,0,0,0), on every unit.
 
-		GL_R and GL_Q are refused with GL_INVALID_ENUM -- see glTexGenfv().
+		GL_Q is refused with GL_INVALID_ENUM, as GL_R is with GL_SPHERE_MAP.
 		glTexGeniv and glTexGend do not exist, and there is no glGetTexGen.
 
 		Both spellings of the pname are accepted, this header's positional
@@ -5321,7 +5382,8 @@ mgl.lib/glTexImage2D
 		pixels into the hardware's tiled layout.
 
 		INPUTS
-		target - must be GL_TEXTURE_2D
+		target - GL_TEXTURE_2D, or a cube map face, GL_TEXTURE_CUBE_MAP_POSITIVE_X
+		         to GL_TEXTURE_CUBE_MAP_NEGATIVE_Z
 		level - the mipmap level; level 0 defines the texture
 		internalformat - see NOTES; its base format is used
 		width - width in texels
@@ -5394,7 +5456,15 @@ mgl.lib/glTexImage2D
 		is what glGetIntegerv(GL_MAX_TEXTURE_SIZE) reports.
 
 		GL_PROXY_TEXTURE_2D does not exist, and neither does glTexImage1D or
-		glTexImage3D. A target other than GL_TEXTURE_2D is GL_INVALID_ENUM.
+		glTexImage3D. A target other than GL_TEXTURE_2D or a face is
+		GL_INVALID_ENUM.
+
+		A CUBE MAP FACE goes into the cube map bound at the active unit. Faces
+		are square (GL_INVALID_VALUE otherwise); name 0 has no cube map to
+		take one (GL_INVALID_OPERATION); the first face's level 0 allocates
+		all six at its size, and a face of another size allocates them again.
+		A face into a 2D texture, or a GL_TEXTURE_2D image into a cube map,
+		records GL_INVALID_OPERATION.
 
 		Width and height are range-checked against MGL_MAX_TEXTURE_SIZE, the
 		same 4096 that glGetIntegerv(GL_MAX_TEXTURE_SIZE) reports, and a
@@ -5424,21 +5494,25 @@ mgl.lib/glTexParameteri
 		glTexParameteri( GLenum, GLenum, GLint )
 
 		FUNCTION
-		Sets a filtering or wrapping parameter for the texture bound at the
-		active unit.
+		Sets a filtering, wrapping, level or anisotropy parameter for the
+		texture bound at the active unit.
 
 		INPUTS
-		target - ignored
+		target - GL_TEXTURE_CUBE_MAP for the active unit's cube map; any
+		         other value reaches its 2D texture
 		pname - GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER,
-		        GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T,
+		        GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T, GL_TEXTURE_WRAP_R (a
+		        cube map), GL_TEXTURE_MAX_ANISOTROPY_EXT,
 		        GL_TEXTURE_BASE_LEVEL, GL_TEXTURE_MAX_LEVEL,
 		        GL_TEXTURE_MIN_LOD or GL_TEXTURE_MAX_LOD
-		param - the filter, wrap mode, level or LOD
+		param - the filter, wrap mode, level, LOD or anisotropy
 
 		NOTES
-		EIGHT PARAMETERS, AND NO OTHERS. GL_TEXTURE_BORDER_COLOR and
-		GL_TEXTURE_PRIORITY are LEGAL GL 1.1 NAMES that this call refuses with
-		GL_INVALID_ENUM rather than ignoring.
+		NINE PARAMETERS on a 2D texture, ten on a cube map, and no others.
+		GL_TEXTURE_BORDER_COLOR takes four values, so glTexParameterfv and
+		glTexParameteriv set it and this call refuses it with GL_INVALID_ENUM,
+		as GL has it for the one-value forms; GL_TEXTURE_PRIORITY is refused
+		the same way.
 		
 		GL_SGIS_texture_lod: GL_TEXTURE_BASE_LEVEL and GL_TEXTURE_MAX_LEVEL
 		limit the levels the texture unit may pick, never past the last level
@@ -5448,13 +5522,25 @@ mgl.lib/glTexParameteri
 		glTexParameterf reaches this call as an integer. GL's defaults leave a
 		texture as it was.
 
-		`target` is ignored; there is only GL_TEXTURE_2D.
+		`target` GL_TEXTURE_CUBE_MAP reaches the cube map bound at the active
+		unit (nothing, with name 0 bound, though a wrong wrap, level or
+		anisotropy is still refused); every other value reaches the active
+		unit's 2D texture.
 
-		THE WRAP MODES ARE A TWO-WAY CHOICE. GL_REPEAT maps to repeat, and
-		GL_CLAMP and GL_CLAMP_TO_EDGE (GL_SGIS_texture_edge_clamp, 0x812F)
-		both map to the hardware's clamp-to-edge: GL_CLAMP's blend into the
-		border colour at the edge under GL_LINEAR is not done. Any other
-		value records GL_INVALID_ENUM and leaves the mode unchanged.
+		THE WRAP MODES. GL_REPEAT maps to repeat; GL_CLAMP and
+		GL_CLAMP_TO_EDGE (GL_SGIS_texture_edge_clamp, 0x812F) both map to the
+		hardware's clamp-to-edge: GL_CLAMP's blend into the border colour at
+		the edge under GL_LINEAR is not done; GL_CLAMP_TO_BORDER
+		(GL_ARB_texture_border_clamp, 0x812D) maps to the hardware's border,
+		which samples GL_TEXTURE_BORDER_COLOR outside [0,1] -- see
+		glTexParameterfv. Any other value records GL_INVALID_ENUM and leaves
+		the mode unchanged.
+
+		GL_EXT_texture_filter_anisotropic: GL_TEXTURE_MAX_ANISOTROPY_EXT below
+		1 records GL_INVALID_VALUE and above 16 is 16; GL's default, 1, is
+		off. Above 1 the sampler's anisotropic filter is on at the smallest of
+		2x, 4x, 8x and 16x that holds the value, and the filters and LOD
+		limits stand as set.
 
 		All six GL minification filters are accepted, but the hardware has
 		one bit for the between-level filter, so GL_NEAREST_MIPMAP_LINEAR and
@@ -5477,17 +5563,17 @@ mgl.lib/glTexParameteri
 		The texture environment is per unit, in TexEnv[unit], not per
 		object. Setting a filter with no texture bound affects nothing.
 
-		There is no glGetTexParameter, so none of it can be read back.
+		glGetTexParameterfv and glGetTexParameteriv read it back.
 
-		glTexParameteriv is a macro over this same function, and so are
-		glTexParameterf and glTexParameterfv in a program built with the
-		driver. Through the shared library glTexParameterf has a dispatch
-		slot of its own, and glTexParameterfv calls it with params[0]: a
-		value that is NaN, infinite or outside the GLint range records
-		GL_INVALID_ENUM, and any other is truncated to GLint and set here.
+		glTexParameterf is a macro over this function in a program built with
+		the driver. Through the shared library it has a dispatch slot of its
+		own: a value that is NaN, infinite or outside the GLint range records
+		GL_INVALID_ENUM, and any other is converted to GLint and set here.
+		glTexParameterfv and glTexParameteriv are entry points of their own.
 
 		SEEALSO
-		glTexImage2D(), glTexEnvi(), glBindTexture()
+		glTexImage2D(), glTexEnvi(), glBindTexture(), glTexParameterfv(),
+		glGetTexParameteriv()
 
 mgl.lib/glTexSubImage2D
 
@@ -5508,7 +5594,8 @@ mgl.lib/glTexSubImage2D
 		is needed.
 
 		INPUTS
-		target - must be GL_TEXTURE_2D
+		target - GL_TEXTURE_2D, or a cube map face, GL_TEXTURE_CUBE_MAP_POSITIVE_X
+		         to GL_TEXTURE_CUBE_MAP_NEGATIVE_Z
 		level - the mipmap level to update
 		xoffset - x offset within the level
 		yoffset - y offset within the level
@@ -5538,8 +5625,8 @@ mgl.lib/glTexSubImage2D
 		the same way it does for glTexImage2D, so a tightly packed image whose
 		row is not a multiple of it needs the alignment set to 1.
 
-		A target other than GL_TEXTURE_2D is GL_INVALID_ENUM. The level must
-		already exist.
+		A target other than GL_TEXTURE_2D or a face is GL_INVALID_ENUM; a face
+		updates the active unit's cube map. The level must already exist.
 
 		SEEALSO
 		glTexImage2D(), glCopyTexSubImage2D(), glPixelStorei()
@@ -5785,13 +5872,13 @@ mgl.lib/glBindTexture
 		glActiveTextureARB selects. Name 0 is the default texture.
 		
 		INPUTS
-		target - must be GL_TEXTURE_2D
+		target - GL_TEXTURE_2D or GL_TEXTURE_CUBE_MAP
 		texture - texture object name, or 0 for the default texture
 		
 		NOTES
-		GL_TEXTURE_2D is the only target. GL_TEXTURE_1D, GL_PROXY_TEXTURE_2D
-		and the rest are refused with GL_INVALID_ENUM and the binding is left
-		alone.
+		GL_TEXTURE_2D and GL_TEXTURE_CUBE_MAP are the targets. GL_TEXTURE_1D,
+		GL_PROXY_TEXTURE_2D and the rest are refused with GL_INVALID_ENUM and
+		the binding is left alone.
 		
 		BINDING AN UNUSED NAME CREATES THE OBJECT, as GL 1.1 3.8.8 requires,
 		so a glTexParameteri between the bind and the upload reaches it --
@@ -5808,7 +5895,17 @@ mgl.lib/glBindTexture
 		allocated. Its filter and wrap start at the defaults described under
 		glTexParameteri() and stay its own from then on.
 		
-		There are two units. Which one this call binds is the server active
+		A NAME IS OF ONE TARGET (GL_ARB_texture_cube_map): its first bind
+		makes the object for that target, and binding it to the other records
+		GL_INVALID_OPERATION and leaves the binding alone. Each unit has a 2D
+		binding and a cube map binding. A cube map is complete once all six
+		faces have a level 0 (see glTexImage2D); one enabled
+		(glEnable(GL_TEXTURE_CUBE_MAP)) takes precedence over the unit's 2D
+		texture, and an incomplete one, or name 0 -- there is no default cube
+		map -- turns the unit off. A cube map draws as an extended draw (see
+		glTexEnvi).
+		
+		There are four units. Which one this call binds is the server active
 		unit, not the client active unit that glTexCoordPointer follows.
 		
 		SEEALSO
@@ -5902,11 +5999,12 @@ mgl.lib/glClientActiveTextureARB
 		sets, exactly as GL specifies.
 		
 		INPUTS
-		unit - GL_TEXTURE0_ARB or GL_TEXTURE1_ARB
+		unit - GL_TEXTURE0_ARB to GL_TEXTURE3_ARB
 		
 		NOTES
-		Two units only. GL_TEXTURE2_ARB and above are refused with
-		GL_INVALID_ENUM and the selection is left alone.
+		Four units. A unit past GL_TEXTURE3_ARB is refused with
+		GL_INVALID_ENUM and the selection is left alone. Units 2 and 3's
+		coordinate arrays are kept and not drawn from (see glTexCoordPointer).
 		
 		Only the texture coordinate array is per unit. Positions, colours and
 		the index and edge-flag arrays are single, as in GL.
@@ -7380,25 +7478,25 @@ mgl.lib/glMultiTexCoord2fARB
 		FUNCTION
 		Sets the current texture coordinate of one texture unit. Like
 		glTexCoord2f this is persistent current state, and the glVertex family
-		latches both units' coordinates into every vertex.
+		latches it into every vertex: units 0 and 1's into the vertex, units 2
+		and 3's into an array parallel to the vertex buffer. The unit's r
+		becomes 0, as GL has it.
 		
 		A call naming unit 0 also updates the raw coordinate the array gathers
 		fall back on, and resets the current Q to 1.0, exactly as glTexCoord2f
 		does.
 		
 		INPUTS
-		unit - GL_TEXTURE0_ARB or GL_TEXTURE1_ARB
+		unit - GL_TEXTURE0_ARB to GL_TEXTURE3_ARB
 		s, t - the coordinate
 		
 		NOTES
-		Two units only. GL_TEXTURE2_ARB and above flag GL_INVALID_ENUM and
-		nothing is written. This bound is exclusive on purpose: a `>' test
-		here would let GL_TEXTURE2_ARB through and overwrite unit 1's
-		coordinate.
+		Four units. A unit past GL_TEXTURE3_ARB flags GL_INVALID_ENUM and
+		nothing is written; the bound is exclusive on purpose.
 		
 		ONLY THE 2f AND 2fv SPELLINGS EXIST. glMultiTexCoord1fARB,
 		3fARB and 4fARB are absent, as are all the integer, short and double
-		spellings, so there is no way to give unit 1 an r or a q. The GL 1.3
+		spellings, so there is no way to give units 1-3 an r or a q. The GL 1.3
 		core spelling glMultiTexCoord2f is also absent.
 		
 		A MULTITEXTURED DRAW IS LIT ONLY FOR GL_MODULATE WITHOUT FOG. That one shape
@@ -7471,11 +7569,11 @@ mgl.lib/glNewList
 		current when it was compiled.
 		
 		UNDER GL_COMPILE the recorded calls are not run, and glEndList puts
-		back the colour, the normal and both units' texture bindings found at
-		glNewList. A glBindTexture runs as well, though, so the glTexImage2D
-		and glTexParameter calls of the list, which are not recorded, reach
-		the texture it names; on replay it binds on the unit that was active
-		when it was compiled.
+		back the colour, the normal and all four units' 2D and cube map
+		texture bindings found at glNewList. A glBindTexture runs as well,
+		though, so the glTexImage2D and glTexParameter calls of the list,
+		which are not recorded, reach the texture it names; on replay it binds
+		on the unit that was active when it was compiled.
 		
 		GL_COMPILE_AND_EXECUTE is supported: each block is captured and also
 		drawn as it is reached.
@@ -7745,13 +7843,14 @@ mgl.lib/glTexCoord4f
 		
 		INPUTS
 		s, t - the coordinate, pre-divided by w
-		r - accepted and IGNORED
+		r - the r coordinate, which a cube map alone reads
 		q - one over w
 		
 		NOTES
-		r IS DISCARDED ENTIRELY. The vertex carries u0, v0, u1, v1 and no r,
-		so a three-dimensional texture coordinate has nowhere to go. This also
-		rules out the GL_R and GL_Q texture coordinate generation planes.
+		r IS READ BY A CUBE MAP ALONE. It is kept per vertex in an array
+		parallel to the vertex buffer, divided by q as s and t are, and an
+		extended draw gives it to a unit's cube map (see glTexEnvi); every
+		other draw ignores it, and an array draw takes the current r.
 		
 		q ONLY MATTERS ON SOME DRAWS. Only smooth-shaded single-texture draws,
 		and smooth draws with the alpha test, read it; every other shader
@@ -7824,8 +7923,8 @@ mgl.lib/glTexCoord4fv
 		NOTES
 		A NULL pointer is IGNORED: the call returns having stored nothing.
 		
-		Everything under glTexCoord4f applies, including that v[2] is
-		discarded and that q is per-block.
+		Everything under glTexCoord4f applies, including what becomes of r,
+		v[2], and that q is per-block.
 		
 		SEEALSO
 		glTexCoord4f(), glTexCoord2fv()
@@ -7842,8 +7941,10 @@ mgl.lib/glTexCoordPointer
 		
 		FUNCTION
 		Binds the texture coordinate array for the CLIENT active texture unit,
-		the one glClientActiveTextureARB selects. Each of the two units has
-		its own pointer, stride and size.
+		the one glClientActiveTextureARB selects. Units 0 and 1 each have
+		their own pointer, stride and size; units 2 and 3's are kept and not
+		drawn from -- an array draw gives those units their current
+		coordinate.
 		
 		INPUTS
 		size - 1 to 4 components
@@ -7877,8 +7978,8 @@ mgl.lib/glTexCoordPointer
 		array's fourth component into it would be read as the vertex's w and
 		would move the geometry, not the texture. Real GL projective texturing
 		needs s,t,q carried as three components and a fragment shader that
-		divides after interpolation. That is the same missing piece that made
-		glTexGen drop GL_Q and GL_R -- see glTexGeni().
+		divides after interpolation. That is the same missing piece that keeps
+		glTexGen from generating GL_Q -- see glTexGeni().
 		
 		A refused call FAILS CLOSED: that unit's pointer becomes NULL rather
 		than staying bound to an array the application may free. The enable
@@ -8119,16 +8220,17 @@ mgl.lib/glActiveTextureARB
 		
 		FUNCTION
 		Selects the server-side active texture unit: the unit glBindTexture,
-		glEnable(GL_TEXTURE_2D) and glTexEnv address.
+		glEnable(GL_TEXTURE_2D or GL_TEXTURE_CUBE_MAP), glTexEnv and glTexGen
+		address.
 		
 		INPUTS
-		unit - GL_TEXTURE0_ARB or GL_TEXTURE1_ARB
+		unit - GL_TEXTURE0_ARB to GL_TEXTURE3_ARB
 		
 		NOTES
-		TWO UNITS. GL_MAX_TEXTURE_UNITS_ARB answers 2. GL_TEXTURE2_ARB and
-		above are refused with GL_INVALID_ENUM and the selection is left
-		alone; the bound is exclusive on purpose, because a `>' test would
-		let GL_TEXTURE2_ARB index the two-entry per-unit state arrays.
+		FOUR UNITS. GL_MAX_TEXTURE_UNITS_ARB answers 4. A unit past
+		GL_TEXTURE3_ARB is refused with GL_INVALID_ENUM and the selection is
+		left alone; the bound is exclusive on purpose. Units 2 and 3 draw as an
+		extended draw (see glTexEnvi), units 0 and 1 as before them.
 		
 		This is server state, separate from the client active unit
 		glClientActiveTextureARB sets, as GL requires.
@@ -8137,9 +8239,9 @@ mgl.lib/glActiveTextureARB
 		combines, and any fogged one, have no lit fragment shader, so such a draw
 		renders unlit even with GL_LIGHTING on; see glLightfv().
 		
-		Texture parameter state (filter and wrap) is context-global rather
-		than per unit and per object, so changing the active unit does not
-		bring a different filter with it.
+		Texture parameter state (filters, wraps, border colour, anisotropy,
+		levels) belongs to the texture object, so changing the active unit
+		brings the parameters of the texture bound there; see glTexParameteri.
 		
 		glActiveTexture, the spelling multitexture took core in GL 1.3, is an
 		alias onto this call in both client headers. GL_TEXTURE0 to GL_TEXTURE3
@@ -8310,7 +8412,8 @@ mgl.lib/glBufferData
 		glDrawElements with its indices in a GL_ELEMENT_ARRAY_BUFFER, when the
 		position is 3 floats from a buffer, the primitive is a point, line,
 		line strip, triangle, strip, fan or polygon, and no texgen, texture
-		matrix, wireframe or second texture unit is in play. A lit draw
+		matrix, wireframe or second texture unit is in play and the draw is
+		not an extended one (see glTexEnvi). A lit draw
 		needs GL_SMOOTH and its normals as 3 floats from a buffer, and under
 		GL_COLOR_MATERIAL its colour as RGBA GL_UNSIGNED_BYTE from a buffer;
 		a textured one its s,t as 2 floats from a buffer. An unlit
@@ -8652,8 +8755,9 @@ mgl.lib/glFramebufferTexture2DEXT
 		
 		An unknown target, attachment or textarget records GL_INVALID_ENUM;
 		GL_COLOR_ATTACHMENT1_EXT and above, or a level outside 0 to 12, record
-		GL_INVALID_VALUE. No object bound, a name with no texture object, or a
-		cube map face records GL_INVALID_OPERATION.
+		GL_INVALID_VALUE. No object bound, a name with no texture object, a
+		cube map face, or a cube map texture named with GL_TEXTURE_2D records
+		GL_INVALID_OPERATION.
 		
 		SEEALSO
 		glBindFramebufferEXT(), glTexImage2D(), glCheckFramebufferStatusEXT()
@@ -9059,6 +9163,178 @@ mgl.lib/glGenerateMipmapEXT
 		SEEALSO
 		glTexImage2D(), glTexParameteri(), glBindFramebufferEXT()
 
+mgl.lib/glTexParameterfv
+
+		NAME
+		glTexParameterfv
+
+		SYNOPSIS
+		glTexParameterfv( target, pname, params )
+
+		glTexParameterfv( GLenum, GLenum, const GLfloat * )
+
+		FUNCTION
+		Sets a texture parameter from floats: GL_TEXTURE_BORDER_COLOR's four
+		values, or any parameter glTexParameteri takes from the first.
+
+		INPUTS
+		target - GL_TEXTURE_CUBE_MAP for the active unit's cube map; any
+		         other value reaches its 2D texture
+		pname - GL_TEXTURE_BORDER_COLOR, or a glTexParameteri parameter
+		params - four values for the border colour, otherwise one
+
+		NOTES
+		GL_TEXTURE_BORDER_COLOR (GL_ARB_texture_border_clamp) is the colour a
+		GL_CLAMP_TO_BORDER wrap samples outside [0,1]. Each component is
+		clamped to [0,1] and held in 8 bits, rounded to nearest; a new
+		texture's is (0,0,0,0).
+
+		THE COLOUR TAKES THE TEXTURE'S OWN FORM, as GL converts it like a
+		texel: alpha 1 for an RGB or LUMINANCE base, (r,r,r,a) for
+		LUMINANCE_ALPHA, (r,r,r,r) for INTENSITY and (1,1,1,a) for ALPHA,
+		whose texels are stored white. (0,0,0,0), (0,0,0,1) and (1,1,1,1) use
+		the sampler's standard border colours; any other colour is carried in
+		the sampler record as four 16-bit floats.
+
+		EVERY OTHER NAME TAKES params[0]. GL_TEXTURE_MAX_ANISOTROPY_EXT is
+		checked as the float it is: below 1, NaN included, records
+		GL_INVALID_VALUE, and above 16 is 16. Any other value that is NaN,
+		infinite or outside the GLint range records GL_INVALID_ENUM; the rest
+		is converted to GLint and set by glTexParameteri, whose rules and
+		errors apply.
+
+		With no texture to reach -- GL_TEXTURE_CUBE_MAP while the active unit
+		has name 0 bound -- the border colour sets nothing.
+
+		Through the shared library this is dispatch slot 233: a program built
+		with this header needs a minigl.library with that slot, and MiniGLOpen
+		refuses one without it.
+
+		SEEALSO
+		glTexParameteri(), glTexParameteriv(), glGetTexParameterfv(),
+		glBindTexture()
+
+mgl.lib/glTexParameteriv
+
+		NAME
+		glTexParameteriv
+
+		SYNOPSIS
+		glTexParameteriv( target, pname, params )
+
+		glTexParameteriv( GLenum, GLenum, const GLint * )
+
+		FUNCTION
+		Sets a texture parameter from integers: GL_TEXTURE_BORDER_COLOR's four
+		values, or any parameter glTexParameteri takes from the first.
+
+		INPUTS
+		target - GL_TEXTURE_CUBE_MAP for the active unit's cube map; any
+		         other value reaches its 2D texture
+		pname - GL_TEXTURE_BORDER_COLOR, or a glTexParameteri parameter
+		params - four values for the border colour, otherwise one
+
+		NOTES
+		GL_TEXTURE_BORDER_COLOR given as integers maps 2^31-1 to 1.0, as GL
+		maps every signed integer colour, and a negative component to 0; then
+		as glTexParameterfv. Every other name passes params[0] to
+		glTexParameteri.
+
+		Through the shared library this is dispatch slot 234, with
+		glTexParameterfv's rule for a library without it.
+
+		SEEALSO
+		glTexParameterfv(), glTexParameteri(), glGetTexParameteriv()
+
+mgl.lib/glGetTexParameterfv
+
+		NAME
+		glGetTexParameterfv
+
+		SYNOPSIS
+		glGetTexParameterfv( target, pname, params )
+
+		glGetTexParameterfv( GLenum, GLenum, GLfloat * )
+
+		FUNCTION
+		Reads back a parameter of the texture a target reaches, as floats.
+
+		INPUTS
+		target - GL_TEXTURE_2D, or GL_TEXTURE_CUBE_MAP for the active unit's
+		         cube map
+		pname - GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER,
+		        GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T, GL_TEXTURE_WRAP_R,
+		        GL_TEXTURE_BORDER_COLOR, GL_TEXTURE_MAX_ANISOTROPY_EXT,
+		        GL_TEXTURE_BASE_LEVEL, GL_TEXTURE_MAX_LEVEL,
+		        GL_TEXTURE_MIN_LOD or GL_TEXTURE_MAX_LOD
+		params - receives four values for the border colour, otherwise one
+
+		RESULT
+		The values are written through params.
+
+		NOTES
+		THE TEXTURE BOUND AT THE ACTIVE UNIT for the target -- its 2D texture
+		or its cube map -- or, where there is none, as with name 0 bound, the
+		values a new texture starts with.
+
+		The values are the texture's own: the filters as glTexParameteri names
+		them, each wrap as it was given, GL_CLAMP and GL_CLAMP_TO_EDGE told
+		apart, GL_TEXTURE_MAX_ANISOTROPY_EXT 1 when off, and
+		GL_SGIS_texture_lod's in whole levels, with 1000 and -1000 for the
+		values that set no limit. A 2D texture's GL_TEXTURE_WRAP_R is
+		GL_REPEAT.
+
+		GL_TEXTURE_PRIORITY and GL_TEXTURE_RESIDENT are not answered (see
+		glPrioritizeTextures): they record GL_INVALID_ENUM, as any other name
+		does, and a target other than the two records GL_INVALID_ENUM too;
+		either way 0 is written into params[0].
+
+		The border colour comes back as each component's 8-bit value over 255,
+		so to 1/255 of what was set.
+
+		Through the shared library this is dispatch slot 235, with
+		glTexParameterfv's rule for a library without it.
+
+		SEEALSO
+		glGetTexParameteriv(), glTexParameteri(), glTexParameterfv()
+
+mgl.lib/glGetTexParameteriv
+
+		NAME
+		glGetTexParameteriv
+
+		SYNOPSIS
+		glGetTexParameteriv( target, pname, params )
+
+		glGetTexParameteriv( GLenum, GLenum, GLint * )
+
+		FUNCTION
+		Reads back a parameter of the texture a target reaches, as integers.
+
+		INPUTS
+		target - GL_TEXTURE_2D, or GL_TEXTURE_CUBE_MAP for the active unit's
+		         cube map
+		pname - GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER,
+		        GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T, GL_TEXTURE_WRAP_R,
+		        GL_TEXTURE_BORDER_COLOR, GL_TEXTURE_MAX_ANISOTROPY_EXT,
+		        GL_TEXTURE_BASE_LEVEL, GL_TEXTURE_MAX_LEVEL,
+		        GL_TEXTURE_MIN_LOD or GL_TEXTURE_MAX_LOD
+		params - receives four values for the border colour, otherwise one
+
+		RESULT
+		The values are written through params.
+
+		NOTES
+		As glGetTexParameterfv. The border colour comes back as GL's integer
+		form of a colour, 1.0 as 2^31-1, each component's 8-bit value scaled
+		and rounded to nearest in integer arithmetic.
+
+		Through the shared library this is dispatch slot 236, with
+		glTexParameterfv's rule for a library without it.
+
+		SEEALSO
+		glGetTexParameterfv(), glTexParameteri(), glTexParameteriv()
+
 mgl.lib/glWeightbvARB
 
 		NAME
@@ -9362,7 +9638,8 @@ mgl.lib/glVertexBlendARB
 		ANY OTHER DRAW WITH GL_VERTEX_BLEND_ARB ENABLED IS DRAWN UNBLENDED, by
 		GL_MODELVIEW alone: a lit or GL_FLAT draw, quads and line loops,
 		immediate mode, display lists, client arrays, a disabled weight array
-		or (under the palette) index array, a second texture unit, texgen, a
+		or (under the palette) index array, a second texture unit, an extended
+		draw (see glTexEnvi), texgen, a
 		texture matrix, GL_REPLACE or GL_DECAL, and a GL_LINE or GL_POINT
 		polygon mode.
 
@@ -9643,7 +9920,8 @@ mgl.lib/gluBuild2DMipmaps
 		4, 5 becomes 4, 6 and 7 become 8) and an area-weighted resample.
 		
 		INPUTS
-		target - must be GL_TEXTURE_2D
+		target - GL_TEXTURE_2D, or a cube map face, each face built by a call
+		         of its own
 		internalFormat - passed through to glTexImage2D unchanged,
 		including the GL 1.0 component-count spelling 3 or 4
 		width, height - dimensions of the supplied image, both positive
