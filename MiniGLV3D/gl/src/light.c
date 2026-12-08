@@ -412,8 +412,9 @@ void GLLightf(GLcontext context, GLenum light, GLenum pname, GLfloat param)
 		case GL_LINEAR_ATTENUATION:
 		case GL_QUADRATIC_ATTENUATION:
 			/* GL 1.1: a negative factor is GL_INVALID_VALUE, the light left
-			 * as it was. It would reach the shader's recip now. */
-			if (param < 0.0f)
+			 * as it was. It would reach the shader's recip now -- and so would
+			 * a NaN, which this form refuses too. */
+			if (!(param >= 0.0f))
 			{
 				GLFlagError(context, 1, GL_INVALID_VALUE);
 				return;
