@@ -22,7 +22,7 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
-	1.26 (20261208) - 4 AREAS, one revision for the day.
+	1.26 (20261208) - 5 AREAS, one revision for the day.
 	
 	                  MULTITEXTURE TAKES THE PRIMARY COLOUR, AND THE GL_GREATER ALPHA TEST. With
 	                  GL_MODULATE on both units and no fog a multitextured draw is now colour x texel0 x
@@ -49,6 +49,12 @@ mgl.lib/--changelog--
 	                  orthographic scene is no longer fogged by one factor at every depth. A projection
 	                  whose last row carries x or y terms, a modelview whose last row is not 0 0 0 1 and
 	                  vertices with w other than 1 fog by the clip w.
+	
+	                  GL_CLAMP_TO_EDGE. GL_EXTENSIONS names GL_SGIS_texture_edge_clamp and
+	                  GL_EXT_texture_edge_clamp, and <mgl/gl.h> names GL_CLAMP_TO_EDGE (0x812F, with its
+	                  _SGIS and _EXT names). glTexParameteri takes GL_REPEAT, GL_CLAMP and
+	                  GL_CLAMP_TO_EDGE for GL_TEXTURE_WRAP_S and _T; any other value now records
+	                  GL_INVALID_ENUM and leaves the mode unchanged instead of becoming GL_CLAMP.
 	
 	1.25 (20261207) - 17 AREAS, one revision for the day.
 	
