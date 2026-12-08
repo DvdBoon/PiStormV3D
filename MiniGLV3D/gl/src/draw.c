@@ -770,6 +770,14 @@ static const UBYTE g_shader_variant[] =
 	V3D_SHADER_VARIANT_VERTEX_MULTITEXTURE_COLOUR,                         /* 115 */
 	V3D_SHADER_VARIANT_FRAGMENT_MULTITEXTURE_COLOUR_ALPHATEST_GREATER,     /* 116 */
 	V3D_SHADER_VARIANT_FRAGMENT_MULTITEXTURE_ALPHATEST_GREATER,            /* 117 */
+	/* The multi-light shaders, in enum order and together: the selection names
+	 * them by variant (slot n holds variant n from the byte-swap pair on). */
+	V3D_SHADER_VARIANT_VERTEX_LIT_N2,                             /* 118 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_N4,                             /* 119 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_N8,                             /* 120 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_N2,                    /* 121 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_N4,                    /* 122 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_N8,                    /* 123 */
 };
 
 /* EXACTLY ONE ENTRY PER VARIANT, checked by the compiler: a table one short
@@ -2103,6 +2111,11 @@ static int s_lit_excl_said;
  * so the shaders use a constant rather than three words. */
 #define D_LIT_TAIL_FLOATS 35
 #define D_LIT_TAIL_BYTES  (D_LIT_TAIL_FLOATS * sizeof(float))
+/* The multi-light tail (2, 4 or 8 lights): modelview and normal matrix (21),
+ * shininess, base colour and alpha (5), then 15 words a light -- position (3),
+ * k0 k1 k2 (3), ambient, diffuse and specular products (3 each). */
+#define D_LIT_N_TAIL_FLOATS(n) (26 + 15 * (n))
+#define D_LIT_N_TAIL_BYTES(n)  (D_LIT_N_TAIL_FLOATS(n) * sizeof(float))
 
 /* GL_COLOR_MATERIAL EXTENDS that tail rather than rearranging it. Every term
  * the vertex colour replaces stays linear in it, so light.c folds each one to
@@ -2535,7 +2548,7 @@ typedef struct
 	ULONG   serial, fpcr, sx, sy, sz, az;
 	ULONG   vu, cu;
 	ULONG   light_serial, light_mask;
-	int     clip, lit, valid;
+	int     clip, lit, lit_n, valid;
 } d_vu_memo;
 
 /* The ClipWindow rectangle and the viewport UWORDs: pure functions of these
@@ -2749,6 +2762,117 @@ typedef struct
 } d_vbo_draw;
 static d_vbo_draw *s_vbo = NULL;
 
+/*
+ * THE MULTI-LIGHT TIER of a lit draw: 0 keeps the one-light shaders, 2, 4 or 8
+ * takes the multi-light shader that holds every enabled light (the unused
+ * slots are padded, see the tail writer).
+ *
+ * 0 when at most one light is on and it has no distance attenuation -- a
+ * directional light never has any, GL ignores the factors at w = 0 -- so every
+ * such draw renders exactly as before. Also 0, as before, for a spot light or
+ * a local viewer: the multi-light shaders do neither yet, and neither does the
+ * one-light shader, which lights the first enabled light only.
+ */
+static int d_LitTier(GLcontext context)
+{
+	const MGLLight* one = NULL;
+	int n = 0;
+	int k;
+
+	if (context->LightModelLocalViewer)
+		return 0;
+	for (k = 0; k < MGL_MAX_LIGHTS; k++)
+	{
+		if (context->LightMask & (1U << k))
+		{
+			if (context->Light[k].SpotCutoff != 180.0f)
+				return 0;
+			one = &context->Light[k];
+			n++;
+		}
+	}
+	if (n == 0)
+		return 0;
+	if (n == 1 && (one->Position[3] == 0.0f ||
+	               (one->ConstantAttenuation == 1.0f && one->LinearAttenuation == 0.0f &&
+	                one->QuadraticAttenuation == 0.0f)))
+		return 0;
+	return (n <= 2) ? 2 : ((n <= 4) ? 4 : 8);
+}
+
+/*
+ * One light's 15 tail words for the multi-light shaders, in their read order:
+ * position, k0 k1 k2, ambient product, diffuse product, specular product. The
+ * position is in eye space already (light.c transforms GL_POSITION by the
+ * modelview in force at glLightfv). A directional light becomes a far point
+ * with k = (1,0,0) -- the shader has no branch, and GL ignores attenuation at
+ * w = 0 -- exactly as the one-light shader takes it. NULL: an unused slot,
+ * padded with a far point and zero products (never at the origin, which would
+ * be rsqrt(0) in the shader).
+ */
+static void d_LitTailLight(GLcontext context, FLOAT* t, const MGLLight* L, int li)
+{
+	const GLfloat K = 100000000.0f;
+	GLfloat px = 0.0f, py = 0.0f, pz = K;
+	GLfloat k0 = 1.0f, k1 = 0.0f, k2 = 0.0f;
+	int c;
+
+	if (L != NULL)
+	{
+		GLfloat w = L->Position[3];
+
+		px = L->Position[0]; py = L->Position[1]; pz = L->Position[2];
+		if (w == 0.0f)
+		{
+			/* Normalised first, so the far point is 1e8 away whatever the
+			 * direction's length: a long one (|dir| above ~1e11) would make
+			 * the shader's L.L overflow, and d = d2 * rsqrt(d2) = inf * 0 a
+			 * NaN that poisons every light's sum on the vertex. */
+			GLfloat len2 = px * px + py * py + pz * pz;
+
+			if (len2 > 0.0f)
+			{
+				/* In double: (float)sqrt((double)f) becomes sqrtf, which the
+				 * library's 68881 maths (libm881lite) does not have. */
+				double len = sqrt((double)len2);
+				GLfloat r = (GLfloat)((double)K / len);
+				px *= r; py *= r; pz *= r;
+			}
+			else
+			{
+				px = 0.0f; py = 0.0f; pz = K;
+			}
+		}
+		else
+		{
+			if (w != 1.0f)
+			{
+				GLfloat r = 1.0f / w;
+				px *= r; py *= r; pz *= r;
+			}
+			k0 = L->ConstantAttenuation;
+			k1 = L->LinearAttenuation;
+			k2 = L->QuadraticAttenuation;
+			/* glLightf refuses negative factors; all three zero would be a
+			 * recip(0) = inf, and inf * 0 (a light that adds nothing here)
+			 * a NaN. A tiny k0 keeps it finite: the light saturates, as GL's
+			 * infinite factor does, and adds 0 where it should. */
+			if (k0 <= 0.0f && k1 <= 0.0f && k2 <= 0.0f)
+				k0 = 1e-20f;
+		}
+	}
+	swap_float32_into(&t[0], px); swap_float32_into(&t[1], py); swap_float32_into(&t[2], pz);
+	swap_float32_into(&t[3], k0); swap_float32_into(&t[4], k1); swap_float32_into(&t[5], k2);
+	for (c = 0; c < 3; c++)
+	{
+		/* GL attenuates a light's ambient term, so it is here per light and
+		 * not in the base colour (see the caller). */
+		swap_float32_into(&t[6 + c],  L ? L->Ambient[c] * context->Material.Ambient[c] : 0.0f);
+		swap_float32_into(&t[9 + c],  L ? context->LitDiffuse[li][c] : 0.0f);
+		swap_float32_into(&t[12 + c], L ? context->LitSpecular[li][c] : 0.0f);
+	}
+}
+
 static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count, UBYTE primType, GLboolean use_clip_space, int chunk_size, const mglv3d_indexed_draw *ix)
 {
 	V3DContext* backend = &context->backend;
@@ -2837,6 +2961,7 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	GLboolean clipspace_combined;
 	GLboolean clipspace_multitextured;
 	GLboolean lit;
+	int lit_n;
 	GLboolean colormaterial;
 	GLboolean mt_colour;
 	GLboolean mt_alphatest;
@@ -3328,6 +3453,12 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	 * uniform words, which is why it is a separate shape rather than folded
 	 * into the plain lit shaders. */
 	colormaterial = (lit && context->ColorMaterial_State) ? GL_TRUE : GL_FALSE;
+
+	/* More than one light, or one with distance attenuation, takes the
+	 * multi-light shaders (d_LitTier). They exist for the plain untextured and
+	 * textured shapes; colour material, multitexture and a real w keep the
+	 * one-light shaders, which light the first enabled light, as before. */
+	lit_n = (lit && !colormaterial && !multitextured && !needs_real_w) ? d_LitTier(context) : 0;
 
 	/* The shapes a direct draw covers: every attribute the shader reads must
 	 * come straight from a buffer as the program laid it out -- positions
@@ -4850,7 +4981,7 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	    s_vum.clip == (int)use_clip_space &&
 	    s_vum.sx == d_Bits(&context->sx) && s_vum.sy == d_Bits(&context->sy) &&
 	    s_vum.sz == d_Bits(&context->sz) && s_vum.az == d_Bits(&context->az) &&
-	    s_vum.lit == (int)lit && s_vum.light_serial == context->LightSerial &&
+	    s_vum.lit == (int)lit && s_vum.lit_n == lit_n && s_vum.light_serial == context->LightSerial &&
 	    s_vum.light_mask == context->LightMask)
 	{
 		unif_vex_address = s_vum.vu;
@@ -4869,7 +5000,8 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	vu = (v3d_my_uniforms*)v3d_cl_claim_fast(&context->device, sm, sb,
 	                                          sizeof(v3d_my_uniforms)
 	                                            + (lit ? (colormaterial ? D_LIT_CM_TAIL_BYTES
-	                                                                    : D_LIT_TAIL_BYTES) : 0),
+	                                                                    : (lit_n ? D_LIT_N_TAIL_BYTES(lit_n)
+	                                                                             : D_LIT_TAIL_BYTES)) : 0),
 	                                          &backend->frame);
 	unif_vex_address = (ULONG)vu;   /* from the claimed pointer -- see default_attr_values_address */
 	swap_float32_into(&vu->scale_p, scale_p);
@@ -5012,6 +5144,29 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 				it[k] = -it[k];
 		for (k = 0; k < 9; k++)
 			swap_float32_into(&tail[12 + k], it[k]);
+		if (lit_n)
+		{
+			/* THE MULTI-LIGHT TAIL, after the same 21 words: shininess, the
+			 * base colour (emission + the global ambient on the material; each
+			 * light's ambient goes with that light, attenuated) and alpha, then
+			 * every enabled light in light order, the remaining slots padded. */
+			int slot = 0;
+
+			swap_float32_into(&tail[21], context->Material.Shininess);
+			for (k = 0; k < 3; k++)
+				swap_float32_into(&tail[22 + k], context->Material.Emission[k]
+				                                 + context->LightModelAmbient[k] * context->Material.Ambient[k]);
+			swap_float32_into(&tail[25], context->Material.Diffuse[3]);
+			for (k = 0; k < MGL_MAX_LIGHTS && slot < lit_n; k++)
+			{
+				if (context->LightMask & (1U << k))
+					d_LitTailLight(context, &tail[26 + 15 * slot++], &context->Light[k], k);
+			}
+			while (slot < lit_n)
+				d_LitTailLight(context, &tail[26 + 15 * slot++], NULL, 0);
+		}
+		else
+		{
 		swap_float32_into(&tail[21], lx);
 		swap_float32_into(&tail[22], ly);
 		swap_float32_into(&tail[23], lz);
@@ -5050,6 +5205,7 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 			swap_float32_into(&tail[43], context->LitSpecularC[li][2]);
 			swap_float32_into(&tail[44], context->LitBaseC[3]);
 		}
+		}
 	}
 
 	cu = (v3d_my_uniforms*)v3d_cl_claim_fast(&context->device, sm, sb, sizeof(v3d_my_uniforms), &backend->frame);
@@ -5064,6 +5220,7 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 		s_vum.cu       = unif_coord_address;
 		s_vum.serial   = g_mglv3d_combined_serial;
 		s_vum.lit          = (int)lit;
+		s_vum.lit_n        = lit_n;
 		s_vum.light_serial = context->LightSerial;
 		s_vum.light_mask   = context->LightMask;
 		s_vum.fpcr     = fpcr;
@@ -5133,7 +5290,10 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	                           ? (multitextured ? 90 :
 	                              (needs_real_w ? 89 : (textured ? 88 : 87)))
 	                           : (multitextured ? 85 :
-	                              (needs_real_w ? 84 : (textured ? 65 : 64)))) :
+	                              (needs_real_w ? 84 :
+	                               (lit_n ? ((textured ? V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_N2 : V3D_SHADER_VARIANT_VERTEX_LIT_N2)
+	                                         + (lit_n == 2 ? 0 : (lit_n == 4 ? 1 : 2)))
+	                                      : (textured ? 65 : 64))))) :
 	                  ((clipspace_combined || real_w_combined) ? 14 :
 	                   (clipspace_multitextured ? 15 :
 	                   ((combined || smooth_alphatest) ? 5 : ((smooth && !multitextured) ? 3 :

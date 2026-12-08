@@ -31,9 +31,10 @@
  * TWO PLACES THIS FILE IS DELIBERATELY MORE COMPLETE THAN THE SHADER, because
  * the alternative is worse:
  *
- *   - Spot and attenuation parameters are stored and answered by glGetLightfv
- *     even though nothing consumes them yet. A parameter dropped on the way in
- *     cannot be answered later.
+ *   - Spot parameters are stored and answered by glGetLightfv even though
+ *     nothing consumes them yet (the attenuation factors are read by the
+ *     multi-light shaders). A parameter dropped on the way in cannot be
+ *     answered later.
  *
  *   - All eight lights exist. The demo that drove this work uses exactly one,
  *     but the state is the cheap half and a second light later is then a shader
@@ -382,9 +383,10 @@ void GLLightf(GLcontext context, GLenum light, GLenum pname, GLfloat param)
 
 	switch (pname)
 	{
-		/* Stored, never read -- no spot or attenuation term exists in the lit
-		 * shader yet. Stored anyway so glGetLightfv answers truthfully; see
-		 * this file's header comment. */
+		/* The spot parameters are stored, never read -- no spot term exists in
+		 * the lit shaders yet; stored anyway so glGetLightfv answers
+		 * truthfully (see this file's header comment). The attenuation
+		 * factors are read by the multi-light shaders (draw.c, d_LitTier). */
 		case GL_SPOT_EXPONENT:
 			L->SpotExponent = param;
 			break;
@@ -392,13 +394,21 @@ void GLLightf(GLcontext context, GLenum light, GLenum pname, GLfloat param)
 			L->SpotCutoff = param;
 			break;
 		case GL_CONSTANT_ATTENUATION:
-			L->ConstantAttenuation = param;
-			break;
 		case GL_LINEAR_ATTENUATION:
-			L->LinearAttenuation = param;
-			break;
 		case GL_QUADRATIC_ATTENUATION:
-			L->QuadraticAttenuation = param;
+			/* GL 1.1: a negative factor is GL_INVALID_VALUE, the light left
+			 * as it was. It would reach the shader's recip now. */
+			if (param < 0.0f)
+			{
+				GLFlagError(context, 1, GL_INVALID_VALUE);
+				return;
+			}
+			if (pname == GL_CONSTANT_ATTENUATION)
+				L->ConstantAttenuation = param;
+			else if (pname == GL_LINEAR_ATTENUATION)
+				L->LinearAttenuation = param;
+			else
+				L->QuadraticAttenuation = param;
 			break;
 
 		default:
