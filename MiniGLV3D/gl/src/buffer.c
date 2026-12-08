@@ -229,6 +229,7 @@ static void vbo_GpuRelease(GLcontext context, MGLBufferObject *b, GLboolean gpu_
 {
 	vbo_MemRelease(context, &b->gpu, gpu_idle);
 	vbo_MemRelease(context, &b->idx_gpu, gpu_idle);
+	vbo_MemRelease(context, &b->raw, gpu_idle);
 }
 
 static const GLubyte *vbo_GpuCopy(GLcontext context, MGLBufferObject *b)
@@ -271,6 +272,48 @@ const GLubyte *vbo_GpuSlot(GLcontext context, int slot)
 	if (!b)
 		return NULL;
 	base = vbo_GpuCopy(context, b);
+	if (!base || context->ArrayOffsetOf[slot] < 0 || context->ArrayOffsetOf[slot] >= b->size)
+		return NULL;
+	return base + context->ArrayOffsetOf[slot];
+}
+
+/*
+ * The byte attributes' copy: the store unswapped, since a byte has no byte
+ * order and the swapped copy would reverse an RGBA colour. Made and released
+ * like the swapped one, at the first direct draw that reads a colour from the
+ * buffer after a change.
+ */
+static const GLubyte *vbo_GpuRaw(GLcontext context, MGLBufferObject *b)
+{
+	ULONG len;
+
+	if (!b->data || b->size <= 0 || b->mapped)
+		return NULL;
+	if (b->raw.hostptr && b->raw_version == b->version)
+		return (const GLubyte *)b->raw.hostptr;
+
+	vbo_MemRelease(context, &b->raw, GL_FALSE);
+	len = ((ULONG)b->size + 3) & ~3UL;
+	if (v3d_mem_pool_alloc(&context->device, &b->raw, len) != 0)
+	{
+		b->raw.hostptr = 0;
+		return NULL;
+	}
+	memcpy(b->raw.hostptr, b->data, b->size);
+	CachePreDMA(b->raw.hostptr, &len, 0);
+	b->raw_version = b->version;
+	return (const GLubyte *)b->raw.hostptr;
+}
+
+/* vbo_GpuSlot for a byte attribute: the address in the unswapped copy. */
+const GLubyte *vbo_GpuRawSlot(GLcontext context, int slot)
+{
+	MGLBufferObject *b = vbo_Get(context, context->ArrayBufferOf[slot]);
+	const GLubyte *base;
+
+	if (!b)
+		return NULL;
+	base = vbo_GpuRaw(context, b);
 	if (!base || context->ArrayOffsetOf[slot] < 0 || context->ArrayOffsetOf[slot] >= b->size)
 		return NULL;
 	return base + context->ArrayOffsetOf[slot];

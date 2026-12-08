@@ -326,6 +326,10 @@ typedef struct MGLBufferObject_t
 	v3d_mem     idx_gpu;
 	ULONG       idx_version;
 	GLenum      idx_type;
+	/* For byte attributes (a colour array): the store as it is, unswapped,
+	 * current while raw_version equals version. */
+	v3d_mem     raw;
+	ULONG       raw_version;
 } MGLBufferObject;
 
 /* Framebuffer and renderbuffer objects: defined in gl/src/fbo.c. */

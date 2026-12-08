@@ -2111,6 +2111,10 @@ static int s_lit_excl_said;
 /* A lit textured draw with the secondary colour: three more varyings
  * (GL_EXT_separate_specular_color, the SEPSPEC pair). */
 #define D_SR_SEPSPEC          0x8000UL
+/* A buffer-object draw's colour-material colour: four normalized bytes from the
+ * buffer's unswapped copy (d_DirectArrays), where the gathered draw packs four
+ * floats. Both fill the same four VPM words. */
+#define D_SR_VBOCOL           0x10000UL
 
 /* The lit uniform tail, read in this order by the lit vertex shaders; the
  * stream is positional so the order is the contract, not a convention:
@@ -2182,6 +2186,7 @@ static __attribute__((noinline)) void d_BuildShaderRecord(V3DContext* backend, v
 	GLboolean lit              = (shape & D_SR_LIT)              ? GL_TRUE : GL_FALSE;
 	GLboolean smooth_shape_alphatest = (shape & D_SR_SMOOTH_SHAPE_ALPHATEST) ? GL_TRUE : GL_FALSE;
 	GLboolean colormaterial    = (shape & D_SR_COLORMATERIAL)    ? GL_TRUE : GL_FALSE;
+	GLboolean vbocol           = (shape & D_SR_VBOCOL)           ? GL_TRUE : GL_FALSE;
 	GLboolean mtcolour         = (shape & D_SR_MTCOLOUR)         ? GL_TRUE : GL_FALSE;
 	GLboolean mtalphatest      = (shape & D_SR_MTALPHATEST)      ? GL_TRUE : GL_FALSE;
 	GLboolean sepspec          = (shape & D_SR_SEPSPEC)          ? GL_TRUE : GL_FALSE;
@@ -2486,8 +2491,12 @@ static __attribute__((noinline)) void d_BuildShaderRecord(V3DContext* backend, v
 		/* Lit UNTEXTURED with colour material: texbuf is the normal and texbuf2
 		 * is the COLOUR, four components. This shape leaves texbuf2 free, so it
 		 * still has three records and needs no fourth. */
-		glShaderStateAttributeRecord(backend, texbuf2, FALSE, FALSE, FALSE, v3d_VEC_4,
-		                              v3d_ATTRIBUTE_FLOAT, 4, 0, 0, (4 * sizeof(float)), 0xFFFFFF);
+		if (vbocol)
+			glShaderStateAttributeRecord(backend, texbuf2, FALSE, TRUE, FALSE, v3d_VEC_4,
+			                              v3d_ATTRIBUTE_BYTE, 4, 0, 0, 0, 0xFFFFFF);
+		else
+			glShaderStateAttributeRecord(backend, texbuf2, FALSE, FALSE, FALSE, v3d_VEC_4,
+			                              v3d_ATTRIBUTE_FLOAT, 4, 0, 0, (4 * sizeof(float)), 0xFFFFFF);
 	}
 	else if (combined || smooth_alphatest)
 	{
@@ -2508,8 +2517,12 @@ static __attribute__((noinline)) void d_BuildShaderRecord(V3DContext* backend, v
 	 * normal inputs keep the indices they already had. */
 	if (lit && textured && colormaterial)
 	{
-		glShaderStateAttributeRecord(backend, colbuf, FALSE, FALSE, FALSE, v3d_VEC_4,
-		                              v3d_ATTRIBUTE_FLOAT, 4, 0, 0, (4 * sizeof(float)), 0xFFFFFF);
+		if (vbocol)
+			glShaderStateAttributeRecord(backend, colbuf, FALSE, TRUE, FALSE, v3d_VEC_4,
+			                              v3d_ATTRIBUTE_BYTE, 4, 0, 0, 0, 0xFFFFFF);
+		else
+			glShaderStateAttributeRecord(backend, colbuf, FALSE, FALSE, FALSE, v3d_VEC_4,
+			                              v3d_ATTRIBUTE_FLOAT, 4, 0, 0, (4 * sizeof(float)), 0xFFFFFF);
 	}
 
 	backend->current_buf = saved_buf;
@@ -2774,6 +2787,15 @@ typedef struct
 {
 	FLOAT *pos, *norm, *tex;
 	ULONG  pos_stride, norm_stride, tex_stride;
+	/* An unlit smooth draw: the direct path's records (D_SR_DIRECT), the
+	 * colour four bytes a vertex from the buffer's unswapped copy, or the
+	 * current colour at stride 0 when col is NULL. */
+	int    colour;
+	UBYTE *col;
+	ULONG  col_stride;
+	/* A lit GL_COLOR_MATERIAL draw: col (never NULL here) is the tracked
+	 * colour, the record a byte one (D_SR_VBOCOL). */
+	int    cm;
 	ULONG  max_index;               /* the highest vertex every record can read */
 	ULONG  nidx;                    /* indexed: the index count, else 0 */
 	ULONG  idx_base, idx_size, idx_offset;
@@ -2957,6 +2979,9 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	GLboolean pos_cached = GL_FALSE;
 	GLboolean const_color = GL_FALSE;
 	GLboolean direct = GL_FALSE;
+	GLboolean vbo_rec = GL_FALSE;
+	GLboolean direct_rec = GL_FALSE;
+	GLboolean vbo_cm = GL_FALSE;
 	GLboolean beswap = GL_FALSE;
 
 	/* Once any earlier draw this frame has marked it corrupted (a state_buf
@@ -3542,15 +3567,18 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 
 	/* The shapes a direct draw covers: every attribute the shader reads must
 	 * come straight from a buffer as the program laid it out -- positions
-	 * (3 floats), the normal of a lit draw, the s,t of a textured one. A
-	 * colour (smooth unlit, colour material), unit 1's texcoords, a real w,
-	 * a texture matrix or a smooth point need the CPU per vertex. So does a
-	 * lit GL_FLAT draw: each primitive takes its provoking vertex's lit colour
-	 * (d_FlatLit), which the shader's per-vertex lighting does not give. */
+	 * (3 floats), the normal of a lit draw, the s,t of a textured one. Unit 1's
+	 * texcoords, a real w, a texture matrix or a smooth point need the CPU per
+	 * vertex. So does a lit GL_FLAT draw: each primitive takes its provoking
+	 * vertex's lit colour (d_FlatLit), which the shader's per-vertex lighting
+	 * does not give. A colour is covered when d_DirectArrays took it from a
+	 * buffer: an unlit smooth draw's in colour mode (the direct path's
+	 * records), a colour-material one's as cm (D_SR_VBOCOL). */
 	if (s_vbo)
 	{
 		if (use_clip_space || needs_real_w || ix != NULL || smooth_point || multitextured ||
-		    colormaterial || (!lit && smooth) || (lit && !smooth) || (textured && !s_vbo->tex) ||
+		    (colormaterial && !s_vbo->cm) || (!lit && smooth && !s_vbo->colour) || (lit && !smooth) ||
+		    (textured && !s_vbo->tex) ||
 		    (lit && !s_vbo->norm) || v_TexMatrixActive(context, &texmat))
 		{
 			s_vbo->rejected = 1;
@@ -3783,10 +3811,16 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	 * left behind. The two terms kept are the ones that side cannot see, and
 	 * both are structurally GL_FALSE on this path (see mglv3d_direct_shape). */
 	direct = (g_mglv3d_direct != 0) && !needs_real_w && !use_clip_space;
+	/* A buffer-object draw in colour mode takes the same records, its
+	 * addresses from the buffers' copies (s_vbo). */
+	vbo_rec = (s_vbo != NULL) && s_vbo->colour;
+	direct_rec = direct || vbo_rec;
+	/* A lit colour-material draw from buffers: its colour record reads bytes. */
+	vbo_cm = (s_vbo != NULL) && s_vbo->cm && colormaterial;
 	/* No colour array on a smooth draw: every vertex takes the CURRENT colour
 	 * (GL 1.1 2.7), which the colour record delivers from one constant read at
 	 * stride 0 rather than from an array that does not exist. */
-	const_color = direct && smooth && !(context->ClientState & GLCS_COLOR);
+	const_color = direct_rec && smooth && !(context->ClientState & GLCS_COLOR);
 
 	if (lit_alphatest)
 	switch (context->backend.alpha_func)
@@ -4165,10 +4199,32 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 		 * buffers. An untextured unlit draw's attr1 is never read by its
 		 * fragment shader; one zero pair with stride 0 serves every vertex. */
 		texbuf2 = NULL;
-		if (lit)
+		if (vbo_rec)
 		{
+			/* As the direct arm below: s,t then the colour, or the colour
+			 * alone; the current colour is four bytes at stride 0. */
+			FLOAT* cols = (FLOAT*)s_vbo->col;
+
+			if (const_color)
+			{
+				ULONG* k = (ULONG*)v3d_cl_claim_fast(&context->device, sm, sb,
+				                                      sizeof(ULONG), &backend->frame);
+
+				if (k != NULL)
+					*k = LE32(backend->fixed_color);
+				cols = (FLOAT*)k;
+			}
+			texbuf  = textured ? s_vbo->tex : cols;
+			texbuf2 = (textured && smooth) ? cols : NULL;
+		}
+		else if (lit)
+		{
+			/* A tracked colour rides texbuf2 when untextured and the fourth
+			 * record (colbuf) when textured, as the arms below lay it out. */
 			texbuf  = textured ? s_vbo->tex : normbuf;
-			texbuf2 = textured ? normbuf : NULL;
+			texbuf2 = textured ? normbuf : (vbo_cm ? (FLOAT*)s_vbo->col : NULL);
+			if (vbo_cm)
+				colbuf = (FLOAT*)s_vbo->col;
 		}
 		else if (textured)
 			texbuf = s_vbo->tex;
@@ -5542,7 +5598,8 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 		              ((smooth_untex_alphatest || (lit_alphatest && (!multitextured ||
 		                 context->backend.alpha_func == V3D_ALPHAFUNC_GREATER))) ?
 		                                  D_SR_SMOOTH_SHAPE_ALPHATEST : 0) |
-		              (direct           ? D_SR_DIRECT           : 0) |
+		              (direct_rec       ? D_SR_DIRECT           : 0) |
+		              (vbo_cm           ? D_SR_VBOCOL           : 0) |
 		              (beswap           ? D_SR_BESWAP           : 0) |
 		              mt_bits;
 		/* A lit TEXTURED draw is the third three-record shape, alongside combined
@@ -5556,7 +5613,7 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 		 * agree. mt_colour's third record is added, not tested: it excludes the
 		 * other terms (it is unlit and multitextured, combined and
 		 * smooth_alphatest are not). */
-		ULONG nrec   = direct
+		ULONG nrec   = direct_rec
 		             ? (ULONG)(2 + ((textured && smooth) ? 1 : 0))
 		             : (ULONG)(2
 		                + ((combined || smooth_alphatest || (lit && textured)
@@ -5617,10 +5674,27 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 			rec[21] = LE32((ULONG)colbuf);
 		/* Buffer objects: the program's strides. Each attribute record is
 		 * four words from rec[9] (address, flags, stride, maximum index). The
-		 * shapes this path takes have at most three records; the third is a
-		 * lit textured draw's normal. (Never a v30 direct draw: that one is
+		 * third is a lit textured draw's normal or a lit untextured one's
+		 * tracked colour; only a lit textured colour-material draw has a
+		 * fourth, its colour. (Never a v30 direct draw: that one is
 		 * set up by DRAW_DIRECT, this one by d_DrawArraysVBO.) */
-		if (s_vbo)
+		if (vbo_rec)
+		{
+			/* The direct records' order: position, s,t or the colour, the
+			 * colour of a textured smooth draw. */
+			ULONG cstride = const_color ? 0UL : s_vbo->col_stride;
+
+			rec[11] = LE32(s_vbo->pos_stride);
+			rec[12] = LE32(s_vbo->max_index);
+			rec[15] = LE32(textured ? s_vbo->tex_stride : cstride);
+			rec[16] = LE32(s_vbo->max_index);
+			if (textured && smooth)
+			{
+				rec[19] = LE32(cstride);
+				rec[20] = LE32(s_vbo->max_index);
+			}
+		}
+		else if (s_vbo)
 		{
 			rec[11] = LE32(s_vbo->pos_stride);
 			rec[12] = LE32(s_vbo->max_index);
@@ -5628,8 +5702,15 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 			rec[16] = LE32(s_vbo->max_index);
 			if (nwords > 17)
 			{
-				rec[19] = LE32(s_vbo->norm_stride);
+				/* The third record: a lit untextured draw's tracked colour, else
+				 * the normal of a lit textured one. */
+				rec[19] = LE32((vbo_cm && !textured) ? s_vbo->col_stride : s_vbo->norm_stride);
 				rec[20] = LE32(s_vbo->max_index);
+			}
+			if (nwords > 21)
+			{
+				rec[23] = LE32(s_vbo->col_stride);
+				rec[24] = LE32(s_vbo->max_index);
 			}
 		}
 		/* EVERY DIRECT RECORD'S STRIDE, which the template cannot carry: these are
@@ -5844,7 +5925,7 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 		bound_tex2->last_draw_frame = (v3d_u32)g_mglv3d_frame_number;
 
 	d_glShaderState(backend, staterecordAddress,
-	                direct
+	                direct_rec
 	                ? (ULONG)(2 + ((textured && smooth) ? 1 : 0))
 	                : (ULONG)(2
 	                 + ((combined || smooth_alphatest || (lit && textured)
@@ -6639,6 +6720,7 @@ void d_DrawTrianglesLocked(GLcontext context, int nidx, GLenum type, const GLvoi
  * cover (gl_EmitPrimitiveV3DEx's s_vbo test).
  */
 extern const GLubyte *vbo_GpuSlot(GLcontext context, int slot);   /* buffer.c */
+extern const GLubyte *vbo_GpuRawSlot(GLcontext context, int slot);
 extern ULONG vbo_SlotVertices(GLcontext context, int slot, ULONG step, ULONG bytes_per_vertex);
 extern int vbo_GpuIndices(GLcontext context, GLenum type, GLintptr offset, GLsizei count,
                           ULONG *base, ULONG *size);
@@ -6671,6 +6753,7 @@ static int d_DirectArrays(GLcontext context, d_vbo_draw *d, GLint first)
 	                        context->textureObjects[context->CurrentBinding]->width != 0);
 	const GLubyte *p;
 	ULONG n, nmax;
+	int colour;
 
 	if (WIREFRAME_WANTED(context) || v_TexGenActive(context))
 		return 0;
@@ -6678,9 +6761,21 @@ static int d_DirectArrays(GLcontext context, d_vbo_draw *d, GLint first)
 	if (!context->ArrayBufferOf[0] || context->ArrayPointer.vertexsize != 3 ||
 	    (context->ArrayPointer.state & AP_FIXPOINT))
 		return 0;
-	/* A colour array is read by every unlit shape that has colour; lit
-	 * draws ignore it (no colour material: the s_vbo test). */
-	if ((context->ClientState & GLCS_COLOR) && !lit_wanted)
+	/* An unlit smooth draw takes the direct path's records, for the shapes
+	 * mglv3d_direct_shape admits: its colour array must be RGBA bytes in a
+	 * buffer. An unlit GL_FLAT draw with a colour array takes the gathers
+	 * (d_FlatLocked); a lit draw reads it only under colour material,
+	 * below. */
+	colour = (!lit_wanted && context->ShadeModel == GL_SMOOTH);
+	if (colour)
+	{
+		if (!mglv3d_direct_shape(context))
+			return 0;
+		if ((context->ClientState & GLCS_COLOR) &&
+		    (!context->ArrayBufferOf[1] || context->ArrayPointer.colormode != MGLA_COLOR_UBYTE_RGBA))
+			return 0;
+	}
+	else if ((context->ClientState & GLCS_COLOR) && !lit_wanted)
 		return 0;
 	if (context->ClientState & GLCS_TEXTURE1)
 		return 0;
@@ -6692,6 +6787,19 @@ static int d_DirectArrays(GLcontext context, d_vbo_draw *d, GLint first)
 	d->pos = (FLOAT *)(p + first * context->ArrayPointer.vertexstride);
 	d->pos_stride = context->ArrayPointer.vertexstride;
 	nmax = vbo_SlotVertices(context, 0, d->pos_stride, 12);
+
+	d->colour = colour;
+	if (colour && (context->ClientState & GLCS_COLOR))
+	{
+		p = vbo_GpuRawSlot(context, 1);
+		if (!p)
+			return 0;
+		d->col = (UBYTE *)(p + first * context->ArrayPointer.colorstride);
+		d->col_stride = context->ArrayPointer.colorstride;
+		n = vbo_SlotVertices(context, 1, d->col_stride, 4);
+		if (n < nmax)
+			nmax = n;
+	}
 
 	if (lit_wanted)
 	{
@@ -6706,6 +6814,23 @@ static int d_DirectArrays(GLcontext context, d_vbo_draw *d, GLint first)
 		n = vbo_SlotVertices(context, 4, d->norm_stride, 12);
 		if (n < nmax)
 			nmax = n;
+		/* GL_COLOR_MATERIAL tracks the vertex colour: RGBA bytes from a buffer,
+		 * read from its unswapped copy. */
+		if (context->ColorMaterial_State)
+		{
+			if (!(context->ClientState & GLCS_COLOR) || !context->ArrayBufferOf[1] ||
+			    context->ArrayPointer.colormode != MGLA_COLOR_UBYTE_RGBA)
+				return 0;
+			p = vbo_GpuRawSlot(context, 1);
+			if (!p)
+				return 0;
+			d->col = (UBYTE *)(p + first * context->ArrayPointer.colorstride);
+			d->col_stride = context->ArrayPointer.colorstride;
+			d->cm = 1;
+			n = vbo_SlotVertices(context, 1, d->col_stride, 4);
+			if (n < nmax)
+				nmax = n;
+		}
 	}
 	if (tex_wanted)
 	{
