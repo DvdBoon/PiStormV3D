@@ -454,9 +454,10 @@ void v3d_texture_free(V3DDevice* device, V3DTexture* tex)
  * glDeleteTextures leaks a block it cannot park rather than freeing it.
  *
  * MEMORY COST: s_park 69,632 bytes and s_pool 65,536, so 135,168 together --
- * essentially all of this object's BSS, and the library's BSS total is 345,632
+ * essentially all of this object's BSS, and the library's BSS total is 184,548
  * bytes. That makes them the largest BSS consumer in the driver by a wide
- * margin; the next is unpackedInstructions at 22KB.
+ * margin; the assembler's buffers no longer count, being allocated only while
+ * a context's shaders assemble.
  *
  * AND NO FRAME TIME COST. Heretic II and Quake 2 are the heaviest rename
  * workloads there are -- the live renderers with the most per-frame
