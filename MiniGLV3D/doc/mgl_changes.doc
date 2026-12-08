@@ -22,7 +22,7 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
-	1.26 (20261208) - 3 AREAS, one revision for the day.
+	1.26 (20261208) - 4 AREAS, one revision for the day.
 	
 	                  MULTITEXTURE TAKES THE PRIMARY COLOUR, AND THE GL_GREATER ALPHA TEST. With
 	                  GL_MODULATE on both units and no fog a multitextured draw is now colour x texel0 x
@@ -43,6 +43,12 @@ mgl.lib/--changelog--
 	                  free memory would be left; the binning job is now finished on a spare block and the
 	                  frame dropped, and the next frame draws. The binner no longer stays waiting for
 	                  memory, with every later frame timing out until the Pi is power-cycled.
+	
+	                  GL_FOG UNDER glOrtho FOGS BY DEPTH. The fog distance is the eye-space |z|; under
+	                  glOrtho, where every vertex has w = 1, it now comes from the window depth, so an
+	                  orthographic scene is no longer fogged by one factor at every depth. A projection
+	                  whose last row carries x or y terms, a modelview whose last row is not 0 0 0 1 and
+	                  vertices with w other than 1 fog by the clip w.
 	
 	1.25 (20261207) - 17 AREAS, one revision for the day.
 	

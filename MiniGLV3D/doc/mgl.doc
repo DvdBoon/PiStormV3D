@@ -3358,6 +3358,13 @@ mgl.lib/glFogf
 		there is no remapping here -- the GL state is copied into the backend
 		and the fog fragment uniforms are built from it on every draw.
 
+		The fog distance is the eye-space |z|, as Mesa takes it by default:
+		derived from the clip w under a perspective projection and from the
+		window depth under glOrtho. A projection whose last row (under
+		glOrtho, whose third row) carries x or y terms, a modelview whose last
+		row is not 0 0 0 1, and vertices with w other than 1 are fogged by the
+		clip w.
+
 		GL_FOG_COLOR cannot be set through this call: it needs four
 		components, so it is GL_INVALID_ENUM here and must go through
 		glFogfv(). GL_FOG_INDEX is explicitly refused with GL_INVALID_ENUM --
