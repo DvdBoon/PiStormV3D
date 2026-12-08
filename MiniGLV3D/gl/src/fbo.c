@@ -570,7 +570,8 @@ void GLFramebufferTexture2D(GLcontext context, GLenum target, GLenum attachment,
 			GLFlagError(context, 1, GL_INVALID_ENUM);
 			return;
 		}
-		if (!tx_Get(context, texture))
+		/* A cube map (V3DTexture.cube) is not a GL_TEXTURE_2D texture. */
+		if (!tx_Get(context, texture) || tx_Get(context, texture)->cube)
 		{
 			GLFlagError(context, 1, GL_INVALID_OPERATION);
 			return;

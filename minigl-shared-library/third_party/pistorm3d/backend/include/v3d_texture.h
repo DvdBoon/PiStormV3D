@@ -275,9 +275,10 @@ typedef struct V3DTexture {
      * after v3d_texture_alloc, like no_alpha. Appended last. */
     v3d_u8  alpha_only;
 
-    /* wrap_clamp_gl: bit 0 for s, bit 1 for t, set when the wrap was given
-     * as GL_CLAMP rather than GL_CLAMP_TO_EDGE. Both are V3D_TEXWRAP_CLAMP;
-     * the bit only tells glGetTexParameter which name to answer.
+    /* wrap_clamp_gl: bit 0 for s, bit 1 for t, bit 2 for r (a cube map's),
+     * set when the wrap was given as GL_CLAMP rather than
+     * GL_CLAMP_TO_EDGE. Both are V3D_TEXWRAP_CLAMP; the bit only tells
+     * glGetTexParameter which name to answer.
      *
      * border_key: border_r..border_a packed (V3D_TEX_BORDER_KEY), refreshed
      * wherever they change, for the draw path's texture-state cache.
@@ -293,6 +294,28 @@ typedef struct V3DTexture {
      * or 16x (v3d_texture_emit_state). Set and carried as the two above.
      * Appended last. */
     v3d_u8  max_aniso;
+
+    /* ---- CUBE MAPS (GL_ARB_texture_cube_map) -----------------------------
+     *
+     * cube 1: the object was made for GL_TEXTURE_CUBE_MAP (texture.c), and
+     * its allocation holds six faces in GL's order (+X -X +Y -Y +Z -Z), each
+     * a whole mip tree laid out as a 2D texture's (levels[] describes one
+     * face), face f's at f * cube_stride. MESA's v3d_setup_slices: the
+     * stride is level 0's end, 64-byte aligned (cube_map_stride), and the
+     * texture state carries it as the array stride with image depth 6. Set
+     * by v3d_texture_alloc_cube after its memset, kept by
+     * v3d_texture_alloc_mipchain, which moves all six faces; a 2D texture
+     * has 0 in all three. cube_faces: bit f set once face f's level 0 was
+     * specified (a cube map is complete with all six). Appended last. */
+    v3d_u8  cube;
+    v3d_u8  cube_faces;
+    v3d_u32 cube_stride;
+    /* GL_TEXTURE_WRAP_R (V3D_TEXWRAP_*), a cube map's (glTexParameteri on
+     * GL_TEXTURE_CUBE_MAP): into the sampler's wrap_r as MESA puts it, for a
+     * cube map only; REPEAT, 0, is GL's default and the field a 2D texture's
+     * sampler keeps. Carried across a reallocation like the other wraps.
+     * Appended last. */
+    v3d_u8  wrap_r;
 } V3DTexture;
 
 #define V3D_TEX_BORDER_KEY(t) (((v3d_u32)(t)->border_r << 24) | ((v3d_u32)(t)->border_g << 16) | \
@@ -317,6 +340,14 @@ int v3d_texture_alloc(V3DDevice* device, V3DTexture* tex, v3d_u16 width, v3d_u16
  * Returns 0 on success, -1 if the new allocation fails.
  */
 int v3d_texture_alloc_mipchain(V3DDevice* device, V3DTexture* tex, v3d_u8 want_levels);
+
+/*
+ * A cube map's storage (GL_ARB_texture_cube_map): v3d_texture_alloc's level-0
+ * layout for one size x size face, six of them at cube_stride (see
+ * V3DTexture.cube), with the same defaults as v3d_texture_alloc and cube set.
+ * No data is uploaded. Returns 0 on success.
+ */
+int v3d_texture_alloc_cube(V3DDevice* device, V3DTexture* tex, v3d_u16 size);
 
 /* Frees the GPU memory allocated by v3d_texture_alloc. Only safe when no
  * command list the GPU has yet to finish can still name this texture's address
@@ -417,6 +448,17 @@ void v3d_texture_upload_rgba8_level(V3DDevice* device, V3DTexture* tex, v3d_u8 l
 void v3d_texture_upload_rgba8_subimage(V3DDevice* device, V3DTexture* tex, v3d_u8 level,
                                         const void* src, v3d_u32 srcStride,
                                         int xoffset, int yoffset, int width, int height);
+
+/*
+ * A cube map's face (0-5, GL's order) as the two above: level `level` whole,
+ * or the box. Only into a cube map (V3DTexture.cube): a texture that is not
+ * one is left alone.
+ */
+void v3d_texture_upload_rgba8_face(V3DDevice* device, V3DTexture* tex, v3d_u8 face, v3d_u8 level,
+                                   const void* src, v3d_u32 srcStride);
+void v3d_texture_upload_rgba8_face_subimage(V3DDevice* device, V3DTexture* tex, v3d_u8 face, v3d_u8 level,
+                                            const void* src, v3d_u32 srcStride,
+                                            int xoffset, int yoffset, int width, int height);
 
 /* Level 0's UIF column height in UIF blocks as the TMU reads it: its padded
  * height, ub_pad included, for UIF_XOR and UIF_NO_XOR alike (the TMU pads a

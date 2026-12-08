@@ -76,6 +76,9 @@ extern void d_DrawQuadStrip(GLcontext context);
 extern int       g_mglv3d_dl_record;
 extern GLboolean dl_RecordColour(GLcontext context, GLfloat r, GLfloat g, GLfloat b, GLfloat a);
 extern GLboolean dl_RecordNormal(GLcontext context, GLfloat x, GLfloat y, GLfloat z);
+/* A unit's current r changing (below, beside vb_ExtTexFill). */
+static void vb_SetR(GLcontext context, int u, GLfloat r);
+void vb_ExtRFill(GLcontext context, int upto);
 
 /* The vertex count of the block being built at its first glColor (set when
  * UpdateCurrentColor goes from FALSE to TRUE inside a block): dl_CaptureBatch's
@@ -95,8 +98,9 @@ void GLBegin(GLcontext context, GLenum mode)
 	context->CurTexQ0 = 1.0f;
 	context->VertexBufferPointer = 0;
 	/* Units 2 and 3's per-vertex coordinates start again with the block
-	 * (context.h, ExtTexCoords). */
+	 * (context.h, ExtTexCoords), and every unit's r (ExtTexR). */
 	context->ExtTexFilled = 0;
+	context->ExtTexRFilled = 0;
 	/* No vertex in the block yet, so none carries a real w or q. */
 	context->VBRealW = GL_FALSE;
 	/* Reset per glBegin/glEnd sequence; see context.h's comment on
@@ -692,6 +696,10 @@ void GLTexCoord2f(GLcontext context, GLfloat s, GLfloat t)
 	context->CurTexU0 = s;
 	context->CurTexV0 = t;
 	context->CurTexQ0 = 1.0f;
+	/* And r 0, as GL says (a cube map reads it: context.h, ExtTexR). One
+	 * test of its bits; only a glTexCoord3f/4f r before it costs more. */
+	if (*(const ULONG *)&context->CurTexR[0] != 0UL)
+		vb_SetR(context, 0, 0.0f);
 
 	/* CurrentTexS/CurrentTexT are what GatherVertexFromIndex/
 	 * GatherVertexFromArray (vertexelements.c/vertexarray.c) use when no
@@ -743,7 +751,21 @@ void GLTexCoord4f(GLcontext context, GLfloat s, GLfloat t, GLfloat r, GLfloat q)
 		context->CurrentTexQValid = GL_TRUE;
 		context->CurrentTexS = s;
 		context->CurrentTexT = t;
+		if (r != context->CurTexR[0])
+			vb_SetR(context, 0, r);
 		return;
+	}
+
+	/* r as s and t: divided by q (a cube map's direction keeps its sense
+	 * for a positive q; GL ignores q for a cube map). An r of 0 that stays 0
+	 * -- every caller but a cube map's -- costs two tests of bits and no
+	 * divide. */
+	if (*(const ULONG *)&r != 0UL || *(const ULONG *)&context->CurTexR[0] != 0UL)
+	{
+		GLfloat rq = r / q;
+
+		if (rq != context->CurTexR[0])
+			vb_SetR(context, 0, rq);
 	}
 
 	/* Current state, latched by glVertex -- but the DIVIDED s/q, t/q, which
@@ -762,6 +784,57 @@ void GLTexCoord4fv(GLcontext context, GLfloat *v)
 		return;
 
 	GLTexCoord4f(context, v[0], v[1], v[2], v[3]);
+}
+
+/*
+ * Every unit's per-vertex r (context.h, ExtTexR), as vb_ExtTexFill below does
+ * units 2 and 3's s,t: vertices ExtTexRFilled .. upto-1 take the current r of
+ * each unit. Called before a current r changes and by the extended draw before
+ * it packs. Without memory the vertices keep no r of their own (the draw then
+ * gives every vertex the current one).
+ */
+void vb_ExtRFill(GLcontext context, int upto)
+{
+	GLfloat *p;
+	int i;
+
+	if (upto <= context->ExtTexRFilled)
+		return;
+	if (upto > context->ExtTexRCapacity)
+	{
+		int cap = ((int)context->VertexBufferSize > upto) ? (int)context->VertexBufferSize : upto;
+		GLfloat *n = (GLfloat *)malloc((size_t)cap * 4 * sizeof(GLfloat));
+
+		if (n == NULL)
+		{
+			context->ExtTexRFilled = 0;
+			return;
+		}
+		if (context->ExtTexR != NULL)
+		{
+			memcpy(n, context->ExtTexR, (size_t)context->ExtTexRFilled * 4 * sizeof(GLfloat));
+			free(context->ExtTexR);
+		}
+		context->ExtTexR         = n;
+		context->ExtTexRCapacity = cap;
+	}
+	p = context->ExtTexR + context->ExtTexRFilled * 4;
+	for (i = context->ExtTexRFilled; i < upto; i++, p += 4)
+	{
+		p[0] = context->CurTexR[0];
+		p[1] = context->CurTexR[1];
+		p[2] = context->CurTexR[2];
+		p[3] = context->CurTexR[3];
+	}
+	context->ExtTexRFilled = upto;
+}
+
+/* Unit u's current r becomes `r`; the block's vertices since the last change
+ * keep the old one. Out of line: only a cube map's r gets here. */
+static __attribute__((noinline)) void vb_SetR(GLcontext context, int u, GLfloat r)
+{
+	vb_ExtRFill(context, context->VertexBufferPointer);
+	context->CurTexR[u] = r;
 }
 
 /*
@@ -829,6 +902,10 @@ void GLMultiTexCoord2fARB(GLcontext context, GLenum unit, GLfloat s, GLfloat t)
 		return;
 	}
 
+	/* r 0 (GL: glMultiTexCoord2f's r), the vertices since keeping theirs. */
+	if (*(const ULONG *)&context->CurTexR[u] != 0UL)
+		vb_SetR(context, u, 0.0f);
+
 	/* Units 2 and 3: the vertices since their last change take the pair
 	 * current until now, then the new pair is current (the draw gives the
 	 * rest of the block the current one -- vb_ExtTexFill). */
@@ -866,6 +943,38 @@ void GLMultiTexCoord2fvARB(GLcontext context, GLenum unit, GLfloat *v)
 		return;
 
 	GLMultiTexCoord2fARB(context, unit, v[0], v[1]);
+}
+
+/*
+ * s, t, r, q for any unit (stage C: the r a cube map reads). Unit 0 is
+ * glTexCoord4f, per-pixel q and all. Units 1-3 have no per-pixel q: s, t and
+ * r are divided by q here (exact while q is the same over the primitive; GL
+ * ignores q for a cube map), a q at or near 0 taken as 1 as glTexCoord4f
+ * takes it. Not in minigl.library's dispatch table yet (gl.h).
+ */
+void GLMultiTexCoord4fARB(GLcontext context, GLenum unit, GLfloat s, GLfloat t, GLfloat r, GLfloat q)
+{
+	int u = unit - GL_TEXTURE0_ARB;
+
+	if (u < 0 || u >= MGL_TEXUNITS)
+	{
+		GLFlagError(context, 1, GL_INVALID_ENUM);
+		return;
+	}
+	if (u == 0)
+	{
+		GLTexCoord4f(context, s, t, r, q);
+		return;
+	}
+	if (!(q > -1.0e-8f && q < 1.0e-8f) && q != 1.0f)
+	{
+		s /= q;
+		t /= q;
+		r /= q;
+	}
+	GLMultiTexCoord2fARB(context, unit, s, t);
+	if (r != context->CurTexR[u])
+		vb_SetR(context, u, r);
 }
 
 void GLVertex4f(GLcontext context, GLfloat x, GLfloat y, GLfloat z, GLfloat w)

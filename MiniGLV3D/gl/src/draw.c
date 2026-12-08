@@ -6302,6 +6302,9 @@ static __attribute__((noinline)) void d_EmitTwoSided(GLcontext context, int* ind
  */
 static __attribute__((noinline)) GLboolean d_ExtDraw(GLcontext context, int* indices, int count, UBYTE primType, GLboolean use_clip_space, int chunk_size, const mglv3d_indexed_draw *ix)
 {
+	GLboolean saved[MAX_TEXUNIT];
+	int       u, masked = 0;
+
 	if (s_vbo)
 	{
 		s_vbo->rejected = 1;
@@ -6309,14 +6312,39 @@ static __attribute__((noinline)) GLboolean d_ExtDraw(GLcontext context, int* ind
 	}
 	if (use_clip_space)
 		return GL_FALSE;
+
+	/* A unit with its cube map enabled is no 2D unit (GL 1.3 3.8.15): the
+	 * cube map takes precedence, and an incomplete one turns the unit off.
+	 * The extended path knows (texcube.c, tex_ExtUnitTexture); the variant
+	 * path it falls back to -- no cube map complete anywhere, or no program
+	 * -- samples Texture2D_State, which is masked for such a unit while this
+	 * draw lasts, as the clear by quad masks it (context.c), and the fall back
+	 * is made here, inside the mask. */
+	for (u = 0; u < MAX_TEXUNIT; u++)
+	{
+		saved[u] = context->Texture2D_State[u];
+		if (saved[u] && context->TexUnit[u].EnabledCube)
+		{
+			context->Texture2D_State[u] = GL_FALSE;
+			masked = 1;
+		}
+	}
+
 	if (context->LightModelTwoSide && context->Lighting_State
 	    && (primType == V3D_PRIM_TRIANGLES || primType == V3D_PRIM_TRIANGLEFAN
 	        || primType == V3D_PRIM_TRIANGLESTRIP))
-	{
 		d_EmitTwoSided(context, indices, count, primType, use_clip_space, chunk_size, ix, 1);
-		return GL_TRUE;
+	else if (!mglv3d_ExtEmit(context, indices, count, primType, chunk_size, ix, indices == s_seq))
+	{
+		if (!masked)
+			return GL_FALSE;
+		gl_EmitPrimitiveV3DExOne(context, indices, count, primType, use_clip_space, chunk_size, ix);
 	}
-	return mglv3d_ExtEmit(context, indices, count, primType, chunk_size, ix, indices == s_seq);
+
+	if (masked)
+		for (u = 0; u < MAX_TEXUNIT; u++)
+			context->Texture2D_State[u] = saved[u];
+	return GL_TRUE;
 }
 
 static void gl_EmitPrimitiveV3DEx(GLcontext context, int* indices, int count, UBYTE primType, GLboolean use_clip_space, int chunk_size, const mglv3d_indexed_draw *ix)

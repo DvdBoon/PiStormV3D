@@ -572,10 +572,13 @@ void v3d_free_builtin_shaders(V3DDevice* device);
 #define V3D_GEN_UNITS 4
 
 enum { V3D_GEN_ENV_OFF = 0, V3D_GEN_ENV_COMBINE };
-/* The texture target: 2D (two coordinates, TMUT then TMUS). Stage C adds the
- * cube map (three, TMUR, TMUT, then TMUSCM) -- the lookup is the only code
- * that differs, and its TMU writes count against the FIFO (see the batches). */
-enum { V3D_GEN_TARGET_2D = 0 };
+/* The texture target: 2D (two coordinates, TMUT then TMUS), or the cube map
+ * (three -- s, t, r, a direction the TMU picks the face from -- TMUT, TMUR,
+ * then TMUSCM, the cube map's trigger, as MESA's v3d_tex.c writes them). The
+ * lookup and the coordinate varyings are the only code that differs: three
+ * varyings a cube unit, two a 2D one, in unit order; a cube lookup's three TMU
+ * writes count against the FIFO (see the batches). */
+enum { V3D_GEN_TARGET_2D = 0, V3D_GEN_TARGET_CUBE };
 enum {
     V3D_GEN_COMB_REPLACE = 0,
     V3D_GEN_COMB_MODULATE,
@@ -653,7 +656,7 @@ typedef struct V3DGenProgram {
     int    coord_count;    /* instructions, after the vertex shader: the built-in
                             * coordinate shader for the position record (real w or not),
                             * so a program needs nothing from the shader pool */
-    v3d_u8 nvary;          /* varyings the fragment shader reads: 2 a unit on, then the colour */
+    v3d_u8 nvary;          /* varyings the fragment shader reads: 2 a 2D unit, 3 a cube unit, then the colour */
     v3d_u8 colour_vary;    /* index of the first colour varying, or 0xFF */
     v3d_u8 in_words;       /* vertex shader input words: position, texcoords, colour or normal */
     v3d_u8 out_words;      /* vertex shader output words: 4 + the varyings */
