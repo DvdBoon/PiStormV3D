@@ -1331,6 +1331,12 @@ struct GLcontext_t
 	/* The generated programs (drawext.c): this context's cache of
 	 * them and their GPU code. Freed with the context. */
 	void *                  ExtProgs;
+
+	/* Units 2 and 3's bindings at glNewList, saved with DlCompileBind[]
+	 * (units 0 and 1) while another context runs: GL_COMPILE puts all four
+	 * back at glEndList (dlist.c). Appended rather than widening that
+	 * array, which would move every field after it. */
+	GLint                   DlCompileBind23[2];
 };
 
 #define     CurrentT  (&(context->Texture[context->TextureNr]))
