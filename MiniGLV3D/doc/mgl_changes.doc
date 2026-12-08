@@ -22,7 +22,7 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
-	1.26 (20261208) - 19 AREAS, one revision for the day.
+	1.26 (20261208) - 21 AREAS, one revision for the day.
 	
 	                  MULTITEXTURE TAKES THE PRIMARY COLOUR, AND THE GL_GREATER ALPHA TEST. With
 	                  GL_MODULATE on both units and no fog a multitextured draw is now colour x texel0 x
@@ -135,6 +135,18 @@ mgl.lib/--changelog--
 	                  straight to the driver, as its other calls do. Another program's create waits for a
 	                  glCallList still running through 250 Delay(1) calls, more than seven seconds on a
 	                  PiStorm, then returns NULL.
+	
+	                  A BUFFER OBJECT'S RGBA COLOURS ARE DRAWN FROM ITS GPU COPY. An unlit GL_SMOOTH draw
+	                  whose arrays come from buffer objects -- positions, s,t, and an RGBA GL_UNSIGNED_BYTE
+	                  colour array or none -- is drawn straight from the buffers' copies in GPU memory
+	                  instead of being gathered vertex by vertex. glBufferData says which draws read the
+	                  copies; glDrawArrays and glDrawElements no longer say every array draw is gathered.
+	
+	                  A LIT COLOUR-MATERIAL DRAW READS ITS COLOURS FROM THE GPU COPY. With GL_COLOR_MATERIAL
+	                  on, a lit GL_SMOOTH draw whose positions, normals and any s,t come from buffer objects and
+	                  whose colour array is RGBA GL_UNSIGNED_BYTE in a buffer is drawn straight from the
+	                  buffers' copies in GPU memory instead of being gathered vertex by vertex. glBufferData
+	                  lists it among the draws that read the copies.
 	
 	                  SPOT LIGHTS LIGHT WITH THEIR CONE. A draw with an enabled spot light takes the spot
 	                  twins of the multi-light shaders, which apply GL 1.1's spot factor -- the cone and the

@@ -6225,8 +6225,9 @@ mgl.lib/glDrawArrays
 		Draws count consecutive elements of the bound arrays starting at
 		first. The array data is GATHERED into the same staging vertex buffer
 		glVertex fills, then handed to the same draw functions immediate mode
-		uses, in chunks. There is no hardware array-scanning path to feed, so
-		this is a real copy per vertex.
+		uses, in chunks: a copy per vertex. A draw whose arrays are in buffer
+		objects is drawn from the buffers' copies in GPU memory instead when
+		its state allows; glBufferData says when.
 		
 		Chunking respects the primitive: GL_TRIANGLES chunks are rounded down
 		to whole triangles, GL_LINES chunks are forced even, strips and fans
@@ -6279,7 +6280,10 @@ mgl.lib/glDrawElements
 		FUNCTION
 		Draws count indexed elements of the bound arrays. Like glDrawArrays
 		this gathers into the staging vertex buffer and chunks; the index is
-		resolved per gathered vertex.
+		resolved per gathered vertex. With its indices in a
+		GL_ELEMENT_ARRAY_BUFFER and its arrays in buffer objects it is drawn
+		from their copies in GPU memory instead when its state allows;
+		glBufferData says when.
 		
 		A lock-aware fast path exists for GL_TRIANGLES: inside
 		glLockArrays/glUnlockArrays the locked range's positions are packed
@@ -8233,6 +8237,19 @@ mgl.lib/glBufferData
 		usage IS RECORDED AND ANSWERED BY glGetBufferParameteriv, and does not
 		otherwise change how the store is held: every usage behaves as
 		GL_STATIC_DRAW does.
+		
+		WHICH DRAWS READ THE COPY, with no work per vertex: glDrawArrays, and
+		glDrawElements with its indices in a GL_ELEMENT_ARRAY_BUFFER, when the
+		position is 3 floats from a buffer, the primitive is a point, line,
+		line strip, triangle, strip, fan or polygon, and no texgen, texture
+		matrix, wireframe or second texture unit is in play. A lit draw
+		needs GL_SMOOTH and its normals as 3 floats from a buffer, and under
+		GL_COLOR_MATERIAL its colour as RGBA GL_UNSIGNED_BYTE from a buffer;
+		a textured one its s,t as 2 floats from a buffer. An unlit
+		GL_SMOOTH draw takes its colour as RGBA GL_UNSIGNED_BYTE from a
+		buffer, or the current colour with no colour array, and when textured
+		not under GL_REPLACE or GL_DECAL; an unlit GL_FLAT draw has no colour
+		array. Every other draw is gathered, as glDrawArrays describes.
 		
 		A store that MOVES re-points every vertex array reading this buffer, so
 		arrays set before the call stay valid.
