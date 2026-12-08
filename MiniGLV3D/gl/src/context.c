@@ -5556,6 +5556,11 @@ void MGLDeleteContext(GLcontext context)
 		extern void dl_FreeGpuAll(GLcontext context);
 		dl_FreeGpuAll(context);
 	}
+	/* The extended draws' generated programs and their GPU code (drawext.c). */
+	{
+		extern void d_ExtFree(GLcontext context);
+		d_ExtFree(context);
+	}
 
 	v3d_free(&context->device);
 

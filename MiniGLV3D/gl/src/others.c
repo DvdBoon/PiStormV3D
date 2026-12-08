@@ -753,7 +753,9 @@ static int mgl_QueryState(GLcontext context, GLenum pname, GLfloat *v)
 			 * for why it is this number and why it is defined once. */
 			v[0] = (GLfloat)MGL_MAX_TEXTURE_SIZE;
 			return 1;
-		case GL_MAX_TEXTURE_UNITS_ARB: v[0] = (GLfloat)MAX_TEXUNIT; return 1;
+		/* Four: units 2 and 3, and any unit in GL_COMBINE, draw through the
+		 * generated shaders (drawext.c, mglv3d_ExtEmit). */
+		case GL_MAX_TEXTURE_UNITS_ARB: v[0] = (GLfloat)MGL_TEXUNITS; return 1;
 		/* The server and client active units (GL_ARB_multitexture). */
 		case GL_ACTIVE_TEXTURE_ARB:
 			v[0] = (GLfloat)(GL_TEXTURE0_ARB + context->ActiveTexture);
@@ -923,7 +925,10 @@ const GLubyte * GLGetString(GLcontext context, GLenum name)
 			 * (multitexture, with and without fog). Clients look for the
 			 * name before they use GL_ADD at all (Zod drew its hit flash
 			 * plain on PiStorm3D for want of it). */
-			return (const GLubyte*)"GL_MGL_ARB_multitexture GL_EXT_compiled_vertex_array GL_MGL_packed_pixels GL_EXT_color_table GL_EXT_paletted_texture GL_EXT_shared_texture_palette GL_ARB_vertex_buffer_object GL_EXT_framebuffer_object GL_EXT_texture_env_add GL_SGIS_texture_edge_clamp GL_EXT_texture_edge_clamp GL_EXT_bgra GL_EXT_rescale_normal GL_SGIS_texture_lod GL_EXT_separate_specular_color";
+			/* GL_ARB_texture_env_combine, _dot3 and _crossbar: GL_COMBINE on
+			 * any of the four units, drawn through shaders generated for the
+			 * texture state (drawext.c, mglv3d_ExtEmit). */
+			return (const GLubyte*)"GL_MGL_ARB_multitexture GL_EXT_compiled_vertex_array GL_MGL_packed_pixels GL_EXT_color_table GL_EXT_paletted_texture GL_EXT_shared_texture_palette GL_ARB_vertex_buffer_object GL_EXT_framebuffer_object GL_EXT_texture_env_add GL_SGIS_texture_edge_clamp GL_EXT_texture_edge_clamp GL_EXT_bgra GL_EXT_rescale_normal GL_SGIS_texture_lod GL_EXT_separate_specular_color GL_ARB_texture_env_combine GL_ARB_texture_env_dot3 GL_ARB_texture_env_crossbar";
 
 		/*
 		 * GL says an unrecognised name is GL_INVALID_ENUM and the return is 0.

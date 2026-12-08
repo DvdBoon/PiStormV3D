@@ -131,6 +131,10 @@ int mglv3d_direct_arrays(GLcontext context)
 
 	if (context->VertexArrayPipeline != GL_FALSE)
 		return 0;
+	/* Units above 1 or GL_COMBINE: the extended draw (drawext.c)
+	 * packs from the gathered vertex buffer. */
+	if (context->ExtTexDraw)
+		return 0;
 	if (ap->state & (AP_FIXPOINT | AP_VOLATILE))
 		return 0;
 	if (ap->verts == NULL || ap->vertexsize != 3)

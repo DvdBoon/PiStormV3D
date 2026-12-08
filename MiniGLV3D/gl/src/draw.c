@@ -825,6 +825,29 @@ static void d_ShaderLock(struct ExecBase* SysBase)
 	ObtainSemaphore(&s_shader_sem);
 }
 
+/* The same lock, for the extended path's run-time assembly (drawext.c):
+ * obtain non-zero takes it, zero releases it. Its own code, not a call of
+ * d_ShaderLock, which the emitter has inlined through gl_EnsureShaders. */
+void mglv3d_ShaderSem(struct ExecBase* SysBase, int obtain)
+{
+	if (!obtain)
+	{
+		ReleaseSemaphore(&s_shader_sem);
+		return;
+	}
+	if (!s_shader_sem_made)
+	{
+		Forbid();
+		if (!s_shader_sem_made)
+		{
+			InitSemaphore(&s_shader_sem);
+			s_shader_sem_made = 1;
+		}
+		Permit();
+	}
+	ObtainSemaphore(&s_shader_sem);
+}
+
 static int gl_EnsureShadersLocked(GLcontext context)
 {
 	V3DContext* backend = &context->backend;
@@ -5854,22 +5877,24 @@ static GLboolean d_DrawIsLit(GLcontext context)
 	       ? GL_TRUE : GL_FALSE;
 }
 
-static void gl_EmitPrimitiveV3DEx(GLcontext context, int* indices, int count, UBYTE primType, GLboolean use_clip_space, int chunk_size, const mglv3d_indexed_draw *ix)
+/* The extended path (drawext.c). */
+extern GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primType,
+                                int chunk_size, const mglv3d_indexed_draw *ix, int seq);
+
+/*
+ * GL_LIGHT_MODEL_TWO_SIDE's two culled passes (see above), out of line: a lit
+ * two-sided draw is rare, and gl_EmitPrimitiveV3DEx below stays small enough
+ * to be inlined where it was. `ext`: each pass through the extended path
+ * (mglv3d_ExtEmit, drawext.c), the variant path where it declines -- which
+ * it does for both passes or neither, its reasons being the texture state's.
+ */
+static __attribute__((noinline)) void d_EmitTwoSided(GLcontext context, int* indices, int count, UBYTE primType, GLboolean use_clip_space, int chunk_size, const mglv3d_indexed_draw *ix, int ext)
 {
 	extern void light_Fold(GLcontext context);
 	extern int  light_FaceMask(GLenum face);
 	GLboolean cull_on, cm_on;
 	GLenum    cull_face;
 	int       cm_mask, pass;
-
-	if (!(context->LightModelTwoSide && !use_clip_space
-	      && (primType == V3D_PRIM_TRIANGLES || primType == V3D_PRIM_TRIANGLEFAN
-	          || primType == V3D_PRIM_TRIANGLESTRIP)
-	      && d_DrawIsLit(context)))
-	{
-		gl_EmitPrimitiveV3DExOne(context, indices, count, primType, use_clip_space, chunk_size, ix);
-		return;
-	}
 
 	cull_on   = context->CullFace_State;
 	cull_face = context->CurrentCullFace;
@@ -5898,7 +5923,8 @@ static void gl_EmitPrimitiveV3DEx(GLcontext context, int* indices, int count, UB
 				context->LightSerial++;
 				light_Fold(context);
 			}
-			gl_EmitPrimitiveV3DExOne(context, indices, count, primType, use_clip_space, chunk_size, ix);
+			if (!ext || !mglv3d_ExtEmit(context, indices, count, primType, chunk_size, ix, indices == s_seq))
+				gl_EmitPrimitiveV3DExOne(context, indices, count, primType, use_clip_space, chunk_size, ix);
 			if (cm_off)
 			{
 				context->ColorMaterial_State = cm_on;
@@ -5919,7 +5945,8 @@ static void gl_EmitPrimitiveV3DEx(GLcontext context, int* indices, int count, UB
 			context->LightSerial++;
 			light_Fold(context);
 
-			gl_EmitPrimitiveV3DExOne(context, indices, count, primType, use_clip_space, chunk_size, ix);
+			if (!ext || !mglv3d_ExtEmit(context, indices, count, primType, chunk_size, ix, indices == s_seq))
+				gl_EmitPrimitiveV3DExOne(context, indices, count, primType, use_clip_space, chunk_size, ix);
 
 			context->LitBackPass         = GL_FALSE;
 			context->Material            = front;
@@ -5931,6 +5958,54 @@ static void gl_EmitPrimitiveV3DEx(GLcontext context, int* indices, int count, UB
 
 	context->CullFace_State  = cull_on;
 	context->CurrentCullFace = cull_face;
+}
+
+
+/*
+ * AN EXTENDED DRAW (context->ExtTexDraw: a texture unit above 1, or GL_COMBINE
+ * on one), asked first by gl_EmitPrimitiveV3DEx. TRUE: done. FALSE: nothing
+ * drawn, the variant path draws it -- units 0 and 1, GL_COMBINE as
+ * GL_MODULATE -- for a clip-space draw or one mglv3d_ExtEmit declines (no
+ * complete texture, no program). The path itself is drawext.c's: in this file
+ * it would change how GCC compiles gl_EmitPrimitiveV3DExOne (see there).
+ *
+ * A buffer-object or display-list GPU-copy draw (s_vbo) is sent back to
+ * gather, which the extended path packs from.
+ */
+static __attribute__((noinline)) GLboolean d_ExtDraw(GLcontext context, int* indices, int count, UBYTE primType, GLboolean use_clip_space, int chunk_size, const mglv3d_indexed_draw *ix)
+{
+	if (s_vbo)
+	{
+		s_vbo->rejected = 1;
+		return GL_TRUE;
+	}
+	if (use_clip_space)
+		return GL_FALSE;
+	if (context->LightModelTwoSide && context->Lighting_State
+	    && (primType == V3D_PRIM_TRIANGLES || primType == V3D_PRIM_TRIANGLEFAN
+	        || primType == V3D_PRIM_TRIANGLESTRIP))
+	{
+		d_EmitTwoSided(context, indices, count, primType, use_clip_space, chunk_size, ix, 1);
+		return GL_TRUE;
+	}
+	return mglv3d_ExtEmit(context, indices, count, primType, chunk_size, ix, indices == s_seq);
+}
+
+static void gl_EmitPrimitiveV3DEx(GLcontext context, int* indices, int count, UBYTE primType, GLboolean use_clip_space, int chunk_size, const mglv3d_indexed_draw *ix)
+{
+	/* Units above 1 or GL_COMBINE: the generated shaders (d_ExtDraw). */
+	if (context->ExtTexDraw && d_ExtDraw(context, indices, count, primType, use_clip_space, chunk_size, ix))
+		return;
+
+	if (!(context->LightModelTwoSide && !use_clip_space
+	      && (primType == V3D_PRIM_TRIANGLES || primType == V3D_PRIM_TRIANGLEFAN
+	          || primType == V3D_PRIM_TRIANGLESTRIP)
+	      && d_DrawIsLit(context)))
+	{
+		gl_EmitPrimitiveV3DExOne(context, indices, count, primType, use_clip_space, chunk_size, ix);
+		return;
+	}
+	d_EmitTwoSided(context, indices, count, primType, use_clip_space, chunk_size, ix, 0);
 }
 
 static void gl_EmitPrimitiveV3D(GLcontext context, int* indices, int count, UBYTE primType, GLboolean use_clip_space, int chunk_size)
@@ -6909,6 +6984,20 @@ void d_FreeWire(void)
  * and list being compiled. With to == NULL (before a create) the list state
  * is left empty.
  */
+/*
+ * After an extended draw (drawext.c), which sends its state packets itself:
+ * the dedup cache no longer knows what the GPU has, so the next variant draw
+ * sends everything -- the reset mglv3d_ContextSwitch makes, for the same
+ * reason, without the context's own caches.
+ */
+void mglv3d_ExtForget(void)
+{
+	s_dd.gen  = 0xFFFFFFFFUL;
+	s_flat_fs = 1;
+	s_tf_gen  = g_v3d_cl_generation;
+	s_tf_prim = -1;
+}
+
 void mglv3d_ContextSwitch(GLcontext from, GLcontext to)
 {
 	extern void dl_SwapContext(GLcontext from, GLcontext to);   /* dlist.c */
