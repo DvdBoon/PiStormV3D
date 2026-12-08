@@ -399,6 +399,13 @@ typedef struct MGLDispatchTable {
     void (*GLFramebufferRenderbuffer)(GLcontext context, GLenum target, GLenum attachment, GLenum renderbuffertarget, GLuint renderbuffer);
     void (*GLGetFramebufferAttachmentParameteriv)(GLcontext context, GLenum target, GLenum attachment, GLenum pname, GLint *params);
     void (*GLGenerateMipmap)(GLcontext context, GLenum target);
+    /* Slots 233-236: the vector texture parameters, whole (glTexParameterfv
+     * went through slot 215 with its first value only, which cannot carry
+     * GL_TEXTURE_BORDER_COLOR), and their queries. */
+    void (*GLTexParameterfv)(GLcontext context, GLenum target, GLenum pname, const GLfloat *params);
+    void (*GLTexParameteriv)(GLcontext context, GLenum target, GLenum pname, const GLint *params);
+    void (*GLGetTexParameterfv)(GLcontext context, GLenum target, GLenum pname, GLfloat *params);
+    void (*GLGetTexParameteriv)(GLcontext context, GLenum target, GLenum pname, GLint *params);
 } MGLDispatchTable;
 
 extern const MGLDispatchTable *MiniGLDispatch;
@@ -1268,10 +1275,31 @@ static __inline__ void MGLD_glTexParameterf(GLenum target, GLenum pname, GLfloat
 
 static __inline__ void MGLD_glTexParameterfv(GLenum target, GLenum pname, const GLfloat *params)
 {
-    MiniGLDispatch->GLTexParameterf(MGLD_CTX, target, pname, params[0]);
+    MiniGLDispatch->GLTexParameterfv(MGLD_CTX, target, pname, params);
 }
 #undef glTexParameterfv
 #define glTexParameterfv MGLD_glTexParameterfv
+
+static __inline__ void MGLD_glTexParameteriv(GLenum target, GLenum pname, const GLint *params)
+{
+    MiniGLDispatch->GLTexParameteriv(MGLD_CTX, target, pname, params);
+}
+#undef glTexParameteriv
+#define glTexParameteriv MGLD_glTexParameteriv
+
+static __inline__ void MGLD_glGetTexParameterfv(GLenum target, GLenum pname, GLfloat *params)
+{
+    MiniGLDispatch->GLGetTexParameterfv(MGLD_CTX, target, pname, params);
+}
+#undef glGetTexParameterfv
+#define glGetTexParameterfv MGLD_glGetTexParameterfv
+
+static __inline__ void MGLD_glGetTexParameteriv(GLenum target, GLenum pname, GLint *params)
+{
+    MiniGLDispatch->GLGetTexParameteriv(MGLD_CTX, target, pname, params);
+}
+#undef glGetTexParameteriv
+#define glGetTexParameteriv MGLD_glGetTexParameteriv
 
 static __inline__ void MGLD_glTexParameteri(GLenum target, GLenum pname, GLint param)
 {

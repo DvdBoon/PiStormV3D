@@ -288,4 +288,8 @@ const MGLDispatchTable MiniGLDispatchTable = {
     GLFramebufferRenderbuffer,
     GLGetFramebufferAttachmentParameteriv,
     GLGenerateMipmap,
+    GLTexParameterfv,
+    GLTexParameteriv,
+    GLGetTexParameterfv,
+    GLGetTexParameteriv,
 };

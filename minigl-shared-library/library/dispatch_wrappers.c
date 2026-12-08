@@ -1695,6 +1695,34 @@ static void W_GLGenerateMipmap(GLcontext context, GLenum target)
     Sh_Leave();
 }
 
+static void W_GLTexParameterfv(GLcontext context, GLenum target, GLenum pname, const GLfloat *params)
+{
+    if (Sh_Enter(context))
+        MiniGLDispatchTable.GLTexParameterfv(context, target, pname, params);
+    Sh_Leave();
+}
+
+static void W_GLTexParameteriv(GLcontext context, GLenum target, GLenum pname, const GLint *params)
+{
+    if (Sh_Enter(context))
+        MiniGLDispatchTable.GLTexParameteriv(context, target, pname, params);
+    Sh_Leave();
+}
+
+static void W_GLGetTexParameterfv(GLcontext context, GLenum target, GLenum pname, GLfloat *params)
+{
+    if (Sh_Enter(context))
+        MiniGLDispatchTable.GLGetTexParameterfv(context, target, pname, params);
+    Sh_Leave();
+}
+
+static void W_GLGetTexParameteriv(GLcontext context, GLenum target, GLenum pname, GLint *params)
+{
+    if (Sh_Enter(context))
+        MiniGLDispatchTable.GLGetTexParameteriv(context, target, pname, params);
+    Sh_Leave();
+}
+
 void Sh_FillWrapped(MGLDispatchTable *t)
 {
     t->GLActiveTextureARB = W_GLActiveTextureARB;
@@ -1929,4 +1957,8 @@ void Sh_FillWrapped(MGLDispatchTable *t)
     t->GLFramebufferRenderbuffer = W_GLFramebufferRenderbuffer;
     t->GLGetFramebufferAttachmentParameteriv = W_GLGetFramebufferAttachmentParameteriv;
     t->GLGenerateMipmap = W_GLGenerateMipmap;
+    t->GLTexParameterfv = W_GLTexParameterfv;
+    t->GLTexParameteriv = W_GLTexParameteriv;
+    t->GLGetTexParameterfv = W_GLGetTexParameterfv;
+    t->GLGetTexParameteriv = W_GLGetTexParameteriv;
 }

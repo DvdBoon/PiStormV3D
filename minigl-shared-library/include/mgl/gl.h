@@ -736,9 +736,9 @@ void        GLTexImage2D(GLcontext context, GLenum target, GLint level, GLint in
 void        GLTexParameteri(GLcontext context, GLenum target, GLenum pname, GLint param);
 /* The vector forms, which GL_TEXTURE_BORDER_COLOR needs, and the texture
  * queries. A program linked with the driver archive has them as
- * glTexParameterfv/iv and glGetTexParameterfv/iv below; a library client has
- * not, until the dispatch table carries them (its glTexParameterfv passes the
- * first value to glTexParameterf). */
+ * glTexParameterfv/iv and glGetTexParameterfv/iv below; a library client
+ * through dispatch slots 233-236 (built against a header with them: an older
+ * header's glTexParameterfv passes the first value to glTexParameterf). */
 void        GLTexParameterfv(GLcontext context, GLenum target, GLenum pname, const GLfloat *params);
 void        GLTexParameteriv(GLcontext context, GLenum target, GLenum pname, const GLint *params);
 void        GLGetTexParameterfv(GLcontext context, GLenum target, GLenum pname, GLfloat *params);

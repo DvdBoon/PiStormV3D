@@ -39,8 +39,8 @@ These are absent, not partial:
 
 - the accumulation buffer, the stencil buffer and user clip planes
 - logic ops, line and polygon stipple, and the attribute stacks
-- 1D textures, and texture queries of any kind (`glGetTexImage`,
-  `glGetTexParameter*` and the rest)
+- 1D textures, and the texture queries other than `glGetTexParameter*`:
+  `glGetTexImage`, `glGetTexLevelParameter*`, `glGetTexGen*`, `glGetTexEnv*`
 - evaluators and NURBS, selection and feedback
 - pixel and bitmap drawing: `glDrawPixels`, `glCopyPixels`, `glBitmap`,
   `glRasterPos`, `glPixelZoom`, `glPixelTransfer` and `glPixelMap`
@@ -56,12 +56,17 @@ These are absent, not partial:
 `gl*` call and `MiniGLClose()` at the end, and link the import library,
 `lib/libminigl_dispatch.a` (built below).
 
-A program built with these headers needs minigl.library 31.0 or later.
-The dispatch table has 232 slots and the dispatch ABI is 5. The first 215
-slots match the Amiberry MiniGL 30.4 SDK, including `glTexParameterf`.
-On PiStorm, `glTexParameterf` and `glTexParameterfv` accept the same filter
-and wrap parameters as `glTexParameteri`; they do not add LOD or anisotropy
-controls. Programs built with the 29.x or 30.0 SDK still run on 31.0.
+A program built with these headers needs a minigl.library 31.0 with the
+236-slot table: MiniGLOpen refuses one with fewer (an earlier 31.0 had 232).
+The dispatch table has 236 slots and the dispatch ABI is 5. The first 215
+slots match the Amiberry MiniGL 30.4 SDK, including `glTexParameterf`;
+233-236 are `glTexParameterfv`/`iv` and `glGetTexParameterfv`/`iv`.
+On PiStorm, `glTexParameterf` accepts the same parameters as
+`glTexParameteri` (filters, wraps, the base/max level, the min/max LOD, the
+anisotropy), as whole numbers; `glTexParameterfv`/`iv` also take
+`GL_TEXTURE_BORDER_COLOR`. A program built with an older 31.x header sends
+`glTexParameterfv`'s first value only, as slot 215, so it cannot set the
+border colour. Programs built with the 29.x or 30.0 SDK still run on 31.0.
 
 The other way in is to link the driver archive, `libminiglv3d.a`, statically.
 Then `MiniGLOpen()` is not used and `MGLInit()` is the first call, as with the
