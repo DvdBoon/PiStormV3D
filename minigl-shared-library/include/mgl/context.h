@@ -308,6 +308,9 @@ typedef struct MGLMaterial_t
  * made at the first direct draw (vbo_GpuCopy) and current while gpu_version
  * equals version. */
 #define MGL_VBO_SLOTS 5
+/* Vertex blending and matrix palettes (gl/src/palette.c). */
+#define MGL_MAX_VERTEX_UNITS     4
+#define MGL_MAX_PALETTE_MATRICES 64
 typedef struct MGLBufferObject_t
 {
 	GLboolean   used;
@@ -1264,6 +1267,40 @@ struct GLcontext_t
 	GLuint                  DlCompileActive;
 	int                     DlFirstColour;
 
+	/*
+	 * Vertex blending and matrix palettes (gl/src/palette.c), APPENDED per the
+	 * rule above. The weight and matrix-index arrays record the buffer they
+	 * were set from (WeightBuffer, MatrixIndexBuffer, 0 for client memory) and
+	 * the offset or pointer given. GL_MODELVIEW1-3_ARB and the palette are
+	 * matrix pairs like ModelView[], switched by the same macros (CMATRIX,
+	 * OMATRIX, SMATRIX). PaletteDirty: a palette or GL_MODELVIEWn_ARB matrix
+	 * changed since a draw last copied them for the GPU.
+	 */
+	GLboolean               VertexBlend_State;
+	GLboolean               MatrixPalette_State;
+	GLboolean               WeightSumUnity_State;
+	GLboolean               WeightArray_State;
+	GLboolean               MatrixIndexArray_State;
+	GLboolean               PaletteDirty;
+	GLint                   ActiveVertexUnits;
+	GLint                   CurrentPaletteMatrix;
+	GLfloat                 CurrentWeight[MGL_MAX_VERTEX_UNITS];
+	GLubyte                 CurrentMatrixIndex[MGL_MAX_VERTEX_UNITS];
+	GLint                   WeightArraySize;
+	GLenum                  WeightArrayType;
+	GLsizei                 WeightArrayStride;
+	const GLvoid *          WeightArrayPointer;
+	GLuint                  WeightBuffer;
+	GLint                   MatrixIndexArraySize;
+	GLenum                  MatrixIndexArrayType;
+	GLsizei                 MatrixIndexArrayStride;
+	const GLvoid *          MatrixIndexArrayPointer;
+	GLuint                  MatrixIndexBuffer;
+	GLubyte                 ModelViewNNr[MGL_MAX_VERTEX_UNITS - 1];
+	GLubyte                 PaletteNr[MGL_MAX_PALETTE_MATRICES];
+	Matrix                  ModelViewN[MGL_MAX_VERTEX_UNITS - 1][2];
+	Matrix                  Palette[MGL_MAX_PALETTE_MATRICES][2];
+
 };
 
 #define     CurrentT  (&(context->Texture[context->TextureNr]))
@@ -1280,22 +1317,33 @@ struct GLcontext_t
  * anything else -- an unrecognised mode falls back to PROJECTION rather than
  * reading past the struct. Without the GL_TEXTURE arm, glMatrixMode(GL_TEXTURE)
  * would aim every glScalef/glTranslatef/glMultMatrix at the projection matrix. */
+/* A palette matrix or GL_MODELVIEW1-3_ARB: the pair palette.c's p_Matrix
+ * picks, switched by p_Switch. */
+#define MGL_EXTRA_MATRIX(mode) ((mode) == GL_MATRIX_PALETTE_ARB || (mode) == GL_MODELVIEW1_ARB ||\
+	(mode) == GL_MODELVIEW2_ARB || (mode) == GL_MODELVIEW3_ARB)
+struct Matrix_t *p_Matrix(GLcontext context, int other);
+void p_Switch(GLcontext context);
+
 #define CMATRIX(context) context->CurrentMatrixMode == GL_MODELVIEW ?\
 	(&(context->ModelView[context->ModelViewNr])):\
 	(context->CurrentMatrixMode == GL_TEXTURE ?\
 	(&(context->Texture[context->TextureNr])):\
-	(&(context->Projection[context->ProjectionNr])))
+	(MGL_EXTRA_MATRIX(context->CurrentMatrixMode) ? p_Matrix(context, 0) :\
+	(&(context->Projection[context->ProjectionNr]))))
 
 #define OMATRIX(context) context->CurrentMatrixMode == GL_MODELVIEW ?\
 	(&(context->ModelView[!(context->ModelViewNr)])):\
 	(context->CurrentMatrixMode == GL_TEXTURE ?\
 	(&(context->Texture[!(context->TextureNr)])):\
-	(&(context->Projection[!(context->ProjectionNr)])))
+	(MGL_EXTRA_MATRIX(context->CurrentMatrixMode) ? p_Matrix(context, 1) :\
+	(&(context->Projection[!(context->ProjectionNr)]))))
 
 #define SMATRIX(context) if (context->CurrentMatrixMode == GL_MODELVIEW)\
 	context->ModelViewNr = !(context->ModelViewNr);\
    else if (context->CurrentMatrixMode == GL_TEXTURE)\
 	context->TextureNr = !(context->TextureNr);\
+   else if (MGL_EXTRA_MATRIX(context->CurrentMatrixMode))\
+	p_Switch(context);\
    else context->ProjectionNr = !(context->ProjectionNr)
 
 #endif

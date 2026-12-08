@@ -83,5 +83,6 @@
 #endif
 
 #include <mgl/config.h>
+#include "palette.h"
 
 #endif

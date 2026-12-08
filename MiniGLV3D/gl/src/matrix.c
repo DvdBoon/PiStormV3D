@@ -1744,18 +1744,24 @@ void GLMatrixMode(GLcontext context, GLenum mode)
 {
    GLASSERT(context != NULL);
 
-   /* GL_PROJECTION, GL_MODELVIEW and GL_TEXTURE have storage. Any other mode
+   /* GL_PROJECTION, GL_MODELVIEW, GL_TEXTURE, the palette and
+    * GL_MODELVIEW1-3_ARB have storage (palette.c). Any other mode
     * (GL_COLOR, from the imaging subset, is not implemented) is REJECTED
     * rather than stored: stored, it would send every later matrix call to
     * PROJECTION or MODELVIEW depending on which selector asked. GL says an
     * unaccepted enum sets GL_INVALID_ENUM and leaves the state alone, which
     * is also the safe thing here. */
-   if (mode != GL_PROJECTION && mode != GL_MODELVIEW && mode != GL_TEXTURE)
+   if (mode != GL_PROJECTION && mode != GL_MODELVIEW && mode != GL_TEXTURE &&
+       !MGL_EXTRA_MATRIX(mode))
    {
       GLFlagError(context, 1, GL_INVALID_ENUM);
       return;
    }
 
+   /* Leaving a palette or GL_MODELVIEWn_ARB mode: its matrices may have
+    * changed, so the next blended draw copies them again. */
+   if (MGL_EXTRA_MATRIX(context->CurrentMatrixMode))
+      context->PaletteDirty = GL_TRUE;
    context->CurrentMatrixMode = mode;
 }
 
@@ -1781,6 +1787,10 @@ void GLLoadIdentity(GLcontext context)
    else if (context->CurrentMatrixMode == GL_TEXTURE)
    {
       m_LoadIdentity(CurrentT);
+   }
+   else if (MGL_EXTRA_MATRIX(context->CurrentMatrixMode))
+   {
+      m_LoadIdentity(p_Matrix(context, 0));
    }
    else
    {
@@ -1902,7 +1912,14 @@ void GLPushMatrix(GLcontext context)
     *
     * GL_STACK_OVERFLOW is what the spec requires. An application that overflows
     * renders with a stale matrix instead of taking the machine down.
+    *
+    * The palette and GL_MODELVIEW1-3_ARB stacks are one deep.
     */
+   if (MGL_EXTRA_MATRIX(context->CurrentMatrixMode))
+   {
+      GLFlagError(context, 1, GL_STACK_OVERFLOW);
+      return;
+   }
    if (context->CurrentMatrixMode == GL_PROJECTION)
    {
       if (context->ProjectionStackPointer >= PROJECTION_STACK_SIZE)
@@ -1947,6 +1964,11 @@ void GLPopMatrix(GLcontext context)
    context->InvRotValid = GL_FALSE;
    context->CombinedValid = GL_FALSE;
 
+   if (MGL_EXTRA_MATRIX(context->CurrentMatrixMode))
+   {
+      GLFlagError(context, 1, GL_STACK_UNDERFLOW);
+      return;
+   }
    if (context->CurrentMatrixMode == GL_PROJECTION)
    {
       if (context->ProjectionStackPointer <= 0)
@@ -2544,6 +2566,6 @@ void GLMatrixInit(GLcontext context)
    GLLoadIdentity(context);
    GLMatrixMode(context, GL_MODELVIEW);
    GLLoadIdentity(context);
-
+   p_Init(context);
 }
 

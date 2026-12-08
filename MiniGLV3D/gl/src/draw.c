@@ -786,6 +786,9 @@ static const UBYTE g_shader_variant[] =
 	V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_SPOT_N2,               /* 129 */
 	V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_SPOT_N4,               /* 130 */
 	V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_SPOT_N8,               /* 131 */
+	V3D_SHADER_VARIANT_VERTEX_SMOOTH_SKIN,                        /* 132 */
+	V3D_SHADER_VARIANT_VERTEX_SMOOTH_TEXTURED_SKIN,               /* 133 */
+	V3D_SHADER_VARIANT_COORDINATE_SKIN,                           /* 134 */
 };
 
 /* EXACTLY ONE ENTRY PER VARIANT, checked by the compiler: a table one short
@@ -2115,6 +2118,11 @@ static int s_lit_excl_said;
  * buffer's unswapped copy (d_DirectArrays), where the gathered draw packs four
  * floats. Both fill the same four VPM words. */
 #define D_SR_VBOCOL           0x10000UL
+/* A skinned draw (GL_ARB_vertex_blend, d_DirectArrays): the weight and palette
+ * index records after the others, and the skinned shaders. Their component
+ * counts less one are bits 18-19 and 20-21. */
+#define D_SR_SKIN             0x20000UL
+#define D_SR_WSIZE_SHIFT      18
 
 /* The lit uniform tail, read in this order by the lit vertex shaders; the
  * stream is positional so the order is the contract, not a convention:
@@ -2160,7 +2168,7 @@ static int s_lit_excl_said;
 typedef char d_sr_layout_check[(sizeof(v3d_gl_shader_state_record) == 36 &&
                                 sizeof(v3d_gl_shader_state_attribute_record) == 16) ? 1 : -1];
 
-#define D_SR_MAXWORDS ((sizeof(v3d_gl_shader_state_record) + 4 * sizeof(v3d_gl_shader_state_attribute_record)) / 4)
+#define D_SR_MAXWORDS ((sizeof(v3d_gl_shader_state_record) + 5 * sizeof(v3d_gl_shader_state_attribute_record)) / 4)
 
 /*
  * The shader state record and its attribute records, as gl_EmitPrimitiveV3DEx
@@ -2299,6 +2307,13 @@ static __attribute__((noinline)) void d_BuildShaderRecord(V3DContext* backend, v
 		(((combined || smooth_alphatest) && !lit) || (lit && needs_real_w)
 		  || (lit && multitextured) || (lit && colormaterial) || mtcolour)
 			? 2 : 1;
+	/* A skinned draw adds five words: 14 (textured) or 12, two sectors. Its
+	 * coordinate shader reads 3 + 4 + 1 = 8, one. The input and output blocks
+	 * are shared, so the output segment is at least the input, as MESA's
+	 * MAX2 at vir.c:845-848 makes it: an input row past the output segment
+	 * reads wrong. */
+	if (shape & D_SR_SKIN)
+		shader->vertex_shader_input_vpm_segment_size = 2;
 	shader->address_of_default_attribute_values = LE32(default_attr_values_address);
 
 	shader->fragment_shader_code_address_rshift_3 = (ULONG)((ULONG)backend->shader_code_mem.hostptr + g_shader_offset[frag_code_offset]) >> 3;
@@ -2325,7 +2340,7 @@ static __attribute__((noinline)) void d_BuildShaderRecord(V3DContext* backend, v
 	 * record, so a beswap draw pairs with slot 96 or the primitive is binned
 	 * from reversed coordinates. needs_real_w stays the outer test: it is
 	 * never set for a beswap draw, so no existing arm moves. */
-	shader->coordinate_shader_code_address_rshift_3 = (ULONG)((ULONG)backend->shader_code_mem.hostptr + g_shader_offset[needs_real_w ? 13 : ((shape & D_SR_BESWAP) ? 96 : 1)]) >> 3;
+	shader->coordinate_shader_code_address_rshift_3 = (ULONG)((ULONG)backend->shader_code_mem.hostptr + g_shader_offset[(shape & D_SR_SKIN) ? V3D_SLOT(V3D_SHADER_VARIANT_COORDINATE_SKIN) : (needs_real_w ? 13 : ((shape & D_SR_BESWAP) ? 96 : 1))]) >> 3;
 	shader->coordinate_shader_uniforms_address = LE32(unif_coord_address);
 	shader->coordinate_shader_4_way_threadable = TRUE;
 	shader->coordinate_shader_start_in_final_thread_section = TRUE;
@@ -2338,7 +2353,7 @@ static __attribute__((noinline)) void d_BuildShaderRecord(V3DContext* backend, v
 
 	attrs.start      = dst + sizeof(v3d_gl_shader_state_record);
 	attrs.used       = 0;
-	attrs.capacity   = 4 * sizeof(v3d_gl_shader_state_attribute_record);
+	attrs.capacity   = 5 * sizeof(v3d_gl_shader_state_attribute_record);
 	attrs.overflowed = 0;
 	backend->current_buf = &attrs;
 
@@ -2399,6 +2414,22 @@ static __attribute__((noinline)) void d_BuildShaderRecord(V3DContext* backend, v
 			glShaderStateAttributeRecord(backend, NULL, FALSE, TRUE, FALSE, v3d_VEC_4,
 			                              v3d_ATTRIBUTE_BYTE, 4, 0, 0,
 			                              0, 0xFFFFFF);
+		/* A skinned draw: the weights (floats, the array's component count; a
+		 * missing one reads the default, which the shaders' weight masks
+		 * zero) and the four palette indices as ONE word, unit k in bits
+		 * 8k-8k+7, which the shaders unpack. Both read by the coordinate
+		 * shader too. */
+		if (shape & D_SR_SKIN)
+		{
+			ULONG wn = ((shape >> D_SR_WSIZE_SHIFT) & 3) + 1;
+
+			glShaderStateAttributeRecord(backend, NULL, FALSE, FALSE, FALSE,
+			                              (UBYTE)(wn == 4 ? v3d_VEC_4 : wn), v3d_ATTRIBUTE_FLOAT, 4, 4, 0,
+			                              0, 0xFFFFFF);
+			glShaderStateAttributeRecord(backend, NULL, TRUE, FALSE, FALSE,
+			                              v3d_VEC_1, v3d_ATTRIBUTE_INT, 1, 1, 0,
+			                              0, 0xFFFFFF);
+		}
 		backend->current_buf = saved_buf;
 		return;
 	}
@@ -2796,6 +2827,16 @@ typedef struct
 	/* A lit GL_COLOR_MATERIAL draw: col (never NULL here) is the tracked
 	 * colour, the record a byte one (D_SR_VBOCOL). */
 	int    cm;
+	/* A skinned draw (D_SR_SKIN): the weights, from the buffer's swapped copy,
+	 * and the palette indices, from its unswapped one (NULL under vertex
+	 * blending alone: d_SkinUniforms' constant 0,1,2,3), with their component
+	 * counts. */
+	int    skin;
+	FLOAT *wgt;
+	ULONG  wgt_stride;
+	UBYTE *mix;
+	ULONG  mix_stride;
+	int    wsize, isize;
 	ULONG  max_index;               /* the highest vertex every record can read */
 	ULONG  nidx;                    /* indexed: the index count, else 0 */
 	ULONG  idx_base, idx_size, idx_offset;
@@ -2971,6 +3012,89 @@ static void d_LitTailLight(GLcontext context, FLOAT* t, const MGLLight* L, int l
 	}
 }
 
+/*
+ * A skinned draw's vertex uniforms and its palette (v3d_assembler.c, the
+ * skinned shaders): scale_p, scale_p_y, the palette's address, the index
+ * mask and fill (the bytes of the index word the array has; the current
+ * indices in the others, ARB_matrix_palette 2.7-2.8), c, a and b
+ * (w_k = a_k w_in_k + b_k (1 - c . w_in): the active units and
+ * GL_WEIGHT_SUM_UNITY_ARB), twelve TMU configs, the projection in the M_XY
+ * order, z_scale, z_offset. The palette is 64 matrices of three 16-byte rows,
+ * 16-byte aligned: the palette's, or under vertex blending alone the four
+ * units' (GL_MODELVIEWn_ARB). *mix: the address of the constant indices
+ * 0,1,2,3 such a draw reads, 0 when they come from a buffer.
+ */
+static __attribute__((noinline)) ULONG d_SkinUniforms(GLcontext context, V3DContext *backend,
+                                                     v3d_mem *sm, v3d_static_buffer *sb, ULONG *mix)
+{
+	const Matrix *P = CurrentP;
+	GLfloat a[4], b[4], c[4];
+	UBYTE *raw;
+	ULONG *pal, *u, fill;
+	int i, r, k, n = context->ActiveVertexUnits, ws = s_vbo->wsize;
+	int count = context->MatrixPalette_State ? MGL_MAX_PALETTE_MATRICES : MGL_MAX_VERTEX_UNITS;
+
+	raw = (UBYTE *)v3d_cl_claim_fast(&context->device, sm, sb,
+	                                 MGL_MAX_PALETTE_MATRICES * 48 + 16, &backend->frame);
+	pal = (ULONG *)(((ULONG)raw + 15) & ~15UL);
+	for (i = 0; i < count; i++)
+	{
+		const Matrix *M = p_UnitMatrix(context, i, i);
+
+		for (r = 0; r < 3; r++)
+			for (k = 0; k < 4; k++)
+				swap_float32_into(&pal[i * 12 + r * 4 + k], M->v[k * 4 + r]);
+	}
+
+	for (k = 0; k < 4; k++)
+	{
+		a[k] = (k < n && k < ws) ? 1.0f : 0.0f;
+		b[k] = 0.0f;
+		c[k] = 0.0f;
+	}
+	/* GL_WEIGHT_SUM_UNITY_ARB: unit <size> takes 1 minus the array's weights
+	 * (ARB_vertex_blend 2.7); a full-size array leaves it no unit. */
+	if (context->WeightSumUnity_State && ws < MGL_MAX_VERTEX_UNITS)
+	{
+		for (k = 0; k < ws; k++)
+			c[k] = 1.0f;
+		if (ws < n)
+			b[ws] = 1.0f;
+	}
+
+	u = (ULONG *)v3d_cl_claim_fast(&context->device, sm, sb, 47 * sizeof(ULONG), &backend->frame);
+	swap_float32_into(&u[0], context->sx * 2.0f);
+	swap_float32_into(&u[1], context->sy * context->DrawYScale);
+	u[2] = LE32((ULONG)pal);
+	u[3] = LE32(s_vbo->isize >= 4 ? 0xFFFFFFFFUL : (1UL << (8 * s_vbo->isize)) - 1);
+	for (fill = 0, k = s_vbo->isize; k < 4; k++)
+		fill |= (ULONG)context->CurrentMatrixIndex[k] << (8 * k);
+	u[4] = LE32(fill);
+	for (k = 0; k < 4; k++)
+	{
+		swap_float32_into(&u[5 + k], c[k]);
+		swap_float32_into(&u[9 + k], a[k]);
+		swap_float32_into(&u[13 + k], b[k]);
+	}
+	for (i = 0; i < 12; i++)
+		u[17 + i] = LE32(0xFFFFFFFCUL);
+	for (r = 0; r < 4; r++)
+		for (k = 0; k < 4; k++)
+			swap_float32_into(&u[29 + r * 4 + k], P->v[k * 4 + r]);
+	swap_float32_into(&u[45], context->sz);
+	swap_float32_into(&u[46], context->az);
+
+	*mix = 0;
+	if (!s_vbo->mix)
+	{
+		UBYTE *m = (UBYTE *)v3d_cl_claim_fast(&context->device, sm, sb, 4, &backend->frame);
+
+		m[0] = 0; m[1] = 1; m[2] = 2; m[3] = 3;
+		*mix = (ULONG)m;
+	}
+	return (ULONG)u;
+}
+
 static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count, UBYTE primType, GLboolean use_clip_space, int chunk_size, const mglv3d_indexed_draw *ix)
 {
 	V3DContext* backend = &context->backend;
@@ -2982,6 +3106,9 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	GLboolean vbo_rec = GL_FALSE;
 	GLboolean direct_rec = GL_FALSE;
 	GLboolean vbo_cm = GL_FALSE;
+	GLboolean vbo_skin = GL_FALSE;
+	ULONG skin_mix = 0;
+	ULONG skin_unif = 0;
 	GLboolean beswap = GL_FALSE;
 
 	/* Once any earlier draw this frame has marked it corrupted (a state_buf
@@ -3577,7 +3704,8 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	if (s_vbo)
 	{
 		if (use_clip_space || needs_real_w || ix != NULL || smooth_point || multitextured ||
-		    (colormaterial && !s_vbo->cm) || (!lit && smooth && !s_vbo->colour) || (lit && !smooth) ||
+		    (colormaterial && !s_vbo->cm) || (s_vbo->skin && lit) ||
+		    (!lit && smooth && !s_vbo->colour) || (lit && !smooth) ||
 		    (textured && !s_vbo->tex) ||
 		    (lit && !s_vbo->norm) || v_TexMatrixActive(context, &texmat))
 		{
@@ -3817,6 +3945,8 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	direct_rec = direct || vbo_rec;
 	/* A lit colour-material draw from buffers: its colour record reads bytes. */
 	vbo_cm = (s_vbo != NULL) && s_vbo->cm && colormaterial;
+	/* A skinned draw from buffers (D_SR_SKIN). */
+	vbo_skin = (s_vbo != NULL) && s_vbo->skin;
 	/* No colour array on a smooth draw: every vertex takes the CURRENT colour
 	 * (GL 1.1 2.7), which the colour record delivers from one constant read at
 	 * stride 0 rather than from an array that does not exist. */
@@ -4684,6 +4814,12 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 
 	}
 
+	/* A skinned draw's palette and vertex uniforms (d_SkinUniforms), claimed
+	 * before the fragment-uniform window below: their 3 KB can grow
+	 * state_buf, and a growth inside the window drops the frame. */
+	if (vbo_skin)
+		skin_unif = d_SkinUniforms(context, backend, sm, sb, &skin_mix);
+
 	/* Fragment uniforms -- a TMU config parameter pair (texture-state +
 	 * sampler-state addresses, from v3d_texture_emit_state above) when
 	 * textured; otherwise the flat fixed_color (context->backend.fixed_color,
@@ -5111,8 +5247,16 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	 * M_XY = a(Y+1, X+1): output row Y+1, contributing input column X+1.
 	 * Note that an identity CombinedMatrix cannot distinguish this from its
 	 * transpose, so it has to be read off the code rather than tested. */
+	/* A skinned draw has a stream of its own, one block for both shaders,
+	 * claimed above (d_SkinUniforms); it is never memoised. */
+	if (vbo_skin)
+	{
+		unif_vex_address = skin_unif;
+		unif_coord_address = unif_vex_address;
+		s_vum.valid = 0;
+	}
 	/* Both blocks are reused while every input is unchanged (s_vum). */
-	if (s_vum.valid && s_vum.gen == g_v3d_cl_generation && s_vum.sb_start == sb->start &&
+	else if (s_vum.valid && s_vum.gen == g_v3d_cl_generation && s_vum.sb_start == sb->start &&
 	    s_vum.serial == g_mglv3d_combined_serial && s_vum.fpcr == fpcr &&
 	    s_vum.clip == (int)use_clip_space &&
 	    s_vum.sx == d_Bits(&context->sx) && s_vum.sy == d_Bits(&context->sy) &&
@@ -5452,6 +5596,11 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	                   (clipspace_multitextured ? 15 :
 	                   ((combined || smooth_alphatest) ? 5 : ((smooth && !multitextured) ? 3 :
 	                    (multitextured ? (mt_colour ? V3D_SLOT(V3D_SHADER_VARIANT_VERTEX_MULTITEXTURE_COLOUR) : 11) : 0)))));
+	/* A skinned draw is unlit and smooth, so the chain gave slot 5 or 3: it
+	 * takes their skinned twins. */
+	if (vbo_skin)
+		vex_code_offset = textured ? V3D_SLOT(V3D_SHADER_VARIANT_VERTEX_SMOOTH_TEXTURED_SKIN)
+		                           : V3D_SLOT(V3D_SHADER_VARIANT_VERTEX_SMOOTH_SKIN);
 	/* THE BYTESWAP PAIR IS TESTED ON THE CHAIN'S ANSWER, NOT ALONGSIDE IT.
 	 * Slot 95 swaps exactly the five inputs slot 0 reads, so it may only
 	 * replace slot 0 -- asking the chain first is what guarantees that,
@@ -5600,6 +5749,7 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 		                                  D_SR_SMOOTH_SHAPE_ALPHATEST : 0) |
 		              (direct_rec       ? D_SR_DIRECT           : 0) |
 		              (vbo_cm           ? D_SR_VBOCOL           : 0) |
+		              (vbo_skin ? (D_SR_SKIN | ((ULONG)(s_vbo->wsize - 1) << D_SR_WSIZE_SHIFT)) : 0) |
 		              (beswap           ? D_SR_BESWAP           : 0) |
 		              mt_bits;
 		/* A lit TEXTURED draw is the third three-record shape, alongside combined
@@ -5614,7 +5764,7 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 		 * other terms (it is unlit and multitextured, combined and
 		 * smooth_alphatest are not). */
 		ULONG nrec   = direct_rec
-		             ? (ULONG)(2 + ((textured && smooth) ? 1 : 0))
+		             ? (ULONG)(2 + ((textured && smooth) ? 1 : 0) + (vbo_skin ? 2 : 0))
 		             : (ULONG)(2
 		                + ((combined || smooth_alphatest || (lit && textured)
 		                    || (lit && colormaterial)) ? 1 : 0)
@@ -5712,6 +5862,19 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 				rec[23] = LE32(s_vbo->col_stride);
 				rec[24] = LE32(s_vbo->max_index);
 			}
+		}
+		/* A skinned draw's weights and palette indices: the two records after
+		 * the others (D_SR_SKIN). */
+		if (vbo_skin)
+		{
+			ULONG wr = 9 + 4 * (textured ? 3 : 2);
+
+			rec[wr]     = LE32((ULONG)s_vbo->wgt);
+			rec[wr + 2] = LE32(s_vbo->wgt_stride);
+			rec[wr + 3] = LE32(s_vbo->max_index);
+			rec[wr + 4] = LE32(s_vbo->mix ? (ULONG)s_vbo->mix : skin_mix);
+			rec[wr + 6] = LE32(s_vbo->mix ? s_vbo->mix_stride : 0UL);
+			rec[wr + 7] = LE32(s_vbo->max_index);
 		}
 		/* EVERY DIRECT RECORD'S STRIDE, which the template cannot carry: these are
 		 * the app's array strides, per draw, while the template is keyed on
@@ -5926,7 +6089,7 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 
 	d_glShaderState(backend, staterecordAddress,
 	                direct_rec
-	                ? (ULONG)(2 + ((textured && smooth) ? 1 : 0))
+	                ? (ULONG)(2 + ((textured && smooth) ? 1 : 0) + (vbo_skin ? 2 : 0))
 	                : (ULONG)(2
 	                 + ((combined || smooth_alphatest || (lit && textured)
 	                     || (lit && colormaterial)) ? 1 : 0)
@@ -6722,6 +6885,9 @@ void d_DrawTrianglesLocked(GLcontext context, int nidx, GLenum type, const GLvoi
 extern const GLubyte *vbo_GpuSlot(GLcontext context, int slot);   /* buffer.c */
 extern const GLubyte *vbo_GpuRawSlot(GLcontext context, int slot);
 extern ULONG vbo_SlotVertices(GLcontext context, int slot, ULONG step, ULONG bytes_per_vertex);
+extern const GLubyte *vbo_GpuAt(GLcontext context, GLuint name, GLintptr offset);
+extern const GLubyte *vbo_GpuRawAt(GLcontext context, GLuint name, GLintptr offset);
+extern ULONG vbo_VerticesAt(GLcontext context, GLuint name, GLintptr offset, ULONG step, ULONG bytes_per_vertex);
 extern int vbo_GpuIndices(GLcontext context, GLenum type, GLintptr offset, GLsizei count,
                           ULONG *base, ULONG *size);
 
@@ -6845,6 +7011,54 @@ static int d_DirectArrays(GLcontext context, d_vbo_draw *d, GLint first)
 		n = vbo_SlotVertices(context, 2, d->tex_stride, 8);
 		if (n < nmax)
 			nmax = n;
+	}
+	/* GL_VERTEX_BLEND_ARB: the weights as floats from a buffer, and under
+	 * GL_MATRIX_PALETTE_ARB the palette indices as bytes from one. Unlit
+	 * smooth draws only (colour mode); any other blended draw is refused. */
+	if (context->VertexBlend_State)
+	{
+		GLint ws = context->WeightArraySize;
+		ULONG step;
+
+		if (!d->colour || !context->WeightArray_State || !context->WeightBuffer ||
+		    context->WeightArrayType != GL_FLOAT)
+			return 0;
+		p = vbo_GpuAt(context, context->WeightBuffer, (GLintptr)context->WeightArrayPointer);
+		if (!p)
+			return 0;
+		step = context->WeightArrayStride ? (ULONG)context->WeightArrayStride : (ULONG)ws * 4;
+		d->wgt = (FLOAT *)(p + first * step);
+		d->wgt_stride = step;
+		d->wsize = ws;
+		d->isize = MGL_MAX_VERTEX_UNITS;
+		n = vbo_VerticesAt(context, context->WeightBuffer, (GLintptr)context->WeightArrayPointer,
+		                   step, (ULONG)ws * 4);
+		if (n < nmax)
+			nmax = n;
+		if (context->MatrixPalette_State)
+		{
+			GLint is = context->MatrixIndexArraySize;
+
+			if (!context->MatrixIndexArray_State || !context->MatrixIndexBuffer ||
+			    context->MatrixIndexArrayType != GL_UNSIGNED_BYTE || is < 1)
+				return 0;
+			p = vbo_GpuRawAt(context, context->MatrixIndexBuffer, (GLintptr)context->MatrixIndexArrayPointer);
+			if (!p)
+				return 0;
+			step = context->MatrixIndexArrayStride ? (ULONG)context->MatrixIndexArrayStride : (ULONG)is;
+			/* The record reads the indices as one 32-bit word per vertex: an
+			 * aligned address and stride, and four bytes in the buffer. */
+			if (((ULONG)p | step) & 3)
+				return 0;
+			d->mix = (UBYTE *)(p + first * step);
+			d->mix_stride = step;
+			d->isize = is;
+			n = vbo_VerticesAt(context, context->MatrixIndexBuffer, (GLintptr)context->MatrixIndexArrayPointer,
+			                   step, 4);
+			if (n < nmax)
+				nmax = n;
+		}
+		d->skin = 1;
 	}
 	/* Indices count from the draw's first vertex. */
 	if (nmax <= (ULONG)first)

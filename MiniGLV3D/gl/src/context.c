@@ -5822,6 +5822,12 @@ void MGLSetState(GLcontext context, const GLenum cap, const GLboolean flag)
 				GLFlagError(context, 1, GL_INVALID_ENUM);
 			break;
 
+		case GL_VERTEX_BLEND_ARB:
+		case GL_MATRIX_PALETTE_ARB:
+		case GL_WEIGHT_SUM_UNITY_ARB:
+			(void)p_Enable(context, cap, flag);
+			break;
+
 		default:
 			/* A capability this driver does not implement. glGetError reports it
 			 * as GL_INVALID_ENUM; GLFlagError (gl.h) keeps an earlier error the

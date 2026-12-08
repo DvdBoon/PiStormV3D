@@ -187,6 +187,11 @@ void GLEnableClientState(GLcontext context, GLenum state)
 			context->ClientState |= GLCS_NORMAL;
 			break;
 
+		case GL_WEIGHT_ARRAY_ARB:
+		case GL_MATRIX_INDEX_ARRAY_ARB:
+			(void)p_ClientState(context, state, GL_TRUE);
+			break;
+
 		default:
 			GLFlagError(context, 1, GL_INVALID_ENUM);
 			break;
@@ -224,6 +229,11 @@ void GLDisableClientState(GLcontext context, GLenum state)
 
 		case GL_NORMAL_ARRAY:
 			context->ClientState &= ~GLCS_NORMAL;
+			break;
+
+		case GL_WEIGHT_ARRAY_ARB:
+		case GL_MATRIX_INDEX_ARRAY_ARB:
+			(void)p_ClientState(context, state, GL_FALSE);
 			break;
 
 		default:

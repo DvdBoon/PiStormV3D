@@ -190,6 +190,15 @@ static void vbo_Rebase(GLcontext context, GLuint name, GLboolean deleted)
 		else
 			vbo_StoreSlot(context, slot, b->data + context->ArrayOffsetOf[slot]);
 	}
+	/* A deleted buffer leaves the weight and matrix-index arrays reading
+	 * nothing too. */
+	if (deleted)
+	{
+		if (context->WeightBuffer == name)
+			context->WeightBuffer = 0;
+		if (context->MatrixIndexBuffer == name)
+			context->MatrixIndexBuffer = 0;
+	}
 	/* The locked-array path keys its packed positions on the position
 	 * pointer's epoch, not its address. */
 	g_mglv3d_lock_epoch++;
@@ -303,6 +312,48 @@ static const GLubyte *vbo_GpuRaw(GLcontext context, MGLBufferObject *b)
 	CachePreDMA(b->raw.hostptr, &len, 0);
 	b->raw_version = b->version;
 	return (const GLubyte *)b->raw.hostptr;
+}
+
+/*
+ * The weight and matrix-index arrays (palette.c) record a buffer name and an
+ * offset of their own rather than an array slot: these are vbo_GpuSlot,
+ * vbo_GpuRawSlot and vbo_SlotVertices for such a pair.
+ */
+const GLubyte *vbo_GpuAt(GLcontext context, GLuint name, GLintptr offset)
+{
+	MGLBufferObject *b = vbo_Get(context, name);
+	const GLubyte *base;
+
+	if (!b || offset < 0 || offset >= b->size)
+		return NULL;
+	base = vbo_GpuCopy(context, b);
+	return base ? base + offset : NULL;
+}
+
+const GLubyte *vbo_GpuRawAt(GLcontext context, GLuint name, GLintptr offset)
+{
+	MGLBufferObject *b = vbo_Get(context, name);
+	const GLubyte *base;
+
+	if (!b || offset < 0 || offset >= b->size)
+		return NULL;
+	base = vbo_GpuRaw(context, b);
+	return base ? base + offset : NULL;
+}
+
+ULONG vbo_VerticesAt(GLcontext context, GLuint name, GLintptr offset, ULONG step, ULONG bytes_per_vertex)
+{
+	MGLBufferObject *b = vbo_Get(context, name);
+	ULONG left;
+
+	if (!b || offset < 0 || offset >= b->size)
+		return 0;
+	left = (ULONG)(b->size - offset);
+	if (left < bytes_per_vertex)
+		return 0;
+	if (step == 0)
+		return 0x1000000UL;
+	return (left - bytes_per_vertex) / step + 1;
 }
 
 /* vbo_GpuSlot for a byte attribute: the address in the unswapped copy. */

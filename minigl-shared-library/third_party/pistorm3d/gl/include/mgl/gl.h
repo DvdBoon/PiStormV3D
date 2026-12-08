@@ -1338,6 +1338,83 @@ void        GLFramebufferRenderbuffer(GLcontext context, GLenum target, GLenum a
 void        GLGetFramebufferAttachmentParameteriv(GLcontext context, GLenum target, GLenum attachment, GLenum pname, GLint *params);
 void        GLGenerateMipmap(GLcontext context, GLenum target);
 
+/*
+ * Vertex blending and matrix palettes (GL_ARB_vertex_blend,
+ * GL_ARB_matrix_palette). Token values are GL's own. Four vertex units,
+ * 64 palette matrices.
+ */
+#ifndef GL_MATRIX_PALETTE_ARB
+#define GL_MAX_VERTEX_UNITS_ARB                   0x86A4
+#define GL_ACTIVE_VERTEX_UNITS_ARB                0x86A5
+#define GL_WEIGHT_SUM_UNITY_ARB                   0x86A6
+#define GL_VERTEX_BLEND_ARB                       0x86A7
+#define GL_CURRENT_WEIGHT_ARB                     0x86A8
+#define GL_WEIGHT_ARRAY_TYPE_ARB                  0x86A9
+#define GL_WEIGHT_ARRAY_STRIDE_ARB                0x86AA
+#define GL_WEIGHT_ARRAY_SIZE_ARB                  0x86AB
+#define GL_WEIGHT_ARRAY_POINTER_ARB               0x86AC
+#define GL_WEIGHT_ARRAY_ARB                       0x86AD
+#define GL_MODELVIEW0_ARB                         0x1700
+#define GL_MODELVIEW1_ARB                         0x850A
+#define GL_MODELVIEW2_ARB                         0x8722
+#define GL_MODELVIEW3_ARB                         0x8723
+#define GL_MODELVIEW4_ARB                         0x8724
+#define GL_MODELVIEW5_ARB                         0x8725
+#define GL_MODELVIEW6_ARB                         0x8726
+#define GL_MODELVIEW7_ARB                         0x8727
+#define GL_MODELVIEW8_ARB                         0x8728
+#define GL_MODELVIEW9_ARB                         0x8729
+#define GL_MODELVIEW10_ARB                        0x872A
+#define GL_MODELVIEW11_ARB                        0x872B
+#define GL_MODELVIEW12_ARB                        0x872C
+#define GL_MODELVIEW13_ARB                        0x872D
+#define GL_MODELVIEW14_ARB                        0x872E
+#define GL_MODELVIEW15_ARB                        0x872F
+#define GL_MODELVIEW16_ARB                        0x8730
+#define GL_MODELVIEW17_ARB                        0x8731
+#define GL_MODELVIEW18_ARB                        0x8732
+#define GL_MODELVIEW19_ARB                        0x8733
+#define GL_MODELVIEW20_ARB                        0x8734
+#define GL_MODELVIEW21_ARB                        0x8735
+#define GL_MODELVIEW22_ARB                        0x8736
+#define GL_MODELVIEW23_ARB                        0x8737
+#define GL_MODELVIEW24_ARB                        0x8738
+#define GL_MODELVIEW25_ARB                        0x8739
+#define GL_MODELVIEW26_ARB                        0x873A
+#define GL_MODELVIEW27_ARB                        0x873B
+#define GL_MODELVIEW28_ARB                        0x873C
+#define GL_MODELVIEW29_ARB                        0x873D
+#define GL_MODELVIEW30_ARB                        0x873E
+#define GL_MODELVIEW31_ARB                        0x873F
+#define GL_WEIGHT_ARRAY_BUFFER_BINDING_ARB        0x889E
+#define GL_MATRIX_PALETTE_ARB                     0x8840
+#define GL_MAX_MATRIX_PALETTE_STACK_DEPTH_ARB     0x8841
+#define GL_MAX_PALETTE_MATRICES_ARB               0x8842
+#define GL_CURRENT_PALETTE_MATRIX_ARB             0x8843
+#define GL_MATRIX_INDEX_ARRAY_ARB                 0x8844
+#define GL_CURRENT_MATRIX_INDEX_ARB               0x8845
+#define GL_MATRIX_INDEX_ARRAY_SIZE_ARB            0x8846
+#define GL_MATRIX_INDEX_ARRAY_TYPE_ARB            0x8847
+#define GL_MATRIX_INDEX_ARRAY_STRIDE_ARB          0x8848
+#define GL_MATRIX_INDEX_ARRAY_POINTER_ARB         0x8849
+#endif
+
+void        GLWeightbvARB(GLcontext context, GLint size, const GLbyte *weights);
+void        GLWeightsvARB(GLcontext context, GLint size, const GLshort *weights);
+void        GLWeightivARB(GLcontext context, GLint size, const GLint *weights);
+void        GLWeightfvARB(GLcontext context, GLint size, const GLfloat *weights);
+void        GLWeightdvARB(GLcontext context, GLint size, const GLdouble *weights);
+void        GLWeightubvARB(GLcontext context, GLint size, const GLubyte *weights);
+void        GLWeightusvARB(GLcontext context, GLint size, const GLushort *weights);
+void        GLWeightuivARB(GLcontext context, GLint size, const GLuint *weights);
+void        GLWeightPointerARB(GLcontext context, GLint size, GLenum type, GLsizei stride, const GLvoid *pointer);
+void        GLVertexBlendARB(GLcontext context, GLint count);
+void        GLCurrentPaletteMatrixARB(GLcontext context, GLint index);
+void        GLMatrixIndexubvARB(GLcontext context, GLint size, const GLubyte *indices);
+void        GLMatrixIndexusvARB(GLcontext context, GLint size, const GLushort *indices);
+void        GLMatrixIndexuivARB(GLcontext context, GLint size, const GLuint *indices);
+void        GLMatrixIndexPointerARB(GLcontext context, GLint size, GLenum type, GLsizei stride, const GLvoid *pointer);
+
 #ifndef USE_MGLAPI
 
 #define glActiveTextureARB(unit)                GLActiveTextureARB(mini_CurrentContext, unit)
@@ -1856,6 +1933,23 @@ void        GLGenerateMipmap(GLcontext context, GLenum target);
 #define glFramebufferRenderbufferEXT(t, a, rt, r)  GLFramebufferRenderbuffer(mini_CurrentContext, t, a, rt, r)
 #define glGetFramebufferAttachmentParameterivEXT(t, a, p, v) GLGetFramebufferAttachmentParameteriv(mini_CurrentContext, t, a, p, v)
 #define glGenerateMipmapEXT(t)                     GLGenerateMipmap(mini_CurrentContext, t)
+
+/* Vertex blending and matrix palettes. */
+#define glWeightbvARB(s, w)                    GLWeightbvARB(mini_CurrentContext, s, w)
+#define glWeightsvARB(s, w)                    GLWeightsvARB(mini_CurrentContext, s, w)
+#define glWeightivARB(s, w)                    GLWeightivARB(mini_CurrentContext, s, w)
+#define glWeightfvARB(s, w)                    GLWeightfvARB(mini_CurrentContext, s, w)
+#define glWeightdvARB(s, w)                    GLWeightdvARB(mini_CurrentContext, s, w)
+#define glWeightubvARB(s, w)                   GLWeightubvARB(mini_CurrentContext, s, w)
+#define glWeightusvARB(s, w)                   GLWeightusvARB(mini_CurrentContext, s, w)
+#define glWeightuivARB(s, w)                   GLWeightuivARB(mini_CurrentContext, s, w)
+#define glWeightPointerARB(s, t, st, p)        GLWeightPointerARB(mini_CurrentContext, s, t, st, p)
+#define glVertexBlendARB(n)                    GLVertexBlendARB(mini_CurrentContext, n)
+#define glCurrentPaletteMatrixARB(x)           GLCurrentPaletteMatrixARB(mini_CurrentContext, x)
+#define glMatrixIndexubvARB(s, i)              GLMatrixIndexubvARB(mini_CurrentContext, s, i)
+#define glMatrixIndexusvARB(s, i)              GLMatrixIndexusvARB(mini_CurrentContext, s, i)
+#define glMatrixIndexuivARB(s, i)              GLMatrixIndexuivARB(mini_CurrentContext, s, i)
+#define glMatrixIndexPointerARB(s, t, st, p)   GLMatrixIndexPointerARB(mini_CurrentContext, s, t, st, p)
 
 #endif /* USE_MGLAPI not defined -- a library client gets its gl*, glu* and
         * mgl* macros from <libraries/minigl_dispatch.h> instead, the same way

@@ -802,7 +802,8 @@ static int mgl_QueryState(GLcontext context, GLenum pname, GLfloat *v)
 		case GL_NORMAL_ARRAY_STRIDE:    v[0] = (GLfloat)context->NormalArrayStride; return 1;
 	}
 
-	return 0;
+	/* Vertex blending and matrix palettes (palette.c), 0 for any other name. */
+	return p_Query(context, pname, v);
 }
 
 void  GLGetBooleanv(GLcontext context, GLenum pname, GLboolean *params)
@@ -1013,6 +1014,8 @@ static GLvoid *mgl_ArrayPtr(void *stored, void *placeholder)
 
 void GLGetPointerv(GLcontext context, GLenum pname, GLvoid **params)
 {
+	if (p_Pointer(context, pname, params))
+		return;
 	/* A slot set from a buffer object reports the offset it was given. */
 	switch (pname)
 	{
@@ -1116,9 +1119,15 @@ GLboolean GLIsEnabled(GLcontext context, GLenum cap)
 		case GL_INDEX_ARRAY:
 		case GL_EDGE_FLAG_ARRAY:
 		case GL_TEXTURE_COORD_ARRAY:
+		case GL_WEIGHT_ARRAY_ARB:
+		case GL_MATRIX_INDEX_ARRAY_ARB:
+		case GL_VERTEX_BLEND_ARB:
+		case GL_WEIGHT_SUM_UNITY_ARB:
 			if (mgl_QueryState(context, cap, v) == 1)
 				return (GLboolean)(v[0] != 0.0f);
 			break;
+		/* glGet of it is the current palette matrix. */
+		case GL_MATRIX_PALETTE_ARB:     return context->MatrixPalette_State;
 
 		/* MiniGL's own capabilities, tracked by the same switch. */
 		case MGL_Z_OFFSET:              return (GLboolean)context->ZOffset_State;

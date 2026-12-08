@@ -517,6 +517,12 @@ enum {
     V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_SPOT_N4,
     V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_SPOT_N8,
 
+    /* The skinned shaders (GL_ARB_vertex_blend / GL_ARB_matrix_palette):
+     * smooth, smooth textured, and their coordinate shader. */
+    V3D_SHADER_VARIANT_VERTEX_SMOOTH_SKIN,
+    V3D_SHADER_VARIANT_VERTEX_SMOOTH_TEXTURED_SKIN,
+    V3D_SHADER_VARIANT_COORDINATE_SKIN,
+
     /* Counts the entries above: no literal to keep in step, so two appends
      * merged from different changes cannot leave it short. */
     V3D_MAX_SHADER_VARIANTS

@@ -399,6 +399,28 @@ typedef struct MGLDispatchTable {
     void (*GLFramebufferRenderbuffer)(GLcontext context, GLenum target, GLenum attachment, GLenum renderbuffertarget, GLuint renderbuffer);
     void (*GLGetFramebufferAttachmentParameteriv)(GLcontext context, GLenum target, GLenum attachment, GLenum pname, GLint *params);
     void (*GLGenerateMipmap)(GLcontext context, GLenum target);
+    /* Slots 233-236: reserved. */
+    void (*Reserved233)(void);
+    void (*Reserved234)(void);
+    void (*Reserved235)(void);
+    void (*Reserved236)(void);
+    /* Slots 237-251: vertex blending and matrix palettes, GL_ARB_vertex_blend
+     * then GL_ARB_matrix_palette, each in the extension's own order. */
+    void (*GLWeightbvARB)(GLcontext context, GLint size, const GLbyte *weights);
+    void (*GLWeightsvARB)(GLcontext context, GLint size, const GLshort *weights);
+    void (*GLWeightivARB)(GLcontext context, GLint size, const GLint *weights);
+    void (*GLWeightfvARB)(GLcontext context, GLint size, const GLfloat *weights);
+    void (*GLWeightdvARB)(GLcontext context, GLint size, const GLdouble *weights);
+    void (*GLWeightubvARB)(GLcontext context, GLint size, const GLubyte *weights);
+    void (*GLWeightusvARB)(GLcontext context, GLint size, const GLushort *weights);
+    void (*GLWeightuivARB)(GLcontext context, GLint size, const GLuint *weights);
+    void (*GLWeightPointerARB)(GLcontext context, GLint size, GLenum type, GLsizei stride, const GLvoid *pointer);
+    void (*GLVertexBlendARB)(GLcontext context, GLint count);
+    void (*GLCurrentPaletteMatrixARB)(GLcontext context, GLint index);
+    void (*GLMatrixIndexubvARB)(GLcontext context, GLint size, const GLubyte *indices);
+    void (*GLMatrixIndexusvARB)(GLcontext context, GLint size, const GLushort *indices);
+    void (*GLMatrixIndexuivARB)(GLcontext context, GLint size, const GLuint *indices);
+    void (*GLMatrixIndexPointerARB)(GLcontext context, GLint size, GLenum type, GLsizei stride, const GLvoid *pointer);
 } MGLDispatchTable;
 
 extern const MGLDispatchTable *MiniGLDispatch;
@@ -1039,6 +1061,111 @@ static __inline__ void MGLD_glGenerateMipmapEXT(GLenum target)
 }
 #undef glGenerateMipmapEXT
 #define glGenerateMipmapEXT MGLD_glGenerateMipmapEXT
+
+static __inline__ void MGLD_glWeightbvARB(GLint size, const GLbyte *weights)
+{
+    MiniGLDispatch->GLWeightbvARB(MGLD_CTX, size, weights);
+}
+#undef glWeightbvARB
+#define glWeightbvARB MGLD_glWeightbvARB
+
+static __inline__ void MGLD_glWeightsvARB(GLint size, const GLshort *weights)
+{
+    MiniGLDispatch->GLWeightsvARB(MGLD_CTX, size, weights);
+}
+#undef glWeightsvARB
+#define glWeightsvARB MGLD_glWeightsvARB
+
+static __inline__ void MGLD_glWeightivARB(GLint size, const GLint *weights)
+{
+    MiniGLDispatch->GLWeightivARB(MGLD_CTX, size, weights);
+}
+#undef glWeightivARB
+#define glWeightivARB MGLD_glWeightivARB
+
+static __inline__ void MGLD_glWeightfvARB(GLint size, const GLfloat *weights)
+{
+    MiniGLDispatch->GLWeightfvARB(MGLD_CTX, size, weights);
+}
+#undef glWeightfvARB
+#define glWeightfvARB MGLD_glWeightfvARB
+
+static __inline__ void MGLD_glWeightdvARB(GLint size, const GLdouble *weights)
+{
+    MiniGLDispatch->GLWeightdvARB(MGLD_CTX, size, weights);
+}
+#undef glWeightdvARB
+#define glWeightdvARB MGLD_glWeightdvARB
+
+static __inline__ void MGLD_glWeightubvARB(GLint size, const GLubyte *weights)
+{
+    MiniGLDispatch->GLWeightubvARB(MGLD_CTX, size, weights);
+}
+#undef glWeightubvARB
+#define glWeightubvARB MGLD_glWeightubvARB
+
+static __inline__ void MGLD_glWeightusvARB(GLint size, const GLushort *weights)
+{
+    MiniGLDispatch->GLWeightusvARB(MGLD_CTX, size, weights);
+}
+#undef glWeightusvARB
+#define glWeightusvARB MGLD_glWeightusvARB
+
+static __inline__ void MGLD_glWeightuivARB(GLint size, const GLuint *weights)
+{
+    MiniGLDispatch->GLWeightuivARB(MGLD_CTX, size, weights);
+}
+#undef glWeightuivARB
+#define glWeightuivARB MGLD_glWeightuivARB
+
+static __inline__ void MGLD_glWeightPointerARB(GLint size, GLenum type, GLsizei stride, const GLvoid *pointer)
+{
+    MiniGLDispatch->GLWeightPointerARB(MGLD_CTX, size, type, stride, pointer);
+}
+#undef glWeightPointerARB
+#define glWeightPointerARB MGLD_glWeightPointerARB
+
+static __inline__ void MGLD_glVertexBlendARB(GLint count)
+{
+    MiniGLDispatch->GLVertexBlendARB(MGLD_CTX, count);
+}
+#undef glVertexBlendARB
+#define glVertexBlendARB MGLD_glVertexBlendARB
+
+static __inline__ void MGLD_glCurrentPaletteMatrixARB(GLint index)
+{
+    MiniGLDispatch->GLCurrentPaletteMatrixARB(MGLD_CTX, index);
+}
+#undef glCurrentPaletteMatrixARB
+#define glCurrentPaletteMatrixARB MGLD_glCurrentPaletteMatrixARB
+
+static __inline__ void MGLD_glMatrixIndexubvARB(GLint size, const GLubyte *indices)
+{
+    MiniGLDispatch->GLMatrixIndexubvARB(MGLD_CTX, size, indices);
+}
+#undef glMatrixIndexubvARB
+#define glMatrixIndexubvARB MGLD_glMatrixIndexubvARB
+
+static __inline__ void MGLD_glMatrixIndexusvARB(GLint size, const GLushort *indices)
+{
+    MiniGLDispatch->GLMatrixIndexusvARB(MGLD_CTX, size, indices);
+}
+#undef glMatrixIndexusvARB
+#define glMatrixIndexusvARB MGLD_glMatrixIndexusvARB
+
+static __inline__ void MGLD_glMatrixIndexuivARB(GLint size, const GLuint *indices)
+{
+    MiniGLDispatch->GLMatrixIndexuivARB(MGLD_CTX, size, indices);
+}
+#undef glMatrixIndexuivARB
+#define glMatrixIndexuivARB MGLD_glMatrixIndexuivARB
+
+static __inline__ void MGLD_glMatrixIndexPointerARB(GLint size, GLenum type, GLsizei stride, const GLvoid *pointer)
+{
+    MiniGLDispatch->GLMatrixIndexPointerARB(MGLD_CTX, size, type, stride, pointer);
+}
+#undef glMatrixIndexPointerARB
+#define glMatrixIndexPointerARB MGLD_glMatrixIndexPointerARB
 
 
 static __inline__ void MGLD_glOrtho(GLdouble left, GLdouble right, GLdouble bottom, GLdouble top, GLdouble zNear, GLdouble zFar)

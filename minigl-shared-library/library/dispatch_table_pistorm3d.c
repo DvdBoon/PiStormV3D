@@ -31,6 +31,11 @@ extern void Shell_GLUTMainLoop(void);
 extern GLboolean Shell_MGLResizeContext(GLcontext context, GLsizei width, GLsizei height);   /* under the lock (minigl_library.c) */
 extern void Shell_GLCallList(GLcontext context, GLuint list);                               /* counted, or under the lock (minigl_library.c) */
 
+/* Slots 233-236 are reserved: never called. */
+static void Dispatch_Reserved(void)
+{
+}
+
 const MGLDispatchTable MiniGLDispatchTable = {
     MINIGL_DISPATCH_ABI_VERSION,
     (ULONG)sizeof(MGLDispatchTable),
@@ -288,4 +293,23 @@ const MGLDispatchTable MiniGLDispatchTable = {
     GLFramebufferRenderbuffer,
     GLGetFramebufferAttachmentParameteriv,
     GLGenerateMipmap,
+    Dispatch_Reserved,
+    Dispatch_Reserved,
+    Dispatch_Reserved,
+    Dispatch_Reserved,
+    GLWeightbvARB,
+    GLWeightsvARB,
+    GLWeightivARB,
+    GLWeightfvARB,
+    GLWeightdvARB,
+    GLWeightubvARB,
+    GLWeightusvARB,
+    GLWeightuivARB,
+    GLWeightPointerARB,
+    GLVertexBlendARB,
+    GLCurrentPaletteMatrixARB,
+    GLMatrixIndexubvARB,
+    GLMatrixIndexusvARB,
+    GLMatrixIndexuivARB,
+    GLMatrixIndexPointerARB,
 };
