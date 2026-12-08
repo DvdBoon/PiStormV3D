@@ -356,13 +356,21 @@ typedef struct MGLTexUnit_t
 	GLfloat     AlphaScale;         /* GL_ALPHA_SCALE: 1, 2 or 4 */
 
 	/*
-	 * GL_ARB_texture_cube_map (stage C, texcube.c). APPENDED. The cube-map
-	 * enable and binding are here for all four units -- a cube map takes
-	 * precedence over the unit's 2D texture, and its binding is a separate
-	 * one (GL 1.3 3.8.12).
+	 * GL_ARB_texture_cube_map and texture coordinate generation per unit
+	 * (stage C, texcube.c). APPENDED. The cube-map enable and binding are
+	 * here for all four units -- a cube map takes precedence over the unit's
+	 * 2D texture, and its binding is a separate one (GL 1.3 3.8.12). Texgen:
+	 * S, T and R of units 1-3 and R of unit 0 here; unit 0's S and T keep
+	 * TextureGenS/T_State, TexGenModeS/T and their planes, which every draw
+	 * of the variant path reads (draw.c, v_GenTexCoords). texcube.c's
+	 * tex_Gen* accessors pick the field for a unit and coordinate.
 	 */
 	GLboolean   EnabledCube;        /* glEnable(GL_TEXTURE_CUBE_MAP) */
 	GLint       CubeBinding;        /* the GL_TEXTURE_CUBE_MAP binding's name */
+	GLboolean   GenOn[3];           /* GL_TEXTURE_GEN_S, _T, _R (unit 0: R only) */
+	GLenum      GenMode[3];         /* GL_TEXTURE_GEN_MODE (unit 0: R only) */
+	GLfloat     ObjectPlane[3][4];  /* GL_OBJECT_PLANE (unit 0: R only) */
+	GLfloat     EyePlane[3][4];     /* GL_EYE_PLANE, through the inverse modelview */
 } MGLTexUnit;
 
 /* Framebuffer and renderbuffer objects: defined in gl/src/fbo.c. */
@@ -1351,6 +1359,25 @@ struct GLcontext_t
 	 * CubeBinding), saved like DlCompileBind[] while another context runs:
 	 * GL_COMPILE puts them back at glEndList too (dlist.c). */
 	GLint                   DlCompileCube[MGL_TEXUNITS];
+
+	/*
+	 * THE r TEXTURE COORDINATE (stage C: a cube map's third coordinate).
+	 * APPENDED. CurTexR is each unit's current r (glTexCoord3f/4f for unit
+	 * 0, as r/q like its s/q and t/q; GLMultiTexCoord4fARB); glTexCoord2f
+	 * and glMultiTexCoord2fARB make it 0, as GL says.
+	 *
+	 * ExtTexR holds every vertex's r per unit, r0 r1 r2 r3, PARALLEL to
+	 * VertexBuffer like ExtTexCoords and filled the same lazy way: the first
+	 * ExtTexRFilled vertices hold theirs; a change of a current r writes the
+	 * old values into the vertices since (vb_ExtRFill), and the extended draw
+	 * fills the rest. GLBegin restarts it, a display list's replay too. Only
+	 * a draw with a cube map reads it, and an array draw does not (its r is
+	 * the current one). Freed with the context.
+	 */
+	GLfloat                 CurTexR[MGL_TEXUNITS];
+	GLfloat *               ExtTexR;
+	int                     ExtTexRCapacity;
+	int                     ExtTexRFilled;
 };
 
 #define     CurrentT  (&(context->Texture[context->TextureNr]))

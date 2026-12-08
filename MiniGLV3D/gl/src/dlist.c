@@ -1035,9 +1035,11 @@ static void dl_ReplayBatch(GLcontext context, dl_batch *b)
     }
     context->CurrentPrimitive    = b->primitive;
     context->VBRealW             = b->realw;
-    /* A list keeps no coordinates for units 2 and 3: the batch's vertices
-     * take the current ones (vertexbuffer_min.c, vb_ExtTexFill). */
+    /* A list keeps no coordinates for units 2 and 3, and no r: the batch's
+     * vertices take the current ones (vertexbuffer_min.c, vb_ExtTexFill and
+     * vb_ExtRFill). */
     context->ExtTexFilled        = 0;
+    context->ExtTexRFilled       = 0;
     /* What GLBegin clears and glColor sets: whether the batch's vertices can
      * differ from the current colour, which GL_FLAT and the multitexture
      * colour look at (draw.c, d_FlatWanted, mt_colour). A colour-agnostic batch was given it just above. */

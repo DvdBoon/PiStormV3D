@@ -493,6 +493,10 @@ typedef unsigned int    GLenum;
 #define GL_TEXTURE_CUBE_MAP_NEGATIVE_Z_EXT 0x851A
 #define GL_PROXY_TEXTURE_CUBE_MAP_EXT    0x851B
 #define GL_MAX_CUBE_MAP_TEXTURE_SIZE_EXT 0x851C
+	/* The r and q texture coordinates' names for glTexGen (GL 1.0's values);
+	 * GL_R takes every mode but GL_SPHERE_MAP, GL_Q is refused. */
+#define GL_R                             0x2002
+#define GL_Q                             0x2003
 #define GL_TEXTURE_WRAP_R                0x8072
 #define MGL_UBYTE_BGRA                   0x7018
 #define MGL_UBYTE_ARGB                   0x7019
@@ -698,6 +702,10 @@ extern GLcontext mini_CurrentContext;
 void        GLActiveTextureARB(GLcontext context, GLenum unit);
 void        GLMultiTexCoord2fARB(GLcontext context, GLenum unit, GLfloat s, GLfloat t);
 void        GLMultiTexCoord2fvARB(GLcontext context, GLenum unit, GLfloat *v);
+/* s, t, r, q for any unit (stage C: the r a cube map reads). Driver side only:
+ * minigl.library's dispatch table has no slot for it yet, so neither linkage
+ * names glMultiTexCoord3f/4f -- the client macros come with the slot. */
+void        GLMultiTexCoord4fARB(GLcontext context, GLenum unit, GLfloat s, GLfloat t, GLfloat r, GLfloat q);
 void        GLClientActiveTextureARB(GLcontext context, GLenum unit);
 
 void MGLDrawMultitexBuffer (GLcontext context, GLenum BSrc, GLenum BDst, GLenum TexEnv);

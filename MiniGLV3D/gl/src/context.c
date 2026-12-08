@@ -5578,9 +5578,12 @@ void MGLDeleteContext(GLcontext context)
 
 	if (context->VertexBuffer) free(context->VertexBuffer);
 
-	/* Units 2 and 3's per-vertex coordinates, parallel to it. */
+	/* Units 2 and 3's per-vertex coordinates, parallel to it, and every
+	 * unit's r. */
 	if (context->ExtTexCoords) free(context->ExtTexCoords);
 	context->ExtTexCoords = NULL;
+	if (context->ExtTexR) free(context->ExtTexR);
+	context->ExtTexR = NULL;
 
 	{
 		extern void d_FreeSeq(void);
@@ -5682,11 +5685,20 @@ void MGLSetState(GLcontext context, const GLenum cap, const GLboolean flag)
 				tex_UpdateExtended(context);
 			}
 		break;
+		/* Texgen is per unit (GL 1.3; texcube.c): the ACTIVE unit's -- unit
+		 * 0's S and T the two fields the variant path reads. A mode the
+		 * variant path does not generate sends the draw to the extended path
+		 * (tex_UpdateExtended). GL_TEXTURE_GEN_R: a cube map's r. */
 		case GL_TEXTURE_GEN_S:
-			context->TextureGenS_State = flag;
-			break;
 		case GL_TEXTURE_GEN_T:
-			context->TextureGenT_State = flag;
+		case GL_TEXTURE_GEN_R:
+			{
+				extern GLboolean *tex_GenOn(GLcontext context, int u, int c);
+				extern void       tex_UpdateExtended(GLcontext context);
+
+				*tex_GenOn(context, active, (int)(cap - GL_TEXTURE_GEN_S)) = flag;
+				tex_UpdateExtended(context);
+			}
 			break;
 		/* GL_ARB_texture_cube_map: the active unit's cube map, which takes
 		 * precedence over its 2D texture and draws through the generated
@@ -5845,7 +5857,7 @@ void MGLSetState(GLcontext context, const GLenum cap, const GLboolean flag)
 		case GL_POLYGON_SMOOTH: case GL_POLYGON_STIPPLE:
 		case GL_COLOR_LOGIC_OP: case GL_INDEX_LOGIC_OP:
 		case GL_TEXTURE_1D:    case GL_AUTO_NORMAL:
-		case GL_TEXTURE_GEN_R: case GL_TEXTURE_GEN_Q:
+		case GL_TEXTURE_GEN_Q:
 		case GL_CLIP_PLANE0: case GL_CLIP_PLANE1: case GL_CLIP_PLANE2:
 		case GL_CLIP_PLANE3: case GL_CLIP_PLANE4: case GL_CLIP_PLANE5:
 		case GL_MAP1_COLOR_4: case GL_MAP1_INDEX: case GL_MAP1_NORMAL:

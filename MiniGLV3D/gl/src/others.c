@@ -608,9 +608,16 @@ static int mgl_QueryState(GLcontext context, GLenum pname, GLfloat *v)
 		case GL_LIST_MODE:           v[0] = (GLfloat)dl_CompilingMode();                 return 1;
 		case GL_LIST_BASE:           v[0] = 0.0f;                                         return 1;
 		case MGL_MAX_LIST_NESTING:   v[0] = 64.0f;                                        return 1;
-		case GL_TEXTURE_GEN_S:       v[0] = (GLfloat)context->TextureGenS_State;         return 1;
-		case GL_TEXTURE_GEN_T:       v[0] = (GLfloat)context->TextureGenT_State;         return 1;
-		/* The cube map is the ACTIVE unit's (texcube.c). */
+		/* Texgen and the cube map are the ACTIVE unit's (texcube.c). */
+		case GL_TEXTURE_GEN_S:
+		case GL_TEXTURE_GEN_T:
+		case GL_TEXTURE_GEN_R:
+			{
+				extern GLboolean *tex_GenOn(GLcontext context, int u, int c);
+
+				v[0] = (GLfloat)*tex_GenOn(context, (int)context->ActiveTexture, (int)(pname - GL_TEXTURE_GEN_S));
+			}
+			return 1;
 		case GL_TEXTURE_CUBE_MAP:
 			v[0] = (GLfloat)context->TexUnit[context->ActiveTexture].EnabledCube;
 			return 1;
@@ -1134,6 +1141,7 @@ GLboolean GLIsEnabled(GLcontext context, GLenum cap)
 		case GL_LINE_SMOOTH:
 		case GL_TEXTURE_GEN_S:
 		case GL_TEXTURE_GEN_T:
+		case GL_TEXTURE_GEN_R:
 		case GL_TEXTURE_2D:
 		case GL_TEXTURE_CUBE_MAP:
 		case GL_DEPTH_WRITEMASK:
@@ -1180,8 +1188,8 @@ GLboolean GLIsEnabled(GLcontext context, GLenum cap)
 		case GL_POLYGON_SMOOTH: case GL_POLYGON_STIPPLE:
 		case GL_COLOR_LOGIC_OP: case GL_INDEX_LOGIC_OP:
 		case GL_TEXTURE_1D:    case GL_AUTO_NORMAL:
-		/* The vertex cannot carry r or q -- see glTexGeni. */
-		case GL_TEXTURE_GEN_R: case GL_TEXTURE_GEN_Q:
+		/* q is not generated -- see glTexGeni. */
+		case GL_TEXTURE_GEN_Q:
 		/* There is no CPU clipper. */
 		case GL_CLIP_PLANE0: case GL_CLIP_PLANE1: case GL_CLIP_PLANE2:
 		case GL_CLIP_PLANE3: case GL_CLIP_PLANE4: case GL_CLIP_PLANE5:
