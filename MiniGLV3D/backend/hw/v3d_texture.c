@@ -997,6 +997,81 @@ void v3d_texture_convert_row(v3d_u32* dst, const v3d_u8* src, v3d_u32 count, v3d
     }
 }
 
+/*
+ * An IEEE half for v / 255, v 0..255, rounded to nearest -- integers only,
+ * so the caller's FPCR cannot move it. 255 is odd, so no quotient below
+ * falls on a tie. 1/255 is 2^-8 and more, so no result is subnormal: k, the
+ * shift that brings v / 255 into [1,2), is 1 to 8.
+ */
+static v3d_u32 v3d_unorm8_to_half(v3d_u32 v)
+{
+    v3d_u32 k, q;
+
+    if (v == 0)
+        return 0;
+    if (v >= 255)
+        return 0x3c00;
+    for (k = 1; (v << k) < 255; k++)
+        ;
+    /* The significand with its leading one, 1024 to 2048 (2048 carries into
+     * the exponent, which the addition below does by itself). */
+    q = ((v << (k + 10)) + 127) / 255;
+    return ((15 - k) << 10) + q - 1024;
+}
+
+/*
+ * GL_ARB_texture_border_clamp: the border colour mode for tex's sampler, and
+ * for V3D_BORDER_COLOR_FOLLOWS the four colour words.
+ *
+ * THE COLOUR IS THE TEXELS' OWN. The TMU puts the border in place of a
+ * texel, before the texture state's swizzle (MESA's v3dx_state.c swaps a
+ * BGRA or ALPHA format's border into the hardware channel order for that
+ * reason), and every texture here is stored as RGBA8 with the base format's
+ * missing components filled in (V3DTexture.no_alpha). So the border is
+ * stored the same way, as GL takes it, "to match the texture's internal
+ * format": RGB (r,g,b,1), LUMINANCE (r,r,r,1), LUMINANCE_ALPHA
+ * (r,r,r,a), INTENSITY (r,r,r,r), ALPHA (1,1,1,a) -- white, as the ALPHA
+ * texels are, so GL_MODULATE still passes the fragment colour through --
+ * and RGBA (r,g,b,a). The RGB base reads alpha 1 through its swizzle
+ * anyway; the 1 here makes the colour match a standard one where it can.
+ *
+ * Those standard colours, (0,0,0,0), (0,0,0,1) and (1,1,1,1), take a mode of
+ * their own, as MESA chooses them. Any other one FOLLOWS in the record's
+ * last four words, one IEEE half per word in its low 16 bits: the form V3D 4.2
+ * takes with a 16-bit TMU return (MESA's F16 variants; draw.c's
+ * output_type_32_bit is 0 for every texture).
+ */
+static v3d_u32 v3d_texture_border(const V3DTexture* tex, v3d_u32* word)
+{
+    v3d_u32 c[4];
+    int i;
+
+    c[0] = tex->border_r;
+    c[1] = tex->border_g;
+    c[2] = tex->border_b;
+    c[3] = tex->border_a;
+    switch (tex->no_alpha)
+    {
+        case V3D_TEXBASE_NOALPHA:         c[3] = 255; break;
+        case V3D_TEXBASE_LUMINANCE:       c[1] = c[2] = c[0]; c[3] = 255; break;
+        case V3D_TEXBASE_LUMINANCE_ALPHA: c[1] = c[2] = c[0]; break;
+        case V3D_TEXBASE_INTENSITY:       c[1] = c[2] = c[3] = c[0]; break;
+        case V3D_TEXBASE_ALPHA:           c[0] = c[1] = c[2] = 255; break;
+        default:                          break;
+    }
+
+    if ((c[0] | c[1] | c[2]) == 0 && c[3] == 0)
+        return V3D_BORDER_COLOR_0000;
+    if ((c[0] | c[1] | c[2]) == 0 && c[3] == 255)
+        return V3D_BORDER_COLOR_0001;
+    if ((c[0] & c[1] & c[2] & c[3]) == 255)
+        return V3D_BORDER_COLOR_1111;
+
+    for (i = 0; i < 4; i++)
+        word[i] = v3d_unorm8_to_half(c[i]);
+    return V3D_BORDER_COLOR_FOLLOWS;
+}
+
 void v3d_texture_emit_state(V3DDevice* device, V3DContext* context, V3DTexture* tex,
                              ULONG* outTextureShaderStateAddress, ULONG* outTextureSamplerStateAddress)
 {
@@ -1008,6 +1083,8 @@ void v3d_texture_emit_state(V3DDevice* device, V3DContext* context, V3DTexture* 
     UWORD* swivel16;
     UBYTE temp;
     UBYTE minFilterNearest, magFilterNearest;
+    v3d_u32 borderMode;
+    v3d_u32 borderWord[4];
 
     /* Texture shader state (from the author's earlier rpiv3d.library). */
     /* Address is captured from the pointer the claim actually returns,
@@ -1124,16 +1201,24 @@ void v3d_texture_emit_state(V3DDevice* device, V3DContext* context, V3DTexture* 
     magFilterNearest = (tex->mag_filter == V3D_TEXFILTER_LINEAR ||
                         tex->mag_filter == V3D_TEXFILTER_LINEAR_MIPMAP) ? 0 : 1;
 
+    /* The border colour, decided before the record is claimed: one of its
+     * own (FOLLOWS) puts the record on a 32-byte boundary, as MESA
+     * allocates every sampler record that carries one. No wrap on the
+     * border, or a standard colour, leaves the record exactly as it was. */
+    borderMode = V3D_BORDER_COLOR_0000;
+    if (tex->wrap_s == V3D_TEXWRAP_BORDER || tex->wrap_t == V3D_TEXWRAP_BORDER)
+        borderMode = v3d_texture_border(tex, borderWord);
+
     /* Same rule as v3d_texture_shader_state above -- capture the address
      * from the returned pointer, after the claim/possible growth. */
-    AlignBuffer(context, 16);
+    AlignBuffer(context, (borderMode == V3D_BORDER_COLOR_FOLLOWS) ? 32 : 16);
     ss = (v3d_sampler_state*)v3d_cl_claim_fast(device, &context->state_mem[context->build_slot], &context->state_buf[context->build_slot], sizeof(v3d_sampler_state), &context->frame);
     *outTextureSamplerStateAddress = (ULONG)ss;
 
     /* Same as v3d_texture_shader_state above -- this struct has its own
-     * set of never-explicitly-assigned bitfields (srgb_disable,
-     * anisotropy_enable, fixed_bias, maximum_anisotropy,
-     * border_color_mode, wrap_i_border, wrap_r, and more further down).
+     * set of never-explicitly-assigned bitfields (srgb_disable, fixed_bias,
+     * wrap_i_border, wrap_r, and more further down), and the anisotropy and
+     * border colour fields are assigned only when a texture asks for them.
      * Zero it up front for the same reason. */
     memset(ss, 0, sizeof(*ss));
 
@@ -1212,6 +1297,22 @@ void v3d_texture_emit_state(V3DDevice* device, V3DContext* context, V3DTexture* 
         ss->max_level_of_detail = V3D_FLOAT_TO_U4_8(1.f / 256.f);
     }
 
+    /* GL_EXT_texture_filter_anisotropic, as MESA's v3dx_state.c sets it:
+     * enabled above 1, capped at the smallest of 2x, 4x, 8x and 16x that
+     * holds the value (3 is 4x, 5 is 8x, 9 is 16x). Nothing else changes, as
+     * in MESA: the filters and the LOD clamps above stand, and the TMU's own
+     * anisotropic filter picks the level and the samples. 1 (or 0, a
+     * reallocated texture's memset) leaves both fields at the memset's 0. */
+    if (tex->max_aniso > 1)
+    {
+        ss->anisotropy_enable = 1;
+        ss->maximum_anisotropy = (tex->max_aniso > 8) ? 3 :
+                                 (tex->max_aniso > 4) ? 2 :
+                                 (tex->max_aniso > 2) ? 1 : 0;
+    }
+    if (borderMode != V3D_BORDER_COLOR_0000)
+        ss->border_color_mode = borderMode;
+
     swivel24 = (UBYTE*)ss;
     temp = swivel24[3];
     swivel24[3] = swivel24[1];
@@ -1219,4 +1320,15 @@ void v3d_texture_emit_state(V3DDevice* device, V3DContext* context, V3DTexture* 
 
     swivel16 = (UWORD*)ss;
     swivel16[3] = LE16(swivel16[3]);
+
+    /* The border colour's own four words, little-endian like the rest;
+     * zero, as the memset left them, for every other mode. */
+    if (borderMode == V3D_BORDER_COLOR_FOLLOWS)
+    {
+        swivel = (ULONG*)ss;
+        swivel[2] = LE32(borderWord[0]);
+        swivel[3] = LE32(borderWord[1]);
+        swivel[4] = LE32(borderWord[2]);
+        swivel[5] = LE32(borderWord[3]);
+    }
 }

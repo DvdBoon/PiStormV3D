@@ -254,6 +254,30 @@ static void Stub_GLTexParameterf(GLcontext context, GLenum target, GLenum pname,
     stub_call("GLTexParameterf");
 }
 
+static void Stub_GLTexParameterfv(GLcontext context, GLenum target, GLenum pname, const GLfloat *params)
+{
+    (void)context; (void)target; (void)pname; (void)params;
+    stub_call("GLTexParameterfv");
+}
+
+static void Stub_GLTexParameteriv(GLcontext context, GLenum target, GLenum pname, const GLint *params)
+{
+    (void)context; (void)target; (void)pname; (void)params;
+    stub_call("GLTexParameteriv");
+}
+
+static void Stub_GLGetTexParameterfv(GLcontext context, GLenum target, GLenum pname, GLfloat *params)
+{
+    (void)context; (void)target; (void)pname; (void)params;
+    stub_call("GLGetTexParameterfv");
+}
+
+static void Stub_GLGetTexParameteriv(GLcontext context, GLenum target, GLenum pname, GLint *params)
+{
+    (void)context; (void)target; (void)pname; (void)params;
+    stub_call("GLGetTexParameteriv");
+}
+
 const MGLDispatchTable MiniGLDispatchTable = {
     MINIGL_DISPATCH_ABI_VERSION,
     (ULONG)sizeof(MGLDispatchTable),
@@ -479,4 +503,8 @@ const MGLDispatchTable MiniGLDispatchTable = {
     Stub_GLTexEnvfv,
     Stub_GLNormal3fv,
     .GLTexParameterf = Stub_GLTexParameterf,
+    .GLTexParameterfv = Stub_GLTexParameterfv,
+    .GLTexParameteriv = Stub_GLTexParameteriv,
+    .GLGetTexParameterfv = Stub_GLGetTexParameterfv,
+    .GLGetTexParameteriv = Stub_GLGetTexParameteriv,
 };

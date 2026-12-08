@@ -178,6 +178,32 @@ static void ClassicStub_GLTexEnvfv(GLcontext context, GLenum target, GLenum pnam
 static void ClassicStub_GLNormal3fv(GLcontext context, GLfloat *n) { (void)context; (void)n; }
 
 
+/* Slots 233-236 for a backend without the vector setters and the queries
+ * (the classic table): the setters take the first value as slots 215 and
+ * glTexParameteri do, so a four-value parameter is refused there; the
+ * queries answer GL_INVALID_ENUM and leave params alone. */
+static void Dispatch_GLTexParameterfvFirst(GLcontext context, GLenum target, GLenum pname, const GLfloat *params)
+{
+    Dispatch_GLTexParameterf(context, target, pname, params[0]);
+}
+
+static void Dispatch_GLTexParameterivFirst(GLcontext context, GLenum target, GLenum pname, const GLint *params)
+{
+    GLTexParameteri(context, target, pname, params[0]);
+}
+
+static void Dispatch_GLGetTexParameterfvNone(GLcontext context, GLenum target, GLenum pname, GLfloat *params)
+{
+    (void)target; (void)pname; (void)params;
+    GLFlagError(context, 1, GL_INVALID_ENUM);
+}
+
+static void Dispatch_GLGetTexParameterivNone(GLcontext context, GLenum target, GLenum pname, GLint *params)
+{
+    (void)target; (void)pname; (void)params;
+    GLFlagError(context, 1, GL_INVALID_ENUM);
+}
+
 const MGLDispatchTable MiniGLDispatchTable = {
     MINIGL_DISPATCH_ABI_VERSION,
     (ULONG)sizeof(MGLDispatchTable),
@@ -403,4 +429,8 @@ const MGLDispatchTable MiniGLDispatchTable = {
     ClassicStub_GLTexEnvfv,
     ClassicStub_GLNormal3fv,
     .GLTexParameterf = Dispatch_GLTexParameterf,
+    .GLTexParameterfv = Dispatch_GLTexParameterfvFirst,
+    .GLTexParameteriv = Dispatch_GLTexParameterivFirst,
+    .GLGetTexParameterfv = Dispatch_GLGetTexParameterfvNone,
+    .GLGetTexParameteriv = Dispatch_GLGetTexParameterivNone,
 };

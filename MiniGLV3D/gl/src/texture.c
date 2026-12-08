@@ -50,8 +50,8 @@
  *     conversion). The original's support for these was indirect, through
  *     A4R4G4B4, as its "Surgeon" comment says.
  * `V3D_SRCFMT_ARGB8`/`_ARGB1555` are not reachable from any GL entry point
- * here, like `V3D_TEXWRAP_BORDER` (the backend value exists, no GL
- * combination reaches it).
+ * here (the backend values exist, no GL combination reaches them).
+ * `V3D_TEXWRAP_BORDER` is GL_CLAMP_TO_BORDER's.
  *
  * OBJECT MODEL. The original's `w3dTexBuffer[]`/`w3dTexMemory[]` (parallel
  * GPU-handle and CPU-mirror arrays) become `context->textureObjects[]`, a
@@ -289,10 +289,10 @@ GLboolean GLAreTexturesResident(GLcontext context, GLsizei n, const GLuint *text
  * memory runs short, and this driver never evicts (see GLAreTexturesResident
  * above) -- there is no decision for a priority to influence. GL also makes
  * the priority per-texture state readable through glGetTexParameter, which
- * this driver does not have, so no stored value could ever be asked for
- * either. Validating the call is therefore the complete implementation. GL
- * silently ignores names that are zero or not textures, so they need no
- * check.
+ * here does not answer GL_TEXTURE_PRIORITY, so no stored value could ever be
+ * asked for either. Validating the call is therefore the complete
+ * implementation. GL silently ignores names that are zero or not textures,
+ * so they need no check.
  */
 void GLPrioritizeTextures(GLcontext context, GLsizei n, const GLuint *textures, const GLclampf *priorities)
 {
@@ -664,19 +664,31 @@ void tex_SetMagFilter(GLcontext context, GLenum mag)
 
 /* The wrap modes: GL_REPEAT, and GL_CLAMP and GL_CLAMP_TO_EDGE both on the
  * TMU's clamp -- which IS clamp-to-edge (GL_CLAMP's blend into the border
- * colour at the edge under GL_LINEAR is not done). Anything else is
+ * colour at the edge under GL_LINEAR is not done) -- and GL_CLAMP_TO_BORDER
+ * (GL_ARB_texture_border_clamp) on the TMU's border, which samples the
+ * texture's GL_TEXTURE_BORDER_COLOR outside [0,1]. Anything else is
  * GL_INVALID_ENUM and leaves the mode as it was. */
 static int tex_WrapMode(GLcontext context, GLenum wrap, v3d_u8 *mode)
 {
 	switch (wrap)
 	{
-		case GL_REPEAT:        *mode = V3D_TEXWRAP_REPEAT; return 1;
+		case GL_REPEAT:          *mode = V3D_TEXWRAP_REPEAT; return 1;
 		case GL_CLAMP:
-		case GL_CLAMP_TO_EDGE: *mode = V3D_TEXWRAP_CLAMP;  return 1;
+		case GL_CLAMP_TO_EDGE:   *mode = V3D_TEXWRAP_CLAMP;  return 1;
+		case GL_CLAMP_TO_BORDER: *mode = V3D_TEXWRAP_BORDER; return 1;
 		default:
 			GLFlagError(context, 1, GL_INVALID_ENUM);
 			return 0;
 	}
+}
+
+/* V3DTexture.wrap_clamp_gl: which axes were given the GL_CLAMP spelling. */
+static void tex_NoteClamp(V3DTexture *tex, GLenum wrap, v3d_u8 bit)
+{
+	if (wrap == GL_CLAMP)
+		tex->wrap_clamp_gl |= bit;
+	else
+		tex->wrap_clamp_gl &= (v3d_u8)~bit;
 }
 
 void tex_SetWrapS(GLcontext context, GLenum wrap_s)
@@ -687,7 +699,10 @@ void tex_SetWrapS(GLcontext context, GLenum wrap_s)
 	if (!tex) return;
 
 	if (tex_WrapMode(context, wrap_s, &mode))
+	{
 		tex->wrap_s = mode;
+		tex_NoteClamp(tex, wrap_s, 1);
+	}
 }
 
 void tex_SetWrapT(GLcontext context, GLenum wrap_t)
@@ -698,7 +713,10 @@ void tex_SetWrapT(GLcontext context, GLenum wrap_t)
 	if (!tex) return;
 
 	if (tex_WrapMode(context, wrap_t, &mode))
+	{
 		tex->wrap_t = mode;
+		tex_NoteClamp(tex, wrap_t, 2);
+	}
 }
 
 void GLTexEnvi(GLcontext context, GLenum target, GLenum pname, GLint param)
@@ -874,7 +892,19 @@ static void tex_SetLod(GLcontext context, GLenum pname, GLint lod)
 	tex->lod_key = V3D_TEX_LOD_KEY(tex);
 }
 
-void GLTexParameteri(GLcontext context, GLenum target, GLenum pname, GLint param)
+/* GL_EXT_texture_filter_anisotropic on the bound texture (see
+ * V3DTexture.max_aniso); `aniso` is 1 or more. */
+static void tex_SetAnisotropy(GLcontext context, GLint aniso)
+{
+	V3DTexture *tex = tex_Bound(context);
+
+	if (!tex) return;
+	tex->max_aniso = (v3d_u8)((aniso > 16) ? 16 : aniso);
+}
+
+/* Out of line: GLTexParameterfv and GLTexParameteriv below call it, and
+ * -finline-functions would give each a copy. */
+__attribute__((noinline)) void GLTexParameteri(GLcontext context, GLenum target, GLenum pname, GLint param)
 {
 	switch(pname)
 	{
@@ -884,8 +914,8 @@ void GLTexParameteri(GLcontext context, GLenum target, GLenum pname, GLint param
 		 * texture would stamp it with another texture's value.
 		 *
 		 * No context-wide copy exists: the four GLcontext fields that could
-		 * hold one are reserved (context.h), this driver having no
-		 * glGetTexParameter and nothing else to read them. All four carry
+		 * hold one are reserved (context.h), glGetTexParameter reading the
+		 * bound texture's own and nothing else reading them. All four carry
 		 * something else: RequestedBuffers, CurPolygonModeBack, CloseWorkbench
 		 * and PerspectiveMapping_State.
 		 */
@@ -918,9 +948,254 @@ void GLTexParameteri(GLcontext context, GLenum target, GLenum pname, GLint param
 		case GL_TEXTURE_MAX_LOD:
 			tex_SetLod(context, pname, param);
 			break;
+
+		/* GL_EXT_texture_filter_anisotropic. Below 1 is GL_INVALID_VALUE;
+		 * above the 16 GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT answers is 16. */
+		case GL_TEXTURE_MAX_ANISOTROPY_EXT:
+			if (param < 1)
+				GLFlagError(context, 1, GL_INVALID_VALUE);
+			else
+				tex_SetAnisotropy(context, param);
+			break;
+
+		/* GL_TEXTURE_BORDER_COLOR is four values: GLTexParameterfv and
+		 * GLTexParameteriv take it, and here it is GL_INVALID_ENUM, as GL
+		 * has it for the one-value forms. */
 		default:
 			GLFlagError(context, 1, GL_INVALID_ENUM);
 	}
+}
+
+/* A colour component as the texels hold it: clamped to [0,1], as GL clamps
+ * GL_TEXTURE_BORDER_COLOR, in 8 bits. NaN reads as 0. Truncated, then moved
+ * by the fraction left: a cast rounds under the caller's FPCR, so
+ * v * 255 + 0.5 comes out one high under round-to-nearest (mgl_FloatToInt,
+ * others.c). */
+static v3d_u8 tex_UnitToByte(GLfloat v)
+{
+	GLfloat x, rem;
+	GLint   i;
+
+	if (!(v > 0.0f))
+		return 0;
+	if (v >= 1.0f)
+		return 255;
+	x = v * 255.0f;
+	i = (GLint)x;
+	rem = x - (GLfloat)i;
+	if (rem >= 0.5f)
+		i++;
+	else if (rem <= -0.5f)
+		i--;
+	return (v3d_u8)i;
+}
+
+/* GL_ARB_texture_border_clamp's colour on the bound texture (see
+ * V3DTexture.border_r and v3d_texture_emit_state, which converts it to the
+ * texture's base format). Out of line, for the two callers below. */
+static __attribute__((noinline)) void tex_SetBorder(GLcontext context, const GLfloat *c)
+{
+	V3DTexture *tex = tex_Bound(context);
+
+	if (!tex) return;
+	tex->border_r   = tex_UnitToByte(c[0]);
+	tex->border_g   = tex_UnitToByte(c[1]);
+	tex->border_b   = tex_UnitToByte(c[2]);
+	tex->border_a   = tex_UnitToByte(c[3]);
+	tex->border_key = V3D_TEX_BORDER_KEY(tex);
+}
+
+/*
+ * glTexParameterfv. GL_TEXTURE_BORDER_COLOR takes all four values; every
+ * other name takes the first, as glTexParameterf would: the maximum
+ * anisotropy checked as the float it is, so 0.5 is GL_INVALID_VALUE and not
+ * a 0 that happens to be refused too, and the rest through GLTexParameteri,
+ * a value no GLint holds being no name it takes (GL_INVALID_ENUM, the
+ * library's glTexParameterf's rule).
+ */
+void GLTexParameterfv(GLcontext context, GLenum target, GLenum pname, const GLfloat *params)
+{
+	GLfloat v;
+
+	if (pname == GL_TEXTURE_BORDER_COLOR)
+	{
+		tex_SetBorder(context, params);
+		return;
+	}
+
+	v = params[0];
+	if (pname == GL_TEXTURE_MAX_ANISOTROPY_EXT)
+	{
+		if (!(v >= 1.0f))
+		{
+			GLFlagError(context, 1, GL_INVALID_VALUE);
+			return;
+		}
+		if (v > 16.0f)
+			v = 16.0f;
+	}
+	else if (!(v >= -2147483648.0f && v < 2147483648.0f))
+	{
+		GLFlagError(context, 1, GL_INVALID_ENUM);
+		return;
+	}
+	GLTexParameteri(context, target, pname, (GLint)v);
+}
+
+/* glTexParameteriv. A colour given as integers maps 2^31-1 to 1.0, as GL
+ * maps every signed integer colour; the rest is GLTexParameteri's. */
+void GLTexParameteriv(GLcontext context, GLenum target, GLenum pname, const GLint *params)
+{
+	GLfloat c[4];
+	int i;
+
+	if (pname == GL_TEXTURE_BORDER_COLOR)
+	{
+		for (i = 0; i < 4; i++)
+			c[i] = (GLfloat)params[i] / 2147483647.0f;
+		tex_SetBorder(context, c);
+		return;
+	}
+	GLTexParameteri(context, target, pname, params[0]);
+}
+
+/* The GL name of a V3D_TEXFILTER_* and its mip filter, as glTexParameteri
+ * was given it (tex_GLFilter2V3D and tex_GLMipFilterNearest in reverse). */
+static GLint tex_V3DFilter2GL(v3d_u8 filter, v3d_u8 mip_nearest)
+{
+	switch (filter)
+	{
+		case V3D_TEXFILTER_LINEAR:         return GL_LINEAR;
+		case V3D_TEXFILTER_NEAREST_MIPMAP:
+			return mip_nearest ? GL_NEAREST_MIPMAP_NEAREST : GL_NEAREST_MIPMAP_LINEAR;
+		case V3D_TEXFILTER_LINEAR_MIPMAP:
+			return mip_nearest ? GL_LINEAR_MIPMAP_NEAREST : GL_LINEAR_MIPMAP_LINEAR;
+	}
+	return GL_NEAREST;
+}
+
+static GLint tex_V3DWrap2GL(v3d_u8 wrap, int gl_clamp)
+{
+	switch (wrap)
+	{
+		case V3D_TEXWRAP_CLAMP:  return gl_clamp ? GL_CLAMP : GL_CLAMP_TO_EDGE;
+		case V3D_TEXWRAP_BORDER: return GL_CLAMP_TO_BORDER;
+	}
+	return GL_REPEAT;
+}
+
+static void tex_SetDefaults(V3DTexture *tex);
+
+/*
+ * glGetTexParameter: the state of the texture bound at the active unit, or
+ * of a new texture where a name has no object yet. GL_TEXTURE_2D is the only
+ * target. Every value but the border colour is a whole number, so the one
+ * answer below serves both getters. GL_SGIS_texture_lod's values come back as
+ * the texture holds them: whole levels, and GL's 1000 and -1000 for the
+ * values it keeps as "no limit". GL_TEXTURE_PRIORITY and GL_TEXTURE_RESIDENT
+ * are not answered (GL_INVALID_ENUM): no priority is kept (see
+ * GLPrioritizeTextures) and the residence name is not in <mgl/gl.h>.
+ *
+ * Returns the texture, or NULL with the error flagged.
+ */
+static V3DTexture *tex_Queried(GLcontext context, GLenum target, V3DTexture *def)
+{
+	V3DTexture *tex;
+
+	if (target != GL_TEXTURE_2D)
+	{
+		GLFlagError(context, 1, GL_INVALID_ENUM);
+		return NULL;
+	}
+	tex = tex_Bound(context);
+	if (!tex)
+	{
+		tex_SetDefaults(def);
+		tex = def;
+	}
+	return tex;
+}
+
+static int tex_QueryWhole(const V3DTexture *tex, GLenum pname, GLint *v)
+{
+	switch (pname)
+	{
+		case GL_TEXTURE_MIN_FILTER:
+			*v = tex_V3DFilter2GL(tex->min_filter, tex->mip_filter_nearest);
+			return 1;
+		case GL_TEXTURE_MAG_FILTER:
+			*v = (tex->mag_filter == V3D_TEXFILTER_LINEAR ||
+			      tex->mag_filter == V3D_TEXFILTER_LINEAR_MIPMAP) ? GL_LINEAR : GL_NEAREST;
+			return 1;
+		case GL_TEXTURE_WRAP_S: *v = tex_V3DWrap2GL(tex->wrap_s, tex->wrap_clamp_gl & 1); return 1;
+		case GL_TEXTURE_WRAP_T: *v = tex_V3DWrap2GL(tex->wrap_t, tex->wrap_clamp_gl & 2); return 1;
+		case GL_TEXTURE_MAX_ANISOTROPY_EXT:
+			*v = (tex->max_aniso > 1) ? (GLint)tex->max_aniso : 1;
+			return 1;
+		case GL_TEXTURE_BASE_LEVEL: *v = (GLint)tex->base_level; return 1;
+		case GL_TEXTURE_MAX_LEVEL:
+			*v = (tex->max_level_gl == 255) ? 1000 : (GLint)tex->max_level_gl;
+			return 1;
+		case GL_TEXTURE_MIN_LOD:
+			*v = (tex->min_lod == -128) ? -1000 : (GLint)tex->min_lod;
+			return 1;
+		case GL_TEXTURE_MAX_LOD:
+			*v = (tex->max_lod == 127) ? 1000 : (GLint)tex->max_lod;
+			return 1;
+	}
+	return 0;
+}
+
+/* An 8-bit colour component as GL's integer form of a colour: 1.0 is
+ * 2^31-1, rounded to nearest, in integers (2^31-1 = 255 * 8421504 + 127). */
+static GLint tex_ByteToInt(v3d_u8 b)
+{
+	return (GLint)((ULONG)b * 8421504UL + ((ULONG)b * 127UL + 127UL) / 255UL);
+}
+
+/* Both getters: into iv or fv, whichever is not NULL. Out of line so the
+ * two do not each carry a copy (-finline-functions). */
+static __attribute__((noinline)) void tex_GetParameter(GLcontext context, GLenum target, GLenum pname,
+                                                       GLint *iv, GLfloat *fv)
+{
+	V3DTexture  def;
+	V3DTexture *tex = tex_Queried(context, target, &def);
+	v3d_u8      c[4];
+	GLint       v;
+	int         i;
+
+	if (tex && pname == GL_TEXTURE_BORDER_COLOR)
+	{
+		c[0] = tex->border_r;
+		c[1] = tex->border_g;
+		c[2] = tex->border_b;
+		c[3] = tex->border_a;
+		for (i = 0; i < 4; i++)
+		{
+			if (iv) iv[i] = tex_ByteToInt(c[i]);
+			else    fv[i] = (GLfloat)c[i] / 255.0f;
+		}
+		return;
+	}
+	if (!tex || !tex_QueryWhole(tex, pname, &v))
+	{
+		/* Deterministic, as in the glGet* getters (others.c). */
+		v = 0;
+		if (tex)
+			GLFlagError(context, 1, GL_INVALID_ENUM);
+	}
+	if (iv) iv[0] = v;
+	else    fv[0] = (GLfloat)v;
+}
+
+void GLGetTexParameterfv(GLcontext context, GLenum target, GLenum pname, GLfloat *params)
+{
+	tex_GetParameter(context, target, pname, NULL, params);
+}
+
+void GLGetTexParameteriv(GLcontext context, GLenum target, GLenum pname, GLint *params)
+{
+	tex_GetParameter(context, target, pname, params, NULL);
 }
 
 /*
@@ -1012,13 +1287,8 @@ void GLPixelStorei(GLcontext context, GLenum pname, GLint param)
  * glTexParameteri the application made between the bind and the upload --
  * the ordering every Quake engine's lightmap setup uses.
  */
-static V3DTexture *tex_NewObject(GLcontext context, GLuint name)
+static void tex_SetDefaults(V3DTexture *tex)
 {
-	V3DTexture *tex = (V3DTexture *)malloc(sizeof(V3DTexture));
-
-	if (!tex)
-		return NULL;
-
 	memset(tex, 0, sizeof(V3DTexture));
 	tex->min_filter         = tex_GLFilter2V3D(GL_NEAREST);
 	tex->mag_filter         = tex_GLFilter2V3D(GL_LINEAR);
@@ -1030,6 +1300,19 @@ static V3DTexture *tex_NewObject(GLcontext context, GLuint name)
 	tex->min_lod            = -128;     /* GL_TEXTURE_MIN_LOD -1000 */
 	tex->max_lod            = 127;      /* GL_TEXTURE_MAX_LOD 1000 */
 	tex->lod_key            = V3D_TEX_LOD_KEY(tex);
+	tex->max_aniso          = 1;        /* GL_TEXTURE_MAX_ANISOTROPY_EXT 1, off */
+	/* GL_TEXTURE_BORDER_COLOR (0,0,0,0): the memset's zeros. */
+	tex->border_key         = V3D_TEX_BORDER_KEY(tex);
+}
+
+static V3DTexture *tex_NewObject(GLcontext context, GLuint name)
+{
+	V3DTexture *tex = (V3DTexture *)malloc(sizeof(V3DTexture));
+
+	if (!tex)
+		return NULL;
+
+	tex_SetDefaults(tex);
 
 	context->textureObjects[name] = tex;
 	return tex;
@@ -1792,6 +2075,7 @@ void GLTexImage2DNoMIP(GLcontext context, GLenum gltarget, GLint level, GLint in
 	v3d_u8 save_min, save_mag, save_mipnear, save_wraps, save_wrapt, save_env;
 	v3d_u8 save_base, save_maxlevel;
 	signed char save_minlod, save_maxlod;
+	v3d_u8 save_border[4], save_aniso, save_clampgl;
 
 	if(context->ActiveTexture)
 		current = context->VirtualBinding;
@@ -1983,6 +2267,12 @@ void GLTexImage2DNoMIP(GLcontext context, GLenum gltarget, GLint level, GLint in
 		save_maxlevel = tex->max_level_gl;
 		save_minlod  = tex->min_lod;
 		save_maxlod  = tex->max_lod;
+		save_border[0] = tex->border_r;
+		save_border[1] = tex->border_g;
+		save_border[2] = tex->border_b;
+		save_border[3] = tex->border_a;
+		save_aniso   = tex->max_aniso;
+		save_clampgl = tex->wrap_clamp_gl;
 
 		if (v3d_texture_alloc(&context->device, tex, (v3d_u16)width, (v3d_u16)height) < 0)
 		{
@@ -2028,6 +2318,13 @@ void GLTexImage2DNoMIP(GLcontext context, GLenum gltarget, GLint level, GLint in
 		tex->min_lod            = save_minlod;
 		tex->max_lod            = save_maxlod;
 		tex->lod_key            = V3D_TEX_LOD_KEY(tex);
+		tex->border_r           = save_border[0];
+		tex->border_g           = save_border[1];
+		tex->border_b           = save_border[2];
+		tex->border_a           = save_border[3];
+		tex->border_key         = V3D_TEX_BORDER_KEY(tex);
+		tex->max_aniso          = save_aniso;
+		tex->wrap_clamp_gl      = save_clampgl;
 
 		context->textureObjects[current] = tex;
 	}
