@@ -611,7 +611,11 @@ static int mgl_QueryState(GLcontext context, GLenum pname, GLfloat *v)
 		case GL_TEXTURE_GEN_S:       v[0] = (GLfloat)context->TextureGenS_State;         return 1;
 		case GL_TEXTURE_GEN_T:       v[0] = (GLfloat)context->TextureGenT_State;         return 1;
 		case GL_TEXTURE_2D:
-			v[0] = (GLfloat)context->Texture2D_State[context->ActiveTexture];
+			{
+				extern GLboolean *tex_UnitEnable(GLcontext context, int u);
+
+				v[0] = (GLfloat)*tex_UnitEnable(context, (int)context->ActiveTexture);
+			}
 			return 1;
 		case GL_LIGHTING:            v[0] = (GLfloat)context->Lighting_State;            return 1;
 		case GL_COLOR_MATERIAL:      v[0] = (GLfloat)context->ColorMaterial_State;       return 1;
@@ -749,10 +753,19 @@ static int mgl_QueryState(GLcontext context, GLenum pname, GLfloat *v)
 			 * for why it is this number and why it is defined once. */
 			v[0] = (GLfloat)MGL_MAX_TEXTURE_SIZE;
 			return 1;
-		case GL_MAX_TEXTURE_UNITS_ARB: v[0] = (GLfloat)MAX_TEXUNIT; return 1;
+		/* Four: units 2 and 3, and any unit in GL_COMBINE, draw through the
+		 * generated shaders (drawext.c, mglv3d_ExtEmit). */
+		case GL_MAX_TEXTURE_UNITS_ARB: v[0] = (GLfloat)MGL_TEXUNITS; return 1;
 		/* GL_EXT_texture_filter_anisotropic: the sampler's own top step,
 		 * 16x (v3d_texture_emit_state). */
 		case GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT: v[0] = 16.0f; return 1;
+		/* The server and client active units (GL_ARB_multitexture). */
+		case GL_ACTIVE_TEXTURE_ARB:
+			v[0] = (GLfloat)(GL_TEXTURE0_ARB + context->ActiveTexture);
+			return 1;
+		case GL_CLIENT_ACTIVE_TEXTURE_ARB:
+			v[0] = (GLfloat)(GL_TEXTURE0_ARB + context->ClientActiveTexture);
+			return 1;
 		case GL_MAX_RENDERBUFFER_SIZE_EXT: v[0] = (GLfloat)MGL_MAX_TEXTURE_SIZE;        return 1;
 		case GL_MAX_COLOR_ATTACHMENTS_EXT: v[0] = 1.0f;                                 return 1;
 		case GL_FRAMEBUFFER_BINDING_EXT:   v[0] = (GLfloat)context->FramebufferBinding;  return 1;
@@ -797,9 +810,13 @@ static int mgl_QueryState(GLcontext context, GLenum pname, GLfloat *v)
 		case GL_INDEX_ARRAY:            v[0] = (context->ClientState & GLCS_INDEX)    ? 1.f : 0.f; return 1;
 		case GL_EDGE_FLAG_ARRAY:        v[0] = (context->ClientState & GLCS_EDGEFLAG) ? 1.f : 0.f; return 1;
 		case GL_TEXTURE_COORD_ARRAY:
-			v[0] = (context->ClientState &
-			        ((context->ClientActiveTexture == 1) ? GLCS_TEXTURE1 : GLCS_TEXTURE))
-			       ? 1.f : 0.f;
+			/* Units 2 and 3 keep theirs beside their pointers (context.h). */
+			if (context->ClientActiveTexture >= MAX_TEXUNIT)
+				v[0] = context->TexCoordArray23[context->ClientActiveTexture - MAX_TEXUNIT] ? 1.f : 0.f;
+			else
+				v[0] = (context->ClientState &
+				        ((context->ClientActiveTexture == 1) ? GLCS_TEXTURE1 : GLCS_TEXTURE))
+				       ? 1.f : 0.f;
 			return 1;
 		case GL_NORMAL_ARRAY_TYPE:      v[0] = (GLfloat)context->NormalArrayType;   return 1;
 		case GL_NORMAL_ARRAY_STRIDE:    v[0] = (GLfloat)context->NormalArrayStride; return 1;
@@ -912,7 +929,10 @@ const GLubyte * GLGetString(GLcontext context, GLenum name)
 			 * (multitexture, with and without fog). Clients look for the
 			 * name before they use GL_ADD at all (Zod drew its hit flash
 			 * plain on PiStorm3D for want of it). */
-			return (const GLubyte*)"GL_MGL_ARB_multitexture GL_EXT_compiled_vertex_array GL_MGL_packed_pixels GL_EXT_color_table GL_EXT_paletted_texture GL_EXT_shared_texture_palette GL_ARB_vertex_buffer_object GL_EXT_framebuffer_object GL_EXT_texture_env_add GL_SGIS_texture_edge_clamp GL_EXT_texture_edge_clamp GL_EXT_bgra GL_EXT_rescale_normal GL_SGIS_texture_lod GL_EXT_separate_specular_color GL_ARB_texture_border_clamp GL_EXT_texture_filter_anisotropic";
+			/* GL_ARB_texture_env_combine, _dot3 and _crossbar: GL_COMBINE on
+			 * any of the four units, drawn through shaders generated for the
+			 * texture state (drawext.c, mglv3d_ExtEmit). */
+			return (const GLubyte*)"GL_MGL_ARB_multitexture GL_EXT_compiled_vertex_array GL_MGL_packed_pixels GL_EXT_color_table GL_EXT_paletted_texture GL_EXT_shared_texture_palette GL_ARB_vertex_buffer_object GL_EXT_framebuffer_object GL_EXT_texture_env_add GL_SGIS_texture_edge_clamp GL_EXT_texture_edge_clamp GL_EXT_bgra GL_EXT_rescale_normal GL_SGIS_texture_lod GL_EXT_separate_specular_color GL_ARB_texture_border_clamp GL_EXT_texture_filter_anisotropic GL_ARB_texture_env_combine GL_ARB_texture_env_dot3 GL_ARB_texture_env_crossbar";
 
 		/*
 		 * GL says an unrecognised name is GL_INVALID_ENUM and the return is 0.
@@ -1029,7 +1049,9 @@ void GLGetPointerv(GLcontext context, GLenum pname, GLvoid **params)
 			if (vbo_SlotOffset(context, 1, params)) return;
 			break;
 		case GL_TEXTURE_COORD_ARRAY_POINTER:
-			if (vbo_SlotOffset(context, (context->ClientActiveTexture == 1) ? 3 : 2, params)) return;
+			/* Units 2 and 3 have no buffer-object slot. */
+			if (context->ClientActiveTexture < MAX_TEXUNIT &&
+			    vbo_SlotOffset(context, (context->ClientActiveTexture == 1) ? 3 : 2, params)) return;
 			break;
 		case GL_NORMAL_ARRAY_POINTER:
 			if (vbo_SlotOffset(context, 4, params)) return;
@@ -1052,6 +1074,11 @@ void GLGetPointerv(GLcontext context, GLenum pname, GLvoid **params)
 		/* Unit 1 has no placeholder: MGLInitContext never writes it, so the
 		 * zeroed allocation already gives it GL's NULL. */
 		case GL_TEXTURE_COORD_ARRAY_POINTER:
+			if (context->ClientActiveTexture >= MAX_TEXUNIT)
+			{
+				*params = (GLvoid *)context->TexCoordPointer23[context->ClientActiveTexture - MAX_TEXUNIT];
+				return;
+			}
 			*params = (context->ClientActiveTexture == 1)
 			          ? (GLvoid *)context->ArrayPointer.texcoords1
 			          : mgl_ArrayPtr(context->ArrayPointer.texcoords,

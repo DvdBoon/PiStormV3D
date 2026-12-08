@@ -549,6 +549,150 @@ int v3d_assemble_builtin_shaders(V3DDevice* device);
 void v3d_free_builtin_shaders(V3DDevice* device);
 
 /*
+ * RUN-TIME GENERATED SHADERS: the extended texture path (drawext.c).
+ *
+ * A draw the variants above cannot express -- a texture unit above 1, or
+ * GL_COMBINE (GL_ARB_texture_env_combine, _dot3, _crossbar) on any unit --
+ * gets a vertex and fragment shader written for its texture state: per enabled
+ * unit one TMU lookup and its combine arithmetic, then the fog, alpha-test and
+ * TLB pieces the hand-written fragment shaders use. The text goes through the
+ * same assembler and validator as the built-in shaders. draw.c caches the code
+ * per context, keyed on V3DGenKey, so a key is assembled once.
+ *
+ * EVERY UNIT IS A COMBINER. draw.c turns GL_MODULATE, GL_REPLACE, GL_DECAL,
+ * GL_BLEND and GL_ADD into the combine functions and sources that give GL
+ * 1.3's table 3.22 for the texture's base format, so the generator knows one
+ * kind of unit. A unit that is off (disabled, or no complete texture) has
+ * env OFF and every other field zero: no lookup, no varying, no arithmetic.
+ *
+ * THE KEY IS COMPARED AS BYTES, so draw.c zeroes it first and leaves every
+ * field a unit does not use at zero (the arguments past the function's count,
+ * the alpha half of a DOT3_RGBA unit).
+ */
+#define V3D_GEN_UNITS 4
+
+enum { V3D_GEN_ENV_OFF = 0, V3D_GEN_ENV_COMBINE };
+/* The texture target: 2D (two coordinates, TMUT then TMUS). Stage C adds the
+ * cube map (three, TMUR, TMUT, then TMUSCM) -- the lookup is the only code
+ * that differs, and its TMU writes count against the FIFO (see the batches). */
+enum { V3D_GEN_TARGET_2D = 0 };
+enum {
+    V3D_GEN_COMB_REPLACE = 0,
+    V3D_GEN_COMB_MODULATE,
+    V3D_GEN_COMB_ADD,
+    V3D_GEN_COMB_ADD_SIGNED,
+    V3D_GEN_COMB_INTERPOLATE,
+    V3D_GEN_COMB_SUBTRACT,
+    V3D_GEN_COMB_DOT3_RGB,   /* RGB function only */
+    V3D_GEN_COMB_DOT3_RGBA   /* RGB function only; the alpha half is then unused */
+};
+/* Sources. TEXTURE is the unit's own texel; TEXTURE0 + n unit n's
+ * (GL_ARB_texture_env_crossbar), which GL leaves undefined when unit n is off
+ * -- the generator then reads the unit's own. */
+enum {
+    V3D_GEN_SRC_TEXTURE = 0,
+    V3D_GEN_SRC_CONSTANT,
+    V3D_GEN_SRC_PRIMARY,
+    V3D_GEN_SRC_PREVIOUS,
+    V3D_GEN_SRC_TEXTURE0
+};
+enum {
+    V3D_GEN_OP_COLOR = 0,
+    V3D_GEN_OP_ONE_MINUS_COLOR,
+    V3D_GEN_OP_ALPHA,
+    V3D_GEN_OP_ONE_MINUS_ALPHA
+};
+/* Where the primary colour comes from: four uniform words (an unlit GL_FLAT
+ * draw: backend.fixed_color, as the flat textured shaders take it), or four
+ * varyings after the texture coordinates (smooth, or lit). */
+enum { V3D_GEN_COLOUR_UNIFORM = 0, V3D_GEN_COLOUR_VARYING };
+
+typedef struct V3DGenUnit {
+    v3d_u8 env;          /* V3D_GEN_ENV_* */
+    v3d_u8 target;       /* V3D_GEN_TARGET_* */
+    v3d_u8 alpha_base;   /* the texture is GL_ALPHA (stored 1,1,1,A): its RGB reads 0 in a combine */
+    v3d_u8 comb_rgb;     /* V3D_GEN_COMB_* */
+    v3d_u8 comb_alpha;   /* V3D_GEN_COMB_REPLACE..SUBTRACT */
+    v3d_u8 scale_rgb;    /* 1, 2 or 4 */
+    v3d_u8 scale_alpha;
+    v3d_u8 src_rgb[3];   /* V3D_GEN_SRC_* */
+    v3d_u8 op_rgb[3];    /* V3D_GEN_OP_* */
+    v3d_u8 src_alpha[3];
+    v3d_u8 op_alpha[3];  /* V3D_GEN_OP_ALPHA or _ONE_MINUS_ALPHA */
+    v3d_u8 pad;
+} V3DGenUnit;
+
+typedef struct V3DGenKey {
+    V3DGenUnit unit[V3D_GEN_UNITS];
+    v3d_u8 colour;       /* V3D_GEN_COLOUR_* */
+    v3d_u8 fog;          /* 1: GL_FOG, the eleven words the fog shaders read */
+    v3d_u8 alpha_func;   /* 0: no alpha test; else V3D_ALPHAFUNC_* + 1 (never ALWAYS) */
+    v3d_u8 lit;          /* 0 unlit; 1 the one-light shader; 2, 4, 8 the multi-light tiers */
+    v3d_u8 real_w;       /* unlit only: a four-component position (the real-w shaders' input) */
+    v3d_u8 pad[3];
+} V3DGenKey;
+
+/*
+ * THE FRAGMENT UNIFORM STREAM is the generator's to decide, so it describes
+ * it: fu[] lists, in read order, what each word is. draw.c writes the words
+ * in that order. The vertex stream is the built-in shaders': v3d_my_uniforms,
+ * then for a lit draw the one-light or multi-light tail of the same tier.
+ */
+#define V3D_GEN_U_TMU_P0     0x00   /* + unit: TMU config parameter 0 */
+#define V3D_GEN_U_TMU_P1     0x08   /* + unit: TMU config parameter 1 */
+#define V3D_GEN_U_COLOUR     0x10   /* + channel: the flat primary colour */
+#define V3D_GEN_U_ENVCOLOUR  0x20   /* + unit * 4 + channel: GL_TEXTURE_ENV_COLOR */
+#define V3D_GEN_U_FOG        0x30   /* + word: eye U0..U2, A B C D M, fog r g b */
+#define V3D_GEN_U_ALPHAREF   0x40
+#define V3D_GEN_U_TLBCFG     0x41   /* the passthrough depth write's config word */
+#define V3D_GEN_MAX_UNIFORMS 64
+
+typedef struct V3DGenProgram {
+    int    frag_count;     /* instructions, at code[0] */
+    int    vert_count;     /* instructions, at code[frag_count] */
+    int    coord_count;    /* instructions, after the vertex shader: the built-in
+                            * coordinate shader for the position record (real w or not),
+                            * so a program needs nothing from the shader pool */
+    v3d_u8 nvary;          /* varyings the fragment shader reads: 2 a unit on, then the colour */
+    v3d_u8 colour_vary;    /* index of the first colour varying, or 0xFF */
+    v3d_u8 in_words;       /* vertex shader input words: position, texcoords, colour or normal */
+    v3d_u8 out_words;      /* vertex shader output words: 4 + the varyings */
+    v3d_u8 zwrite;         /* the fragment shader carries the tlbu depth write */
+    v3d_u8 nfu;            /* entries in fu[] */
+    v3d_u8 fu[V3D_GEN_MAX_UNIFORMS];
+} V3DGenProgram;
+
+/*
+ * Writes and assembles the program for `key` into code[] (capacity
+ * instructions): the fragment, vertex and coordinate shaders. Returns TRUE
+ * (1) on success; FALSE (0) for a key it cannot express or a shader the
+ * assembler or validator refuses (logged with D()), which the same key will
+ * meet again; -1 when its working memory could not be had, which may pass --
+ * the caller may try the key again later. Uses the assembler's statics: the
+ * caller holds the shader lock (draw.c, d_ShaderLock).
+ */
+int v3d_gen_program(V3DDevice* device, const V3DGenKey* key, V3DGenProgram* out,
+                    v3d_qpu_instruction* code, int capacity);
+
+/*
+ * GL 1.1's environments as combiners: fills `u` (env COMBINE, scales 1) with
+ * the functions and sources that give GL 1.3 table 3.22 for a texture of base
+ * format `base` (V3DTexture.no_alpha, V3D_TEXBASE_*). The texture's stored
+ * texels are what that table's columns read -- (1,1,1,A) for ALPHA, A = 1 for
+ * RGB and LUMINANCE -- except where a column takes the fragment's value
+ * instead, which is chosen here. DECAL is GL's for RGB and RGBA (undefined
+ * for the rest).
+ */
+enum {
+    V3D_GEN_CLASSIC_MODULATE = 0,
+    V3D_GEN_CLASSIC_REPLACE,
+    V3D_GEN_CLASSIC_DECAL,
+    V3D_GEN_CLASSIC_BLEND,
+    V3D_GEN_CLASSIC_ADD
+};
+void v3d_gen_classic(V3DGenUnit* u, int mode, int base);
+
+/*
  * TEST-ONLY, AND NOT IN THE DRIVER. Everything below exists for
  * shader_assembler_test and is compiled only when MGLV3D_ASSEMBLE_REPORT is
  * defined -- the demo build script's --assembler-report option compiles
@@ -589,6 +733,11 @@ extern int         v3d_assemble_failed_index[V3D_ASSEMBLE_MAX_FAILURES];
 int v3d_assemble_shader(V3DDevice* device, const char* name,
                         const char** assemblyLines, int numAssemblyLines,
                         V3DAssembledShader* out);
+
+/* Called by v3d_gen_program with each generated shader's text before it is
+ * assembled (stage "fragment" or "vertex"), when set: the host checks
+ * simulate the generated arithmetic from it. */
+extern void (*v3d_gen_dump)(const char* stage, const char** lines, int n);
 
 #endif /* MGLV3D_ASSEMBLE_REPORT */
 

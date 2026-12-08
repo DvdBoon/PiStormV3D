@@ -13492,3 +13492,830 @@ static int v3d_assemble_all(V3DDevice* device)
     return TRUE;
 }
 
+
+/*
+ * ---------------------------------------------------------------------------
+ * RUN-TIME GENERATED SHADERS (v3d_gen_program, v3d_shader_assembler.h)
+ * ---------------------------------------------------------------------------
+ *
+ * The text of one program is written into an arena as a line list and goes
+ * through v3d_assemble_into, as the built-in shaders and the multi-light
+ * splice do. Nothing new in the assembler: every instruction shape below is
+ * one a hand-written shader in this file already ships.
+ *
+ * FRAGMENT SHADER, in order:
+ *   1. the lookups, every enabled unit's s,t from its two varyings and its two
+ *      TMU config words (wrtmuc), in BATCHES: a 2D lookup writes two TMU
+ *      registers and returns two words, and with four threads each thread
+ *      has a quarter of the 16-entry TMU FIFOs, so a batch is at most two
+ *      lookups (Mesa: ntq_tmu_fifo_overflow, 16 / threads). The multitexture
+ *      shaders' two lookups are exactly one batch. A batch ends in a thread
+ *      switch -- the doubled last-thrsw pair on the last batch, a single
+ *      thrsw before -- and its results are read in issue order (ldtmu);
+ *   2. the primary colour: four varyings (smooth or lit) or four uniforms
+ *      (flat), into rf12-rf15;
+ *   3. each enabled unit's combine, per channel, from the previous unit's
+ *      result (the primary colour for the first) into the other of two
+ *      register quads, rf16-19 and rf24-27; GL_TEXTURE_ENV_COLOR in rf20-23
+ *      when an argument reads it. Every value lives in the register file:
+ *      nothing in an accumulator crosses a thread switch, the last one being
+ *      before any of this;
+ *   4. GL_FOG: the textured fog shaders' block, its scratch moved to rf28-30;
+ *   5. the alpha test: the threshold, the compare and setmsf of the family's
+ *      shaders, and the passthrough depth write (tlbu);
+ *   6. the TLB write and the program-end thread switch.
+ * Registers: rf0 W and rf2 Z (the payload, read by the varyings and the fog),
+ * rf1 the fog's eye distance, rf3 a lookup's s, rf4-rf11 the four units'
+ * texels (two f16 pairs each, r,g then b,a -- the textured shaders' order),
+ * accumulators r0-r3 for one channel's arithmetic.
+ *
+ * VERTEX SHADER: unlit, the multitexture shader's matrix core after reading
+ * position, every unit's s,t and the colour, all written out before the
+ * core (every input is read before any output is written: the segments are
+ * shared). Lit, VERTEX_LIT_TEXTURED -- or its multi-light splice -- with its
+ * one s,t pair turned into one per unit, read into rf21-rf28 and written out
+ * at once, the normal's inputs and the colour's outputs moved up to make
+ * room. Lighting, matrices and the uniform tail are the built-in shaders'.
+ */
+#include "../include/v3d_context.h"   /* V3D_ALPHAFUNC_* */
+
+#define V3D_GEN_ARENA 24576
+
+#ifdef MGLV3D_ASSEMBLE_REPORT
+void (*v3d_gen_dump)(const char* stage, const char** lines, int n);
+#endif
+
+#define GEN_RF_S     3   /* a lookup's s */
+#define GEN_RF_TEX   4   /* unit u's texel: rf(4 + 2u) r,g and rf(5 + 2u) b,a */
+#define GEN_RF_PRIM 12   /* the primary colour, r g b a */
+#define GEN_RF_P0   16   /* the two result quads */
+#define GEN_RF_P1   24
+#define GEN_RF_K    20   /* GL_TEXTURE_ENV_COLOR of the unit being combined */
+
+/* Byte fields and three ints: the same layout under any packing (draw.c
+ * checks the same sizes). */
+typedef char v3d_gen_layout_check[(sizeof(V3DGenKey) == 88 && sizeof(V3DGenProgram) == 82) ? 1 : -1];
+
+typedef struct
+{
+    const char**   lines;
+    int            n;
+    char*          arena;
+    int            used;
+    int            fail;
+    V3DGenProgram* prog;
+} v3d_gen;
+
+static void gen_line(v3d_gen* g, const char* s)
+{
+    if (g->n >= V3D_SHADER_MAX_INSTRUCTIONS)
+    {
+        g->fail = 1;
+        return;
+    }
+    g->lines[g->n++] = s;
+}
+
+/* A line from a format with %d (an int) and %s only: the library has no
+ * sprintf. In the arena; a harmless nop and g->fail when it is full. */
+static const char* gen_fmt(v3d_gen* g, const char* fmt, ...)
+{
+    va_list ap;
+    char*   start = g->arena + g->used;
+    char*   p = start;
+    char*   end = g->arena + V3D_GEN_ARENA - 1;
+
+    if (g->fail)
+        return "nop ; nop";
+    va_start(ap, fmt);
+    for (; *fmt; fmt++)
+    {
+        if (fmt[0] == '%' && fmt[1] == 'd')
+        {
+            char digits[12];
+            int  v = va_arg(ap, int), nd = 0;
+
+            if (v < 0)
+            {
+                if (p < end) *p++ = '-';
+                v = -v;
+            }
+            do { digits[nd++] = (char)('0' + v % 10); v /= 10; } while (v != 0 && nd < 11);
+            while (nd > 0)
+            {
+                if (p < end) *p++ = digits[--nd];
+                else nd--;
+            }
+            fmt++;
+        }
+        else if (fmt[0] == '%' && fmt[1] == 's')
+        {
+            const char* s = va_arg(ap, const char*);
+
+            while (*s)
+            {
+                if (p < end) *p++ = *s;
+                s++;
+            }
+            fmt++;
+        }
+        else if (p < end)
+            *p++ = *fmt;
+    }
+    va_end(ap);
+    if (p >= end)
+    {
+        g->fail = 1;
+        return "nop ; nop";
+    }
+    *p++ = 0;
+    g->used = (int)(p - g->arena);
+    return start;
+}
+
+/* The next fragment uniform word is `what` (V3D_GEN_U_*). */
+static void gen_uniform(v3d_gen* g, int what)
+{
+    if (g->prog->nfu >= V3D_GEN_MAX_UNIFORMS)
+    {
+        g->fail = 1;
+        return;
+    }
+    g->prog->fu[g->prog->nfu++] = (v3d_u8)what;
+}
+
+static int gen_nargs(int func)
+{
+    switch (func)
+    {
+        case V3D_GEN_COMB_REPLACE:     return 1;
+        case V3D_GEN_COMB_INTERPOLATE: return 3;
+        default:                       return 2;
+    }
+}
+
+/*
+ * Argument i of unit u's RGB (part 0) or alpha (part 1) function, for channel
+ * ch: a register operand (a texel half with its unpack, a colour register),
+ * or `acc` after an instruction that leaves it there -- ONE_MINUS operands,
+ * and an ALPHA texture's colour, which GL 1.3 (table 3.21) makes 0 in a
+ * combine while the texture holds 1.
+ */
+static const char* gen_arg(v3d_gen* g, const V3DGenKey* k, int u, int part, int i, int ch,
+                           int prev, const char* acc)
+{
+    const V3DGenUnit* U = &k->unit[u];
+    int src  = part ? U->src_alpha[i] : U->src_rgb[i];
+    int op   = part ? U->op_alpha[i]  : U->op_rgb[i];
+    int comp = (part || op == V3D_GEN_OP_ALPHA || op == V3D_GEN_OP_ONE_MINUS_ALPHA) ? 3 : ch;
+    int inv  = (op == V3D_GEN_OP_ONE_MINUS_COLOR || op == V3D_GEN_OP_ONE_MINUS_ALPHA);
+    const char* v;
+
+    if (src == V3D_GEN_SRC_TEXTURE || src >= V3D_GEN_SRC_TEXTURE0)
+    {
+        int t = (src == V3D_GEN_SRC_TEXTURE) ? u : src - V3D_GEN_SRC_TEXTURE0;
+
+        if (t >= V3D_GEN_UNITS || k->unit[t].env == V3D_GEN_ENV_OFF)
+            t = u;
+        if (comp < 3 && k->unit[t].alpha_base)
+        {
+            gen_line(g, gen_fmt(g, inv ? "or %s, 0x3f800000, 0x3f800000 ; nop" : "or %s, 0, 0 ; nop", acc));
+            return acc;
+        }
+        v = gen_fmt(g, "rf%d.%s", GEN_RF_TEX + 2 * t + (comp >> 1), (comp & 1) ? "h" : "l");
+    }
+    else if (src == V3D_GEN_SRC_CONSTANT)
+        v = gen_fmt(g, "rf%d", GEN_RF_K + comp);
+    else if (src == V3D_GEN_SRC_PRIMARY)
+        v = gen_fmt(g, "rf%d", GEN_RF_PRIM + comp);
+    else
+        v = gen_fmt(g, "rf%d", prev + comp);
+
+    if (!inv)
+        return v;
+    gen_line(g, gen_fmt(g, "fsub %s, 0x3f800000, %s ; nop", acc, v));
+    return acc;
+}
+
+/*
+ * One function on one channel -- part 0 the RGB function on channel ch (0-2),
+ * part 1 the alpha function -- written to rf(dst): scaled and clamped to
+ * [0,1], which GL 1.3 does after every unit. REPLACE, MODULATE and
+ * INTERPOLATE of [0,1] values stay in [0,1], so at scale 1 they write their
+ * register directly.
+ */
+static void gen_combine(v3d_gen* g, const V3DGenKey* k, int u, int part, int ch, int prev, int dst)
+{
+    const V3DGenUnit* U = &k->unit[u];
+    int func  = part ? U->comb_alpha  : U->comb_rgb;
+    int scale = part ? U->scale_alpha : U->scale_rgb;
+    int clamp = (scale != 1 || func == V3D_GEN_COMB_ADD || func == V3D_GEN_COMB_ADD_SIGNED ||
+                 func == V3D_GEN_COMB_SUBTRACT);
+    const char* out = clamp ? "r0" : gen_fmt(g, "rf%d", dst);
+    const char *a0, *a1, *a2;
+
+    a0 = gen_arg(g, k, u, part, 0, ch, prev, "r1");
+    switch (func)
+    {
+        case V3D_GEN_COMB_REPLACE:
+            gen_line(g, gen_fmt(g, "nop ; fmov %s, %s", out, a0));
+            break;
+        case V3D_GEN_COMB_MODULATE:
+            a1 = gen_arg(g, k, u, part, 1, ch, prev, "r2");
+            gen_line(g, gen_fmt(g, "nop ; fmul %s, %s, %s", out, a0, a1));
+            break;
+        case V3D_GEN_COMB_ADD:
+            a1 = gen_arg(g, k, u, part, 1, ch, prev, "r2");
+            gen_line(g, gen_fmt(g, "fadd %s, %s, %s ; nop", out, a0, a1));
+            break;
+        case V3D_GEN_COMB_ADD_SIGNED:
+            a1 = gen_arg(g, k, u, part, 1, ch, prev, "r2");
+            gen_line(g, gen_fmt(g, "fadd r0, %s, %s ; nop", a0, a1));
+            gen_line(g, gen_fmt(g, "fsub %s, r0, 0x3f000000 ; nop", out));
+            break;
+        case V3D_GEN_COMB_SUBTRACT:
+            a1 = gen_arg(g, k, u, part, 1, ch, prev, "r2");
+            gen_line(g, gen_fmt(g, "fsub %s, %s, %s ; nop", out, a0, a1));
+            break;
+        case V3D_GEN_COMB_INTERPOLATE:
+            /* a0 * a2 + a1 * (1 - a2) = a1 + a2 * (a0 - a1) */
+            a1 = gen_arg(g, k, u, part, 1, ch, prev, "r2");
+            a2 = gen_arg(g, k, u, part, 2, ch, prev, "r3");
+            gen_line(g, gen_fmt(g, "fsub r0, %s, %s ; nop", a0, a1));
+            gen_line(g, gen_fmt(g, "nop ; fmul r0, r0, %s", a2));
+            gen_line(g, gen_fmt(g, "fadd %s, r0, %s ; nop", out, a1));
+            break;
+        default:
+            g->fail = 1;
+            return;
+    }
+    if (!clamp)
+        return;
+    if (scale == 2)
+        gen_line(g, "nop ; fmul r0, r0, 0x40000000");
+    else if (scale == 4)
+        gen_line(g, "nop ; fmul r0, r0, 0x40800000");
+    gen_line(g, "fmax r0, r0, 0 ; nop");
+    gen_line(g, gen_fmt(g, "fmin rf%d, r0, 0x3f800000 ; nop", dst));
+}
+
+/* DOT3_RGB(A): 4 * sum((a0 - 0.5)(a1 - 0.5)) over r, g, b, into every
+ * channel of the result (alpha too for DOT3_RGBA), scaled and clamped. */
+static void gen_dot3(v3d_gen* g, const V3DGenKey* k, int u, int prev, int dst)
+{
+    const V3DGenUnit* U = &k->unit[u];
+    int ch;
+
+    for (ch = 0; ch < 3; ch++)
+    {
+        const char* a0 = gen_arg(g, k, u, 0, 0, ch, prev, "r1");
+        const char* a1;
+
+        gen_line(g, gen_fmt(g, "fsub r1, %s, 0x3f000000 ; nop", a0));
+        a1 = gen_arg(g, k, u, 0, 1, ch, prev, "r2");
+        gen_line(g, gen_fmt(g, "fsub r2, %s, 0x3f000000 ; nop", a1));
+        if (ch == 0)
+            gen_line(g, "nop ; fmul r0, r1, r2");
+        else
+        {
+            gen_line(g, "nop ; fmul r3, r1, r2");
+            gen_line(g, "fadd r0, r0, r3 ; nop");
+        }
+    }
+    gen_line(g, "nop ; fmul r0, r0, 0x40800000");
+    if (U->scale_rgb == 2)
+        gen_line(g, "nop ; fmul r0, r0, 0x40000000");
+    else if (U->scale_rgb == 4)
+        gen_line(g, "nop ; fmul r0, r0, 0x40800000");
+    gen_line(g, "fmax r0, r0, 0 ; nop");
+    gen_line(g, "fmin r0, r0, 0x3f800000 ; nop");
+    for (ch = 0; ch < ((U->comb_rgb == V3D_GEN_COMB_DOT3_RGBA) ? 4 : 3); ch++)
+        gen_line(g, gen_fmt(g, "or rf%d, r0, r0 ; nop", dst + ch));
+}
+
+/* Unit u's combine: GL_TEXTURE_ENV_COLOR first when an argument reads it,
+ * then the RGB function and the alpha function. */
+static void gen_unit(v3d_gen* g, const V3DGenKey* k, int u, int prev, int dst)
+{
+    const V3DGenUnit* U = &k->unit[u];
+    int dot3 = (U->comb_rgb == V3D_GEN_COMB_DOT3_RGB || U->comb_rgb == V3D_GEN_COMB_DOT3_RGBA);
+    int needk = 0, i, c;
+
+    for (i = 0; i < (dot3 ? 2 : gen_nargs(U->comb_rgb)); i++)
+        if (U->src_rgb[i] == V3D_GEN_SRC_CONSTANT)
+            needk = 1;
+    if (U->comb_rgb != V3D_GEN_COMB_DOT3_RGBA)
+        for (i = 0; i < gen_nargs(U->comb_alpha); i++)
+            if (U->src_alpha[i] == V3D_GEN_SRC_CONSTANT)
+                needk = 1;
+    if (needk)
+        for (c = 0; c < 4; c++)
+        {
+            gen_line(g, gen_fmt(g, "nop ; nop ; ldunifrf.rf%d", GEN_RF_K + c));
+            gen_uniform(g, V3D_GEN_U_ENVCOLOUR + u * 4 + c);
+        }
+
+    if (dot3)
+        gen_dot3(g, k, u, prev, dst);
+    else
+        for (c = 0; c < 3; c++)
+            gen_combine(g, k, u, 0, c, prev, dst + c);
+    if (U->comb_rgb != V3D_GEN_COMB_DOT3_RGBA)
+        gen_combine(g, k, u, 1, 3, prev, dst + 3);
+}
+
+/* GL_FOG on the colour in rf(c)..rf(c+2): g_fragment_shader_textured_fog_
+ * assembly's block, its scratch on rf28-rf30 (see that shader for the
+ * eleven words and the formula). */
+static void gen_fog(v3d_gen* g, int c)
+{
+    int ch;
+
+    gen_line(g, "nop ; nop ; ldunif");                 gen_uniform(g, V3D_GEN_U_FOG + 0);
+    gen_line(g, "nop ; fmul rf1, rf0, r5 ; ldunif");   gen_uniform(g, V3D_GEN_U_FOG + 1);
+    gen_line(g, "nop ; fmul r0, rf2, r5 ; ldunif");    gen_uniform(g, V3D_GEN_U_FOG + 2);
+    gen_line(g, "fadd rf1, rf1, r0 ; nop");
+    gen_line(g, "fadd rf1, rf1, r5 ; nop");
+    gen_line(g, "fsub r0, r0, r0 ; nop");
+    gen_line(g, "fsub r0, r0, rf1 ; nop");
+    gen_line(g, "fmax rf1, rf1, r0 ; nop");
+    gen_line(g, "nop ; nop ; ldunifrf.rf28");          gen_uniform(g, V3D_GEN_U_FOG + 3);
+    gen_line(g, "nop ; nop ; ldunifrf.rf29");          gen_uniform(g, V3D_GEN_U_FOG + 4);
+    gen_line(g, "nop ; fmul rf29, rf29, rf1");
+    gen_line(g, "fadd rf28, rf28, rf29 ; nop ; ldunifrf.rf29"); gen_uniform(g, V3D_GEN_U_FOG + 5);
+    gen_line(g, "nop ; fmul rf29, rf29, rf1 ; ldunifrf.rf30");  gen_uniform(g, V3D_GEN_U_FOG + 6);
+    gen_line(g, "nop ; fmul rf30, rf30, rf1");
+    gen_line(g, "nop ; fmul rf30, rf30, rf1");
+    gen_line(g, "fadd rf29, rf29, rf30 ; nop");
+    gen_line(g, "or exp, rf29, rf29 ; nop");
+    gen_line(g, "nop ; nop");
+    gen_line(g, "nop ; nop ; ldunifrf.rf29");          gen_uniform(g, V3D_GEN_U_FOG + 7);
+    gen_line(g, "nop ; fmul rf28, rf28, rf29");
+    gen_line(g, "fsub rf30, 0x3f800000, rf29 ; nop");
+    gen_line(g, "nop ; fmul rf30, rf30, r4");
+    gen_line(g, "fadd rf28, rf28, rf30 ; nop");
+    gen_line(g, "fmax rf28, rf28, 0 ; nop");
+    gen_line(g, "or rf29, 0x3f800000, 0x3f800000 ; nop");
+    gen_line(g, "fmin rf28, rf28, rf29 ; nop ; ldunifrf.rf29"); gen_uniform(g, V3D_GEN_U_FOG + 8);
+    for (ch = 0; ch < 3; ch++)
+    {
+        gen_line(g, gen_fmt(g, "fsub rf%d, rf%d, rf29 ; nop", c + ch, c + ch));
+        gen_line(g, gen_fmt(g, "nop ; fmul rf%d, rf%d, rf28", c + ch, c + ch));
+        if (ch < 2)
+        {
+            gen_line(g, gen_fmt(g, "fadd rf%d, rf%d, rf29 ; nop ; ldunifrf.rf29", c + ch, c + ch));
+            gen_uniform(g, V3D_GEN_U_FOG + 9 + ch);
+        }
+        else
+            gen_line(g, gen_fmt(g, "fadd rf%d, rf%d, rf29 ; nop", c + ch, c + ch));
+    }
+}
+
+static void gen_fragment(v3d_gen* g, const V3DGenKey* k)
+{
+    int units[V3D_GEN_UNITS];
+    int nu = 0, i, j, u, c, prev, dst, a;
+
+    for (u = 0; u < V3D_GEN_UNITS; u++)
+        if (k->unit[u].env != V3D_GEN_ENV_OFF)
+            units[nu++] = u;
+    if (nu == 0)
+    {
+        g->fail = 1;
+        return;
+    }
+
+    /* 1. The lookups, two to a batch. */
+    i = 0;
+    while (i < nu)
+    {
+        int start = i, words = 0;
+
+        while (i < nu && words + 2 <= 4)
+        {
+            words += 2;
+            i++;
+        }
+        for (j = start; j < i; j++)
+        {
+            u = units[j];
+            gen_line(g, "nop ; nop ; ldvary.r0 ; wrtmuc");
+            gen_uniform(g, V3D_GEN_U_TMU_P0 + u);
+            gen_line(g, "nop ; fmul r1, r0, rf0 ; wrtmuc");
+            gen_uniform(g, V3D_GEN_U_TMU_P1 + u);
+            gen_line(g, "fadd rf3, r1, r5 ; nop ; ldvary.r0");
+            gen_line(g, "nop ; fmul r1, r0, rf0");
+            gen_line(g, "fadd tmut, r1, r5 ; nop");
+            gen_line(g, "nop ; nop");
+            if (j == i - 1)
+            {
+                /* The batch's last lookup carries the thread switch: the
+                 * last-thrsw pair on the last batch, one thrsw before. Its
+                 * trigger is in the second delay slot either way. */
+                gen_line(g, "nop ; nop ; thrsw");
+                gen_line(g, (i == nu) ? "nop ; nop ; thrsw" : "nop ; nop");
+            }
+            gen_line(g, "or tmus, rf3, rf3 ; nop");
+        }
+        for (j = start; j < i; j++)
+        {
+            u = units[j];
+            gen_line(g, gen_fmt(g, "nop ; nop ; ldtmu.rf%d", GEN_RF_TEX + 2 * u));
+            gen_line(g, gen_fmt(g, "nop ; nop ; ldtmu.rf%d", GEN_RF_TEX + 2 * u + 1));
+        }
+    }
+
+    /* 2. The primary colour. */
+    if (k->lit || k->colour == V3D_GEN_COLOUR_VARYING)
+        for (c = 0; c < 4; c++)
+        {
+            gen_line(g, "nop ; nop ; ldvary.r0");
+            gen_line(g, "nop ; fmul r1, r0, rf0");
+            gen_line(g, gen_fmt(g, "fadd rf%d, r1, r5 ; nop", GEN_RF_PRIM + c));
+        }
+    else
+        for (c = 0; c < 4; c++)
+        {
+            gen_line(g, gen_fmt(g, "nop ; nop ; ldunifrf.rf%d", GEN_RF_PRIM + c));
+            gen_uniform(g, V3D_GEN_U_COLOUR + c);
+        }
+
+    /* 3. The units, each from the one before (unit 0's previous is the
+     * primary colour, GL 1.3 3.8.13). */
+    prev = GEN_RF_PRIM;
+    dst  = GEN_RF_P0;
+    for (j = 0; j < nu; j++)
+    {
+        gen_unit(g, k, units[j], prev, dst);
+        prev = dst;
+        dst  = (dst == GEN_RF_P0) ? GEN_RF_P1 : GEN_RF_P0;
+    }
+
+    /* 4. Fog. */
+    if (k->fog)
+        gen_fog(g, prev);
+
+    /* 5. The alpha test (the families' compare and discard, on the final
+     * alpha), and the passthrough depth write that goes with every discard. */
+    a = prev + 3;
+    if (k->alpha_func)
+    {
+        gen_line(g, "nop ; nop ; ldunifrf.rf28");
+        gen_uniform(g, V3D_GEN_U_ALPHAREF);
+        switch (k->alpha_func - 1)
+        {
+            case V3D_ALPHAFUNC_NEVER:
+                gen_line(g, "setmsf -, 0 ; nop");
+                break;
+            case V3D_ALPHAFUNC_LESS:
+                gen_line(g, gen_fmt(g, "fcmp.pushc -, rf28, rf%d ; nop", a));
+                gen_line(g, "setmsf.ifa -, 0 ; nop");
+                break;
+            case V3D_ALPHAFUNC_EQUAL:
+                gen_line(g, gen_fmt(g, "fcmp.pushz -, rf28, rf%d ; nop", a));
+                gen_line(g, "setmsf.ifna -, 0 ; nop");
+                break;
+            case V3D_ALPHAFUNC_LEQUAL:
+                gen_line(g, gen_fmt(g, "fcmp.pushc -, rf%d, rf28 ; nop", a));
+                gen_line(g, "setmsf.ifna -, 0 ; nop");
+                break;
+            case V3D_ALPHAFUNC_GREATER:
+                gen_line(g, gen_fmt(g, "fcmp.pushc -, rf%d, rf28 ; nop", a));
+                gen_line(g, "setmsf.ifa -, 0 ; nop");
+                break;
+            case V3D_ALPHAFUNC_NOTEQUAL:
+                gen_line(g, gen_fmt(g, "fcmp.pushz -, rf28, rf%d ; nop", a));
+                gen_line(g, "setmsf.ifa -, 0 ; nop");
+                break;
+            case V3D_ALPHAFUNC_GEQUAL:
+                gen_line(g, gen_fmt(g, "fcmp.pushc -, rf28, rf%d ; nop", a));
+                gen_line(g, "setmsf.ifna -, 0 ; nop");
+                break;
+            default:
+                g->fail = 1;
+                return;
+        }
+        gen_line(g, gen_fmt(g, "or tlbu, rf%d, rf%d ; nop", a, a));
+        gen_uniform(g, V3D_GEN_U_TLBCFG);
+        g->prog->zwrite = 1;
+    }
+
+    /* 6. Out. */
+    gen_line(g, gen_fmt(g, "vfpack tlb, rf%d, rf%d ; nop ; thrsw", prev, prev + 1));
+    gen_line(g, gen_fmt(g, "vfpack tlb, rf%d, rf%d ; nop", prev + 2, prev + 3));
+    gen_line(g, "nop                   ; nop");
+}
+
+/* Unlit: position (and w), every unit's s,t and the colour read, written out,
+ * then the multitexture vertex shader's matrix core. */
+static void gen_vertex_unlit(v3d_gen* g, const V3DGenKey* k, int nunits)
+{
+    const char** mt = g_vertex_shader_multitexture_assembly;
+    int nmt = (int)V3D_ARRAY_SIZE(g_vertex_shader_multitexture_assembly);
+    int pos = k->real_w ? 4 : 3, n2 = 2 * nunits, colour = (k->colour == V3D_GEN_COLOUR_VARYING);
+    int i, from, to;
+
+    for (from = 0; from < nmt && !v3d_same_line(mt[from], "nop ; nop ; ldunif"); from++)
+        ;
+    for (to = from; to < nmt && !v3d_same_line(mt[to], "stvpmv 3, r4 ; nop"); to++)
+        ;
+    if (to >= nmt)
+    {
+        g->fail = 1;
+        return;
+    }
+
+    gen_line(g, k->real_w ? "ldvpmv_in rf3, 3 ; nop" : "or rf3, 0x3f800000, 0x3f800000 ; nop");
+    gen_line(g, "nop ; nop ; ldunifrf.rf10");   /* scale_p */
+    gen_line(g, "nop ; nop ; ldunifrf.rf16");   /* scale_p_y, the core's register for it */
+    gen_line(g, "ldvpmv_in rf0, 0 ; nop");
+    gen_line(g, "ldvpmv_in rf1, 1 ; nop");
+    gen_line(g, "ldvpmv_in rf2, 2 ; nop");
+    for (i = 0; i < n2; i++)
+        gen_line(g, gen_fmt(g, "ldvpmv_in rf%d, %d ; nop", 17 + i, pos + i));
+    if (colour)
+        for (i = 0; i < 4; i++)
+            gen_line(g, gen_fmt(g, "ldvpmv_in rf%d, %d ; nop", 25 + i, pos + n2 + i));
+    for (i = 0; i < n2; i++)
+        gen_line(g, gen_fmt(g, "stvpmv %d, rf%d ; nop", 4 + i, 17 + i));
+    if (colour)
+        for (i = 0; i < 4; i++)
+            gen_line(g, gen_fmt(g, "stvpmv %d, rf%d ; nop", 4 + n2 + i, 25 + i));
+    for (i = from; i <= to; i++)
+        gen_line(g, mt[i]);
+    gen_line(g, "vpmwt -              ; nop");
+    gen_line(g, "nop                  ; nop ; thrsw");
+    gen_line(g, "nop                  ; nop");
+    gen_line(g, "nop                  ; nop");
+}
+
+/* One line of VERTEX_LIT_TEXTURED (or its multi-light epilogue) with one s,t
+ * pair a unit: the pair's reads become n2 reads into rf21.., written out
+ * after the normal's (the last input), and the outputs after s,t move up.
+ * *found counts the eleven lines this rewrites, so a changed base shader
+ * fails here rather than drawing wrong. */
+static void gen_lit_line(v3d_gen* g, const char* s, int n2, int* found)
+{
+    int i;
+
+    if (v3d_same_line(s, "ldvpmv_in rf11,  3 ; nop"))
+    {
+        for (i = 0; i < n2; i++)
+            gen_line(g, gen_fmt(g, "ldvpmv_in rf%d, %d ; nop", 21 + i, 3 + i));
+    }
+    else if (v3d_same_line(s, "ldvpmv_in rf12,  4 ; nop") ||
+             v3d_same_line(s, "stvpmv 4, rf11 ; nop") ||
+             v3d_same_line(s, "stvpmv 5, rf12 ; nop"))
+        ;
+    else if (v3d_same_line(s, "ldvpmv_in rf14,  5 ; nop"))
+        gen_line(g, gen_fmt(g, "ldvpmv_in rf14, %d ; nop", 3 + n2));
+    else if (v3d_same_line(s, "ldvpmv_in rf15,  6 ; nop"))
+        gen_line(g, gen_fmt(g, "ldvpmv_in rf15, %d ; nop", 4 + n2));
+    else if (v3d_same_line(s, "ldvpmv_in rf16,  7 ; nop"))
+    {
+        gen_line(g, gen_fmt(g, "ldvpmv_in rf16, %d ; nop", 5 + n2));
+        for (i = 0; i < n2; i++)
+            gen_line(g, gen_fmt(g, "stvpmv %d, rf%d ; nop", 4 + i, 21 + i));
+    }
+    else if (v3d_same_line(s, "stvpmv 6, rf14 ; nop"))
+        gen_line(g, gen_fmt(g, "stvpmv %d, rf14 ; nop", 4 + n2));
+    else if (v3d_same_line(s, "stvpmv 7, rf15 ; nop"))
+        gen_line(g, gen_fmt(g, "stvpmv %d, rf15 ; nop", 5 + n2));
+    else if (v3d_same_line(s, "stvpmv 8, rf16 ; nop"))
+        gen_line(g, gen_fmt(g, "stvpmv %d, rf16 ; nop", 6 + n2));
+    else if (v3d_same_line(s, "stvpmv 9, rf17 ; nop"))
+        gen_line(g, gen_fmt(g, "stvpmv %d, rf17 ; nop", 7 + n2));
+    else
+    {
+        gen_line(g, s);
+        return;
+    }
+    (*found)++;
+}
+
+/* Lit: VERTEX_LIT_TEXTURED whole (one light), or up to its lighting and then
+ * the multi-light tail, k->lit light blocks and the textured epilogue -- the
+ * splice v3d_assemble_multilight makes -- each line through gen_lit_line. */
+static void gen_vertex_lit(v3d_gen* g, const V3DGenKey* k, int nunits)
+{
+    const char** base = g_vertex_shader_lit_textured_assembly;
+    int nbase = (int)V3D_ARRAY_SIZE(g_vertex_shader_lit_textured_assembly);
+    int n2 = 2 * nunits, stop = nbase, found = 0, i, l;
+
+    if (k->real_w || (k->lit != 1 && k->lit != 2 && k->lit != 4 && k->lit != 8))
+    {
+        g->fail = 1;
+        return;
+    }
+    if (k->lit > 1)
+        for (stop = 0; stop < nbase && !v3d_same_line(base[stop], "fsub rf22, rf3, rf3 ; nop"); stop++)
+            ;
+    if (stop >= nbase && k->lit > 1)
+    {
+        g->fail = 1;
+        return;
+    }
+    for (i = 0; i < stop; i++)
+        gen_lit_line(g, base[i], n2, &found);
+    if (k->lit > 1)
+    {
+        for (i = 0; i < (int)V3D_ARRAY_SIZE(g_lit_n_tail_assembly); i++)
+            gen_line(g, g_lit_n_tail_assembly[i]);
+        for (l = 0; l < k->lit; l++)
+            for (i = 0; i < (int)V3D_ARRAY_SIZE(g_lit_n_light_assembly); i++)
+                gen_line(g, g_lit_n_light_assembly[i]);
+        for (i = 0; i < (int)V3D_ARRAY_SIZE(g_lit_n_textured_epilogue_assembly); i++)
+            gen_lit_line(g, g_lit_n_textured_epilogue_assembly[i], n2, &found);
+    }
+    if (found != 11)
+        g->fail = 1;
+}
+
+int v3d_gen_program(V3DDevice* device, const V3DGenKey* key, V3DGenProgram* out,
+                    v3d_qpu_instruction* code, int capacity)
+{
+    struct ExecBase* const SysBase = device->sysbase;
+    v3d_gen g;
+    int own_scratch = 0, ok = FALSE, nu = 0, u, cap;
+
+    memset(out, 0, sizeof(*out));
+    for (u = 0; u < V3D_GEN_UNITS; u++)
+        if (key->unit[u].env != V3D_GEN_ENV_OFF)
+            nu++;
+    if (nu == 0)
+        return FALSE;
+
+    memset(&g, 0, sizeof(g));
+    g.prog  = out;
+    g.lines = (const char**)AllocVec(V3D_SHADER_MAX_INSTRUCTIONS * sizeof(const char*), MEMF_ANY);
+    g.arena = (char*)AllocVec(V3D_GEN_ARENA, MEMF_ANY);
+    if (unpackedInstructions == NULL)
+    {
+        unpackedInstructions = (struct v3d_qpu_instr*)AllocVec(V3D_SHADER_MAX_INSTRUCTIONS * sizeof(struct v3d_qpu_instr), MEMF_ANY);
+        own_scratch = 1;
+    }
+    if (g.lines == NULL || g.arena == NULL || unpackedInstructions == NULL)
+    {
+        D(("v3d_gen_program: no memory\n"));
+        ok = -1;
+        goto done;
+    }
+
+    gen_fragment(&g, key);
+#ifdef MGLV3D_ASSEMBLE_REPORT
+    if (v3d_gen_dump != NULL && !g.fail)
+        v3d_gen_dump("fragment", g.lines, g.n);
+#endif
+    cap = (capacity < V3D_SHADER_MAX_INSTRUCTIONS) ? capacity : V3D_SHADER_MAX_INSTRUCTIONS;
+    if (g.fail || !v3d_assemble_into(&device->deviceInfo, "generated fragment", g.lines, g.n,
+                                     code, cap, &out->frag_count))
+    {
+        D(("v3d_gen_program: the fragment shader failed (%ld lines)\n", (LONG)g.n));
+        goto done;
+    }
+
+    g.n = 0;
+    g.used = 0;
+    if (key->lit)
+        gen_vertex_lit(&g, key, nu);
+    else
+        gen_vertex_unlit(&g, key, nu);
+#ifdef MGLV3D_ASSEMBLE_REPORT
+    if (v3d_gen_dump != NULL && !g.fail)
+        v3d_gen_dump("vertex", g.lines, g.n);
+#endif
+    cap = capacity - out->frag_count;
+    if (cap > V3D_SHADER_MAX_INSTRUCTIONS)
+        cap = V3D_SHADER_MAX_INSTRUCTIONS;
+    if (g.fail || !v3d_assemble_into(&device->deviceInfo, "generated vertex", g.lines, g.n,
+                                     code + out->frag_count, cap, &out->vert_count))
+    {
+        D(("v3d_gen_program: the vertex shader failed (%ld lines)\n", (LONG)g.n));
+        goto done;
+    }
+
+    /* The coordinate shader: the built-in one for this position record,
+     * assembled with the program so the program is all in one place. */
+    cap = capacity - out->frag_count - out->vert_count;
+    if (cap > V3D_SHADER_MAX_INSTRUCTIONS)
+        cap = V3D_SHADER_MAX_INSTRUCTIONS;
+    if (!(key->real_w
+          ? v3d_assemble_into(&device->deviceInfo, "generated coordinate", g_coordinate_shader_clipspace_assembly,
+                              V3D_ARRAY_SIZE(g_coordinate_shader_clipspace_assembly),
+                              code + out->frag_count + out->vert_count, cap, &out->coord_count)
+          : v3d_assemble_into(&device->deviceInfo, "generated coordinate", g_coordinate_shader_assembly,
+                              V3D_ARRAY_SIZE(g_coordinate_shader_assembly),
+                              code + out->frag_count + out->vert_count, cap, &out->coord_count)))
+    {
+        D(("v3d_gen_program: the coordinate shader failed\n"));
+        goto done;
+    }
+
+    out->nvary       = (v3d_u8)(2 * nu + ((key->lit || key->colour == V3D_GEN_COLOUR_VARYING) ? 4 : 0));
+    out->colour_vary = (v3d_u8)((key->lit || key->colour == V3D_GEN_COLOUR_VARYING) ? 2 * nu : 0xFF);
+    out->in_words    = (v3d_u8)((key->real_w ? 4 : 3) + 2 * nu +
+                                (key->lit ? 3 : ((key->colour == V3D_GEN_COLOUR_VARYING) ? 4 : 0)));
+    out->out_words   = (v3d_u8)(4 + out->nvary);
+    ok = TRUE;
+
+done:
+    if (own_scratch && unpackedInstructions != NULL)
+    {
+        FreeVec(unpackedInstructions);
+        unpackedInstructions = NULL;
+    }
+    if (g.arena != NULL)
+        FreeVec(g.arena);
+    if (g.lines != NULL)
+        FreeVec((APTR)g.lines);
+    return ok;
+}
+
+/* One function of a combiner: f(a0 op0, a1 op1, a2 op2). */
+static void gen_set(V3DGenUnit* u, int part, int func, int s0, int o0, int s1, int o1, int s2, int o2)
+{
+    if (part == 0)
+    {
+        u->comb_rgb = (v3d_u8)func;
+        u->src_rgb[0] = (v3d_u8)s0; u->op_rgb[0] = (v3d_u8)o0;
+        u->src_rgb[1] = (v3d_u8)s1; u->op_rgb[1] = (v3d_u8)o1;
+        u->src_rgb[2] = (v3d_u8)s2; u->op_rgb[2] = (v3d_u8)o2;
+    }
+    else
+    {
+        u->comb_alpha = (v3d_u8)func;
+        u->src_alpha[0] = (v3d_u8)s0; u->op_alpha[0] = (v3d_u8)o0;
+        u->src_alpha[1] = (v3d_u8)s1; u->op_alpha[1] = (v3d_u8)o1;
+        u->src_alpha[2] = (v3d_u8)s2; u->op_alpha[2] = (v3d_u8)o2;
+    }
+}
+
+void v3d_gen_classic(V3DGenUnit* u, int mode, int base)
+{
+    /* Which of the texture's halves the table reads; the other is the
+     * fragment's (PREVIOUS). */
+    int has_rgb   = (base != V3D_TEXBASE_ALPHA);
+    int has_alpha = (base != V3D_TEXBASE_NOALPHA && base != V3D_TEXBASE_LUMINANCE);
+    /* The assembler's header defines single letters (A, B, D ...), so the
+     * sources and operands go by longer names here. */
+    const int sT = V3D_GEN_SRC_TEXTURE, sP = V3D_GEN_SRC_PREVIOUS, sK = V3D_GEN_SRC_CONSTANT;
+    const int oC = V3D_GEN_OP_COLOR, oA = V3D_GEN_OP_ALPHA;
+
+    memset(u, 0, sizeof(*u));
+    u->env = V3D_GEN_ENV_COMBINE;
+    u->target = V3D_GEN_TARGET_2D;
+    u->alpha_base = (v3d_u8)(base == V3D_TEXBASE_ALPHA);
+    u->scale_rgb = 1;
+    u->scale_alpha = 1;
+
+    switch (mode)
+    {
+        case V3D_GEN_CLASSIC_REPLACE:
+            /* C = Ct (Cf for ALPHA); A = At (Af without alpha) */
+            gen_set(u, 0, V3D_GEN_COMB_REPLACE, has_rgb ? sT : sP, oC, 0, 0, 0, 0);
+            gen_set(u, 1, V3D_GEN_COMB_REPLACE, has_alpha ? sT : sP, oA, 0, 0, 0, 0);
+            break;
+        case V3D_GEN_CLASSIC_DECAL:
+            /* C = Cf (1 - At) + Ct At; A = Af */
+            gen_set(u, 0, V3D_GEN_COMB_INTERPOLATE, sT, oC, sP, oC, sT, oA);
+            gen_set(u, 1, V3D_GEN_COMB_REPLACE, sP, oA, 0, 0, 0, 0);
+            break;
+        case V3D_GEN_CLASSIC_BLEND:
+            /* C = Cf (1 - Ct) + Cc Ct; A = Af At (INTENSITY: Af (1 - It) + Ac It) */
+            if (has_rgb)
+                gen_set(u, 0, V3D_GEN_COMB_INTERPOLATE, sK, oC, sP, oC, sT, oC);
+            else
+                gen_set(u, 0, V3D_GEN_COMB_REPLACE, sP, oC, 0, 0, 0, 0);
+            if (base == V3D_TEXBASE_INTENSITY)
+                gen_set(u, 1, V3D_GEN_COMB_INTERPOLATE, sK, oA, sP, oA, sT, oA);
+            else if (has_alpha)
+                gen_set(u, 1, V3D_GEN_COMB_MODULATE, sT, oA, sP, oA, 0, 0);
+            else
+                gen_set(u, 1, V3D_GEN_COMB_REPLACE, sP, oA, 0, 0, 0, 0);
+            break;
+        case V3D_GEN_CLASSIC_ADD:
+            /* C = Cf + Ct; A = Af At (INTENSITY: Af + It) */
+            if (has_rgb)
+                gen_set(u, 0, V3D_GEN_COMB_ADD, sT, oC, sP, oC, 0, 0);
+            else
+                gen_set(u, 0, V3D_GEN_COMB_REPLACE, sP, oC, 0, 0, 0, 0);
+            if (base == V3D_TEXBASE_INTENSITY)
+                gen_set(u, 1, V3D_GEN_COMB_ADD, sT, oA, sP, oA, 0, 0);
+            else if (has_alpha)
+                gen_set(u, 1, V3D_GEN_COMB_MODULATE, sT, oA, sP, oA, 0, 0);
+            else
+                gen_set(u, 1, V3D_GEN_COMB_REPLACE, sP, oA, 0, 0, 0, 0);
+            break;
+        default:
+            /* GL_MODULATE: C = Cf Ct (Cf for ALPHA); A = Af At (Af without alpha) */
+            if (has_rgb)
+                gen_set(u, 0, V3D_GEN_COMB_MODULATE, sT, oC, sP, oC, 0, 0);
+            else
+                gen_set(u, 0, V3D_GEN_COMB_REPLACE, sP, oC, 0, 0, 0, 0);
+            if (has_alpha)
+                gen_set(u, 1, V3D_GEN_COMB_MODULATE, sT, oA, sP, oA, 0, 0);
+            else
+                gen_set(u, 1, V3D_GEN_COMB_REPLACE, sP, oA, 0, 0, 0, 0);
+            break;
+    }
+}

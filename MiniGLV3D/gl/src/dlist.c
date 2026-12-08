@@ -160,7 +160,7 @@ static GLuint   s_compiling;    /* list being built, 0 when not compiling */
 static int      s_replaying;    /* a glCallList is executing (nesting is GLCallList's own stack) */
 static MGLColor s_compile_colour;   /* current colour at glNewList: GL_COMPILE leaves it */
 static MGLNormal s_compile_normal;  /* the same for the current normal */
-static GLint    s_compile_bind[2];  /* and the two units' bindings, and the active unit */
+static GLint    s_compile_bind[MGL_TEXUNITS];  /* and the four units' bindings, and the active unit */
 static GLuint   s_compile_active;
 
 /* Set while a list is compiled and none is being executed: the state calls
@@ -177,6 +177,7 @@ extern void GLColor4f(GLcontext context, GLfloat red, GLfloat green, GLfloat blu
 extern void GLNormal3f(GLcontext context, GLfloat x, GLfloat y, GLfloat z);
 extern void GLBindTexture(GLcontext context, GLenum target, GLuint texture);
 extern void GLActiveTextureARB(GLcontext context, GLenum unit);
+extern GLint *tex_UnitBinding(GLcontext context, int u);   /* texture.c */
 extern int  g_mglv3d_first_colour_vertex;   /* vertexbuffer_min.c */
 
 /* The context the batches' GPU copies were made for (one context at a time,
@@ -321,6 +322,8 @@ void dl_SwapContext(GLcontext from, GLcontext to)
         from->DlCompileNormal  = s_compile_normal;
         from->DlCompileBind[0] = s_compile_bind[0];
         from->DlCompileBind[1] = s_compile_bind[1];
+        from->DlCompileBind23[0] = s_compile_bind[2];
+        from->DlCompileBind23[1] = s_compile_bind[3];
         from->DlCompileActive  = s_compile_active;
         from->DlFirstColour    = g_mglv3d_first_colour_vertex;
     }
@@ -334,6 +337,8 @@ void dl_SwapContext(GLcontext from, GLcontext to)
         s_compile_normal  = to->DlCompileNormal;
         s_compile_bind[0] = to->DlCompileBind[0];
         s_compile_bind[1] = to->DlCompileBind[1];
+        s_compile_bind[2] = to->DlCompileBind23[0];
+        s_compile_bind[3] = to->DlCompileBind23[1];
         s_compile_active  = to->DlCompileActive;
         g_mglv3d_first_colour_vertex = to->DlFirstColour;
     }
@@ -445,6 +450,8 @@ GLboolean GLIsList(GLcontext context, GLuint list)
 
 void GLNewList(GLcontext context, GLuint list, GLenum mode)
 {
+    int u;
+
     if (mode != GL_COMPILE && mode != GL_COMPILE_AND_EXECUTE)
     {
         GLFlagError(context, 1, GL_INVALID_ENUM);
@@ -482,8 +489,8 @@ void GLNewList(GLcontext context, GLuint list, GLenum mode)
      * at once too (texture calls that are not recorded, glTexImage2D and
      * glTexParameter, must reach the texture it names). */
     s_compile_normal = context->NormalBuffer[context->NormalBufferPointer];
-    s_compile_bind[0] = context->CurrentBinding;
-    s_compile_bind[1] = context->VirtualBinding;
+    for (u = 0; u < MGL_TEXUNITS; u++)
+        s_compile_bind[u] = *tex_UnitBinding(context, u);
     s_compile_active  = context->ActiveTexture;
     dl_SetRecord();
 }
@@ -504,11 +511,12 @@ void GLEndList(GLcontext context)
         GLColor4f(context, s_compile_colour.r, s_compile_colour.g,
                   s_compile_colour.b, s_compile_colour.a);
         GLNormal3f(context, s_compile_normal.x, s_compile_normal.y, s_compile_normal.z);
-        /* The bindings back, a texture deleted meanwhile as 0. */
-        for (u = 0; u < 2; u++)
+        /* The bindings back, all four units', a texture deleted meanwhile
+         * as 0. */
+        for (u = 0; u < MGL_TEXUNITS; u++)
         {
             GLint  t   = s_compile_bind[u];
-            GLint  now = u ? context->VirtualBinding : context->CurrentBinding;
+            GLint  now = *tex_UnitBinding(context, (int)u);
 
             if (t != 0 && (context->textureObjects == NULL || context->textureObjects[t] == NULL))
                 t = 0;
@@ -1011,6 +1019,9 @@ static void dl_ReplayBatch(GLcontext context, dl_batch *b)
     }
     context->CurrentPrimitive    = b->primitive;
     context->VBRealW             = b->realw;
+    /* A list keeps no coordinates for units 2 and 3: the batch's vertices
+     * take the current ones (vertexbuffer_min.c, vb_ExtTexFill). */
+    context->ExtTexFilled        = 0;
     /* What GLBegin clears and glColor sets: whether the batch's vertices can
      * differ from the current colour, which GL_FLAT and the multitexture
      * colour look at (draw.c, d_FlatWanted, mt_colour). A colour-agnostic batch was given it just above. */

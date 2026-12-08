@@ -110,6 +110,99 @@ extern void GLBlendFunc(GLcontext context, GLenum sfactor, GLenum dfactor);
 extern void MGLFlushPendingRender(GLcontext context);     /* context.c */
 extern int  g_mglv3d_texture_park_overflows;              /* backend/hw/v3d_texture.c */
 
+/*
+ * A UNIT'S STATE, WHEREVER IT LIVES. Units 0 and 1 keep the fields they always
+ * had (Texture2D_State[], CurrentBinding / VirtualBinding, TexEnv[],
+ * TexEnvColor[]); units 2 and 3 have theirs in TexUnit[] (context.h,
+ * MGLTexUnit). Every caller passes a unit below MGL_TEXUNITS -- the active and
+ * client-active units are refused outside that range.
+ */
+GLboolean *tex_UnitEnable(GLcontext context, int u)
+{
+	return (u < MAX_TEXUNIT) ? &context->Texture2D_State[u] : &context->TexUnit[u].Enabled2D;
+}
+
+GLint *tex_UnitBinding(GLcontext context, int u)
+{
+	if (u == 0)
+		return &context->CurrentBinding;
+	if (u == 1)
+		return &context->VirtualBinding;
+	return &context->TexUnit[u].Binding;
+}
+
+GLenum *tex_UnitEnv(GLcontext context, int u)
+{
+	return (u < MAX_TEXUNIT) ? &context->TexEnv[u] : &context->TexUnit[u].EnvMode;
+}
+
+GLfloat *tex_UnitEnvColor(GLcontext context, int u)
+{
+	return (u < MAX_TEXUNIT) ? context->TexEnvColor[u] : context->TexUnit[u].EnvColor;
+}
+
+/*
+ * ExtTexDraw (context.h): a draw needs the generated shaders when unit 2 or 3
+ * is enabled, or an enabled unit is in GL_COMBINE. Called by everything that
+ * changes an enable or an environment mode, so the draw path tests one flag.
+ * A unit enabled without a complete texture still counts; the draw finds it
+ * has nothing to sample and draws the old way.
+ */
+void tex_UpdateExtended(GLcontext context)
+{
+	GLboolean ext = GL_FALSE;
+	int u;
+
+	for (u = 0; u < MGL_TEXUNITS; u++)
+	{
+		if (!*tex_UnitEnable(context, u))
+			continue;
+		if (u >= MAX_TEXUNIT || *tex_UnitEnv(context, u) == GL_COMBINE)
+		{
+			ext = GL_TRUE;
+			break;
+		}
+	}
+	context->ExtTexDraw = ext;
+}
+
+/* GL 1.3's combine defaults for every unit, and units 2 and 3's environment
+ * (GL_MODULATE, colour 0). At context creation (context.c). */
+void tex_UnitDefaults(GLcontext context)
+{
+	int u, k;
+
+	for (u = 0; u < MGL_TEXUNITS; u++)
+	{
+		MGLTexUnit *t = &context->TexUnit[u];
+
+		t->Enabled2D       = GL_FALSE;
+		t->Binding         = 0;
+		t->EnvMode         = GL_MODULATE;
+		for (k = 0; k < 4; k++)
+			t->EnvColor[k] = 0.0f;
+		t->CombineRGB      = GL_MODULATE;
+		t->CombineAlpha    = GL_MODULATE;
+		t->SourceRGB[0]    = GL_TEXTURE;
+		t->SourceRGB[1]    = GL_PREVIOUS;
+		t->SourceRGB[2]    = GL_CONSTANT;
+		t->SourceAlpha[0]  = GL_TEXTURE;
+		t->SourceAlpha[1]  = GL_PREVIOUS;
+		t->SourceAlpha[2]  = GL_CONSTANT;
+		t->OperandRGB[0]   = GL_SRC_COLOR;
+		t->OperandRGB[1]   = GL_SRC_COLOR;
+		t->OperandRGB[2]   = GL_SRC_ALPHA;
+		t->OperandAlpha[0] = GL_SRC_ALPHA;
+		t->OperandAlpha[1] = GL_SRC_ALPHA;
+		t->OperandAlpha[2] = GL_SRC_ALPHA;
+		t->RGBScale        = 1.0f;
+		t->AlphaScale      = 1.0f;
+	}
+	context->CurTexST23[0][0] = context->CurTexST23[0][1] = 0.0f;
+	context->CurTexST23[1][0] = context->CurTexST23[1][1] = 0.0f;
+	context->ExtTexDraw = GL_FALSE;
+}
+
 static ULONG Allocated_Size = 0;
 static ULONG Peak_Size      = 0;
 static ULONG s_tex_peak_seen = 0;    /* mglTexMemStat's peak, see there */
@@ -353,6 +446,11 @@ void GLDeleteTextures(GLcontext context, GLsizei n, const GLuint *textures)
 			context->VirtualBinding = 0;
 			context->backend.bound_texture[1] = NULL;
 		}
+		/* Units 2 and 3 cache no pointer: the draw resolves their names. */
+		if (context->TexUnit[2].Binding == (GLint)name)
+			context->TexUnit[2].Binding = 0;
+		if (context->TexUnit[3].Binding == (GLint)name)
+			context->TexUnit[3].Binding = 0;
 
 		if (context->textureObjects[name])
 		{
@@ -501,10 +599,7 @@ void tex_SetEnv(GLcontext context, GLenum env)
 	 * glActiveTextureARB(GL_TEXTURE1_ARB) followed by glTexEnvi, and
 	 * dropping that call would leave the texture's `texenv_mode` at
 	 * whatever it already held. */
-	if (context->ActiveTexture)
-		tex = context->textureObjects[context->VirtualBinding];
-	else
-		tex = context->textureObjects[context->CurrentBinding];
+	tex = context->textureObjects[*tex_UnitBinding(context, (int)context->ActiveTexture)];
 
 	/*
 	 * THE ENVIRONMENT IS PER TEXTURE UNIT, not per texture object -- GL 1.1
@@ -529,11 +624,13 @@ void tex_SetEnv(GLcontext context, GLenum env)
 		case GL_REPLACE:
 		case GL_BLEND:
 		case GL_ADD:
-			context->TexEnv[context->ActiveTexture ? 1 : 0] = env;
+		case GL_COMBINE:
+			*tex_UnitEnv(context, (int)context->ActiveTexture) = env;
 			break;
 		default:
 			break;
 	}
+	tex_UpdateExtended(context);
 }
 
 /*
@@ -550,9 +647,94 @@ void tex_SetEnv(GLcontext context, GLenum env)
  * negative one would darken rather than being treated as zero. Clamped here
  * for that reason.
  */
+/*
+ * GL_COMBINE's parameters (GL_ARB_texture_env_combine, _dot3, _crossbar), for
+ * the active unit, from either entry point: `iv` the integer form, `fv` the
+ * float form (the two scales, which take 1, 2 or 4). Stored whatever the unit's
+ * mode is, as GL says; draw.c reads them when the mode is GL_COMBINE.
+ */
+static void tex_SetCombine(GLcontext context, GLenum pname, GLint iv, GLfloat fv)
+{
+	MGLTexUnit *t = &context->TexUnit[context->ActiveTexture];
+	GLenum e = (GLenum)iv;
+
+	switch (pname)
+	{
+		case GL_COMBINE_RGB:
+		case GL_COMBINE_ALPHA:
+			if (e == GL_REPLACE || e == GL_MODULATE || e == GL_ADD || e == GL_ADD_SIGNED ||
+			    e == GL_INTERPOLATE || e == GL_SUBTRACT)
+				;
+			else if (pname == GL_COMBINE_RGB && (e == GL_DOT3_RGB || e == GL_DOT3_RGBA))
+				;
+			else
+			{
+				GLFlagError(context, 1, GL_INVALID_ENUM);
+				return;
+			}
+			if (pname == GL_COMBINE_RGB)
+				t->CombineRGB = e;
+			else
+				t->CombineAlpha = e;
+			return;
+
+		case GL_SOURCE0_RGB:   case GL_SOURCE1_RGB:   case GL_SOURCE2_RGB:
+		case GL_SOURCE0_ALPHA: case GL_SOURCE1_ALPHA: case GL_SOURCE2_ALPHA:
+			/* GL_TEXTUREn: GL_ARB_texture_env_crossbar. */
+			if (e != GL_TEXTURE && e != GL_CONSTANT && e != GL_PRIMARY_COLOR && e != GL_PREVIOUS &&
+			    !(e >= GL_TEXTURE0_ARB && e < GL_TEXTURE0_ARB + MGL_TEXUNITS))
+			{
+				GLFlagError(context, 1, GL_INVALID_ENUM);
+				return;
+			}
+			if (pname >= GL_SOURCE0_ALPHA)
+				t->SourceAlpha[pname - GL_SOURCE0_ALPHA] = e;
+			else
+				t->SourceRGB[pname - GL_SOURCE0_RGB] = e;
+			return;
+
+		case GL_OPERAND0_RGB: case GL_OPERAND1_RGB: case GL_OPERAND2_RGB:
+			if (e != GL_SRC_COLOR && e != GL_ONE_MINUS_SRC_COLOR &&
+			    e != GL_SRC_ALPHA && e != GL_ONE_MINUS_SRC_ALPHA)
+			{
+				GLFlagError(context, 1, GL_INVALID_ENUM);
+				return;
+			}
+			t->OperandRGB[pname - GL_OPERAND0_RGB] = e;
+			return;
+
+		case GL_OPERAND0_ALPHA: case GL_OPERAND1_ALPHA: case GL_OPERAND2_ALPHA:
+			if (e != GL_SRC_ALPHA && e != GL_ONE_MINUS_SRC_ALPHA)
+			{
+				GLFlagError(context, 1, GL_INVALID_ENUM);
+				return;
+			}
+			t->OperandAlpha[pname - GL_OPERAND0_ALPHA] = e;
+			return;
+
+		case GL_RGB_SCALE:
+		case GL_ALPHA_SCALE:
+			if (fv != 1.0f && fv != 2.0f && fv != 4.0f)
+			{
+				GLFlagError(context, 1, GL_INVALID_VALUE);
+				return;
+			}
+			if (pname == GL_RGB_SCALE)
+				t->RGBScale = fv;
+			else
+				t->AlphaScale = fv;
+			return;
+
+		default:
+			GLFlagError(context, 1, GL_INVALID_ENUM);
+			return;
+	}
+}
+
 void GLTexEnvfv(GLcontext context, GLenum target, GLenum pname, const GLfloat *params)
 {
-	int unit = context->ActiveTexture ? 1 : 0;
+	int unit = (int)context->ActiveTexture;
+	GLfloat *colour;
 	int i;
 
 	if (target != GL_TEXTURE_ENV || params == NULL)
@@ -569,17 +751,19 @@ void GLTexEnvfv(GLcontext context, GLenum target, GLenum pname, const GLfloat *p
 
 	if (pname != GL_TEXTURE_ENV_COLOR)
 	{
-		GLFlagError(context, 1, GL_INVALID_ENUM);
+		/* GL_COMBINE's parameters, the two scales as floats. */
+		tex_SetCombine(context, pname, (GLint)params[0], params[0]);
 		return;
 	}
 
+	colour = tex_UnitEnvColor(context, unit);
 	for (i = 0; i < 4; i++)
 	{
 		GLfloat v = params[i];
 
 		if (v < 0.0f) v = 0.0f;
 		if (v > 1.0f) v = 1.0f;
-		context->TexEnvColor[unit][i] = v;
+		colour[i] = v;
 	}
 }
 
@@ -625,10 +809,7 @@ static UBYTE tex_GLMipFilterNearest(GLenum min_filter)
  * GLTexImage2DNoMIP make. */
 static V3DTexture *tex_Bound(GLcontext context)
 {
-	if (context->ActiveTexture)
-		return context->textureObjects[context->VirtualBinding];
-
-	return context->textureObjects[context->CurrentBinding];
+	return context->textureObjects[*tex_UnitBinding(context, (int)context->ActiveTexture)];
 }
 
 /*
@@ -748,9 +929,10 @@ void GLTexEnvi(GLcontext context, GLenum target, GLenum pname, GLint param)
 
 	if (pname != GL_TEXTURE_ENV_MODE)
 	{
-		/* Anything else names nothing: GL 1.1 defines these two pnames only,
-		 * and GL_COMBINE's family is 1.3. */
-		GLFlagError(context, 1, GL_INVALID_ENUM);
+		/* GL_COMBINE's parameters (GL 1.3); anything else is refused there.
+		 * glTexEnvf arrives here as an int, which carries the scales' 1, 2
+		 * and 4 exactly. */
+		tex_SetCombine(context, pname, param, (GLfloat)param);
 		return;
 	}
 
@@ -761,22 +943,21 @@ void GLTexEnvi(GLcontext context, GLenum target, GLenum pname, GLint param)
 		case GL_REPLACE:
 		case GL_BLEND:
 		case GL_ADD:
+		case GL_COMBINE:
+			/* GL_COMBINE draws through the generated shaders
+			 * (drawext.c), on any unit. */
 			break;
 
 		default:
-			/* GL_COMBINE and the rest of the 1.3 family land here. Refused
-			 * rather than stored: a mode kept as state with no shader behind it
-			 * renders as GL_MODULATE, which is a silent wrong answer. */
 			GLFlagError(context, 1, GL_INVALID_ENUM);
 			return;
 	}
 
-	/* Records the mode in the ACTIVE unit's TexEnv entry and always passes
-	 * it to tex_SetEnv, which resolves CurrentBinding vs VirtualBinding and
-	 * applies it to the texture bound on that unit. The original MiniGL
-	 * ignored unit 1 here until mglDrawMultitexBuffer; this driver does not
-	 * (see tex_SetEnv). */
-	context->TexEnv[context->ActiveTexture] = (GLenum)param;
+	/* Records the mode in the ACTIVE unit's entry and always passes it to
+	 * tex_SetEnv, which keeps ExtTexDraw. The original MiniGL ignored unit 1
+	 * here until mglDrawMultitexBuffer; this driver does not (see
+	 * tex_SetEnv). */
+	*tex_UnitEnv(context, (int)context->ActiveTexture) = (GLenum)param;
 
 	tex_SetEnv(context, param);
 }
@@ -860,6 +1041,7 @@ void MGLDrawMultitexBuffer(GLcontext context, GLenum BSrc, GLenum BDst, GLenum T
 	 * permanence is what produces glquake's white-texture failure (its surface
 	 * path's own comment), so writing it keeps that failure one `if` away. */
 	context->TexEnv[1] = TexEnv;
+	tex_UpdateExtended(context);
 
 	GLBlendFunc(context, BSrc, BDst);
 }
@@ -1364,8 +1546,13 @@ void GLBindTexture(GLcontext context, GLenum target, GLuint texture)
 
    active = context->ActiveTexture;
 
-
-   if(active)
+   /* Units 2 and 3: the name only. The backend caches no pointer for them --
+    * the extended draw resolves their names at each draw (drawext.c). */
+   if (active >= MAX_TEXUNIT)
+   {
+	context->TexUnit[active].Binding = texture;
+   }
+   else if(active)
    {
 	context->VirtualBinding = texture;
 	/* The backend's own per-unit binding (context.h), resolved through
@@ -2077,10 +2264,7 @@ void GLTexImage2DNoMIP(GLcontext context, GLenum gltarget, GLint level, GLint in
 	signed char save_minlod, save_maxlod;
 	v3d_u8 save_border[4], save_aniso, save_clampgl;
 
-	if(context->ActiveTexture)
-		current = context->VirtualBinding;
-	else
-		current = context->CurrentBinding;
+	current = *tex_UnitBinding(context, (int)context->ActiveTexture);
 
 	/* Both refused before anything is touched (tex_TypeError). */
 	{
@@ -2368,7 +2552,7 @@ void GLTexImage2DNoMIP(GLcontext context, GLenum gltarget, GLint level, GLint in
 	 * whichever object is bound at the active unit (CurrentBinding/
 	 * VirtualBinding), so feeding it unit 0's value while uploading to unit 1
 	 * would stamp this texture's combine mode from the wrong unit. */
-	tex_SetEnv(context, context->TexEnv[context->ActiveTexture]);
+	tex_SetEnv(context, *tex_UnitEnv(context, (int)context->ActiveTexture));
 
 	/* The bound framebuffer may draw into this texture, at its new size. */
 	if (context->DrawFBO)
@@ -2413,10 +2597,7 @@ void GLTexSubImage2DNoMIP(GLcontext context, GLenum target, GLint level, GLint x
 	void *rgba8;
 	V3DTexture *tex;
 
-	if(context->ActiveTexture)
-		current = context->VirtualBinding;
-	else
-		current = context->CurrentBinding;
+	current = *tex_UnitBinding(context, (int)context->ActiveTexture);
 
 	/* Refused, not uploaded -- see GLTexImage2DNoMIP. */
 	if (target != GL_TEXTURE_2D) { GLFlagError(context, 1, GL_INVALID_ENUM); return; }
@@ -2595,7 +2776,7 @@ static void tex_BoxDown(const GLubyte *src, int sw, int sh, GLubyte *dst, int dw
  * as an uploaded one does. */
 void GLGenerateMipmap(GLcontext context, GLenum target)
 {
-	int current = context->ActiveTexture ? context->VirtualBinding : context->CurrentBinding;
+	int current = *tex_UnitBinding(context, (int)context->ActiveTexture);
 	V3DTexture *tex;
 	GLubyte *src, *dst;
 	int w, h, nw, nh, levels, l;
@@ -3192,16 +3373,15 @@ void GLColorTable(GLcontext context, GLenum target, GLenum internalformat, GLint
 /*
  * Out-of-range units are refused, explicitly rather than through a bare
  * GLFlagError, which compiles to nothing under GL_NOERRORCHECK and would
- * store ANY value. The bound is EXCLUSIVE: `unit > GL_TEXTURE0_ARB +
- * MAX_TEXUNIT` would let GL_TEXTURE2_ARB through even with checks on.
- * ActiveTexture indexes the MAX_TEXUNIT-entry arrays Texture2D_State and
- * TexEnv, so either way a following glEnable(GL_TEXTURE_2D) would write past
- * them. MAX_TEXUNIT is 2 (gl.h), which is what GL_MAX_TEXTURE_UNITS_ARB
- * answers.
+ * store ANY value. The bound is EXCLUSIVE and is MGL_TEXUNITS, the four units
+ * GL_MAX_TEXTURE_UNITS_ARB answers: units 0 and 1's state is in the
+ * MAX_TEXUNIT-entry arrays (Texture2D_State, TexEnv ...), units 2 and 3's in
+ * TexUnit[], and everything that takes the active unit goes through the
+ * tex_Unit* accessors, so no array is indexed past its end.
  */
 void GLActiveTextureARB(GLcontext context, GLenum unit)
 {
-    if (unit < GL_TEXTURE0_ARB || unit >= GL_TEXTURE0_ARB + MAX_TEXUNIT)
+    if (unit < GL_TEXTURE0_ARB || unit >= GL_TEXTURE0_ARB + MGL_TEXUNITS)
     {
         GLFlagError(context, 1, GL_INVALID_ENUM);
         return;

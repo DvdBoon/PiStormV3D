@@ -4076,6 +4076,7 @@ static void gl_ClearViaQuad(GLcontext context, GLbitfield mask)
 	GLboolean s_cull = context->CullFace_State;
 	GLboolean s_lighting = context->Lighting_State;
 	GLboolean s_tex[MAX_TEXUNIT];
+	GLboolean s_ext = context->ExtTexDraw;
 	GLboolean s_cr = context->ColorMaskR, s_cg = context->ColorMaskG;
 	GLboolean s_cb = context->ColorMaskB, s_ca = context->ColorMaskA;
 	v3d_u32   s_zmode = backend->zmode;
@@ -4089,6 +4090,9 @@ static void gl_ClearViaQuad(GLcontext context, GLbitfield mask)
 		s_tex[i] = context->Texture2D_State[i];
 		context->Texture2D_State[i] = GL_FALSE;
 	}
+	/* Units 2 and 3 and GL_COMBINE draw only through the extended path, so
+	 * the quad is untextured with that off too. */
+	context->ExtTexDraw = GL_FALSE;
 	for (i = 0; i < 4; i++)
 		s_vpbox[i] = context->ViewportBox[i];
 
@@ -4203,6 +4207,7 @@ static void gl_ClearViaQuad(GLcontext context, GLbitfield mask)
 
 	for (i = 0; i < MAX_TEXUNIT; i++)
 		context->Texture2D_State[i] = s_tex[i];
+	context->ExtTexDraw = s_ext;
 
 	MGLSetState(context, GL_BLEND, s_blend);
 	MGLSetState(context, GL_ALPHA_TEST, s_alpha);
@@ -5011,6 +5016,12 @@ GLboolean MGLInitContext(GLcontext context)
 	    context->TexEnvColor[i][2]	= 0.0f;
 	    context->TexEnvColor[i][3]	= 0.0f;
 	}
+	/* Units 2 and 3, and GL_COMBINE's defaults for all four (texture.c). */
+	{
+		extern void tex_UnitDefaults(GLcontext context);
+
+		tex_UnitDefaults(context);
+	}
 
 
 	context->CurTexEnv = 0;
@@ -5545,6 +5556,11 @@ void MGLDeleteContext(GLcontext context)
 		extern void dl_FreeGpuAll(GLcontext context);
 		dl_FreeGpuAll(context);
 	}
+	/* The extended draws' generated programs and their GPU code (drawext.c). */
+	{
+		extern void d_ExtFree(GLcontext context);
+		d_ExtFree(context);
+	}
 
 	v3d_free(&context->device);
 
@@ -5561,6 +5577,10 @@ void MGLDeleteContext(GLcontext context)
 	if (context->ElementTexT) free(context->ElementTexT);
 
 	if (context->VertexBuffer) free(context->VertexBuffer);
+
+	/* Units 2 and 3's per-vertex coordinates, parallel to it. */
+	if (context->ExtTexCoords) free(context->ExtTexCoords);
+	context->ExtTexCoords = NULL;
 
 	{
 		extern void d_FreeSeq(void);
@@ -5653,7 +5673,14 @@ void MGLSetState(GLcontext context, const GLenum cap, const GLboolean flag)
 			context->Blend_State = flag;
 		break;
 		case GL_TEXTURE_2D:
-			context->Texture2D_State[active] = flag;
+			{
+				extern GLboolean *tex_UnitEnable(GLcontext context, int u);
+				extern void       tex_UpdateExtended(GLcontext context);
+
+				/* Units 2 and 3 have their enable in TexUnit[] (texture.c). */
+				*tex_UnitEnable(context, active) = flag;
+				tex_UpdateExtended(context);
+			}
 		break;
 		case GL_TEXTURE_GEN_S:
 			context->TextureGenS_State = flag;

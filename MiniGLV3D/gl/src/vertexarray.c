@@ -131,6 +131,10 @@ int mglv3d_direct_arrays(GLcontext context)
 
 	if (context->VertexArrayPipeline != GL_FALSE)
 		return 0;
+	/* Units above 1 or GL_COMBINE: the extended draw (drawext.c)
+	 * packs from the gathered vertex buffer. */
+	if (context->ExtTexDraw)
+		return 0;
 	if (ap->state & (AP_FIXPOINT | AP_VOLATILE))
 		return 0;
 	if (ap->verts == NULL || ap->vertexsize != 3)
@@ -154,8 +158,11 @@ void GLEnableClientState(GLcontext context, GLenum state)
 	{
 		case GL_TEXTURE_COORD_ARRAY:
 			/* Routed by the CLIENT active texture unit, same as
-			 * GLTexCoordPointer. */
-			if (context->ClientActiveTexture == 1)
+			 * GLTexCoordPointer. Units 2 and 3: kept, not drawn from
+			 * (context.h, TexCoordArray23). */
+			if (context->ClientActiveTexture >= MAX_TEXUNIT)
+				context->TexCoordArray23[context->ClientActiveTexture - MAX_TEXUNIT] = GL_TRUE;
+			else if (context->ClientActiveTexture == 1)
 				context->ClientState |= GLCS_TEXTURE1;
 			else
 				context->ClientState |= GLCS_TEXTURE;
@@ -205,7 +212,9 @@ void GLDisableClientState(GLcontext context, GLenum state)
 		case GL_TEXTURE_COORD_ARRAY:
 			/* Routed by the CLIENT active texture unit, same as
 			 * GLEnableClientState above. */
-			if (context->ClientActiveTexture == 1)
+			if (context->ClientActiveTexture >= MAX_TEXUNIT)
+				context->TexCoordArray23[context->ClientActiveTexture - MAX_TEXUNIT] = GL_FALSE;
+			else if (context->ClientActiveTexture == 1)
 				context->ClientState &= ~GLCS_TEXTURE1;
 			else
 				context->ClientState &= ~GLCS_TEXTURE;
@@ -350,6 +359,25 @@ void GLColorPointer(GLcontext context, GLint size, GLenum type, GLsizei stride, 
 
 void GLTexCoordPointer(GLcontext context, GLint size, GLenum type, GLsizei stride, const GLvoid *pointer)
 {
+	/* Units 2 and 3: the array is state only -- an array draw gives those
+	 * units their current coordinate (context.h, TexCoordPointer23) -- and
+	 * has no buffer-object slot, so it is kept as given. */
+	if (context->ClientActiveTexture >= MAX_TEXUNIT)
+	{
+		int k = (int)context->ClientActiveTexture - MAX_TEXUNIT;
+
+		if (type != GL_FLOAT || size < 1 || size > 4 || stride < 0)
+		{
+			GLFlagError(context, 1, (type != GL_FLOAT) ? GL_INVALID_ENUM : GL_INVALID_VALUE);
+			context->TexCoordPointer23[k] = NULL;
+			return;
+		}
+		context->TexCoordPointer23[k] = pointer;
+		context->TexCoordSize23[k]    = size;
+		context->TexCoordStride23[k]  = stride;
+		return;
+	}
+
 	pointer = vbo_ResolveArray(context, (context->ClientActiveTexture == 1) ? 3 : 2, pointer);
 
 	/* Fail closed on the CLIENT active unit's own pointer, see
@@ -469,10 +497,10 @@ void GLEdgeFlagPointer(GLcontext context, GLsizei stride, const GLvoid *pointer)
  */
 void GLClientActiveTextureARB(GLcontext context, GLenum unit)
 {
-	/* `>=`, not `>`: GL_TEXTURE0_ARB + MAX_TEXUNIT is already out of range.
-	 * GLFlagError does not return, so the explicit return is what refuses
-	 * the call. */
-	if (unit < GL_TEXTURE0_ARB || unit >= GL_TEXTURE0_ARB + MAX_TEXUNIT)
+	/* `>=`, not `>`: GL_TEXTURE0_ARB + MGL_TEXUNITS (four units) is already
+	 * out of range. GLFlagError does not return, so the explicit return is
+	 * what refuses the call. */
+	if (unit < GL_TEXTURE0_ARB || unit >= GL_TEXTURE0_ARB + MGL_TEXUNITS)
 	{
 		GLFlagError(context, 1, GL_INVALID_ENUM);
 		return;
