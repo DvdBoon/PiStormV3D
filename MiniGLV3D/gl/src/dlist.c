@@ -86,7 +86,18 @@
  */
 extern void fog_Set(GLcontext context);
 
-/* One recorded glBegin/glEnd block. */
+/*
+ * A list entry is a recorded glBegin/glEnd block (DL_OP_BLOCK) or a state call
+ * the list recorded, replayed in order: a glColor or glNormal outside a block,
+ * a glBindTexture, a glCallList (by name: GL binds it at execution, so a list
+ * redefined later is the one called).
+ */
+enum { DL_OP_BLOCK = 0, DL_OP_COLOUR, DL_OP_NORMAL, DL_OP_BINDTEXTURE, DL_OP_CALLLIST };
+
+/* GL_MAX_LIST_NESTING: GL's minimum, and a guard against a list calling itself. */
+#define DL_MAX_NESTING 64
+
+/* One recorded glBegin/glEnd block, or a recorded state call (op). */
 typedef struct
 {
     GLenum      primitive;      /* CurrentPrimitive at capture */
@@ -105,6 +116,29 @@ typedef struct
     GLboolean   direct_ok;
     GLboolean   gpu_failed;
     v3d_mem     gpu;
+    /* A block whose vertices all carry one colour the block set itself (a
+     * glColor inside it): it keeps that colour, and may still go direct with
+     * it as the fixed colour. */
+    GLboolean   own_uniform;
+    /* A block's vertices before its first glColor: GL gives them the colour
+     * current at execution, so the replay re-latches them. 0 for the others. */
+    GLuint      first_own;
+    /* The same for normals: a block's vertices before its first glNormal take
+     * the normal current at execution, through slot 0 of norms (GLBegin moves
+     * the current normal there and starts the block's own at 1), which the
+     * replay sets. Under GL_COMPILE slot 0 holds whatever was current while
+     * compiling: the glNormal before the block was recorded, not run. 0 for
+     * the others. */
+    GLuint      norm_prefix;
+    /* A state call (op != DL_OP_BLOCK): its values. */
+    GLubyte     op;
+    GLfloat     v[4];           /* DL_OP_COLOUR r,g,b,a; DL_OP_NORMAL x,y,z */
+    GLuint      name;           /* DL_OP_BINDTEXTURE texture, DL_OP_CALLLIST list */
+    GLenum      target;         /* DL_OP_BINDTEXTURE */
+    GLubyte     unit;           /* DL_OP_BINDTEXTURE: the unit active when it was compiled */
+    /* The normal the GPU copy baked into the prefix vertices (dl_GpuCopy):
+     * a lit replay stays direct while the current normal is that one. */
+    MGLNormal   gpu_n0;
 } dl_batch;
 
 typedef struct
@@ -122,6 +156,27 @@ static dl_list *s_list;
 static GLuint   s_nlist;
 
 static GLuint   s_compiling;    /* list being built, 0 when not compiling */
+static int      s_replaying;    /* a glCallList is executing (nesting is GLCallList's own stack) */
+static MGLColor s_compile_colour;   /* current colour at glNewList: GL_COMPILE leaves it */
+static MGLNormal s_compile_normal;  /* the same for the current normal */
+static GLint    s_compile_bind[2];  /* and the two units' bindings, and the active unit */
+static GLuint   s_compile_active;
+
+/* Set while a list is compiled and none is being executed: the state calls
+ * (vertexbuffer_min.c's glColor and glNormal, texture.c's glBindTexture, and
+ * glCallList below) record themselves. One global, tested before any call. */
+int g_mglv3d_dl_record = 0;
+
+static void dl_SetRecord(void)
+{
+    g_mglv3d_dl_record = (s_compiling != 0 && s_replaying == 0) ? 1 : 0;
+}
+
+extern void GLColor4f(GLcontext context, GLfloat red, GLfloat green, GLfloat blue, GLfloat alpha);
+extern void GLNormal3f(GLcontext context, GLfloat x, GLfloat y, GLfloat z);
+extern void GLBindTexture(GLcontext context, GLenum target, GLuint texture);
+extern void GLActiveTextureARB(GLcontext context, GLenum unit);
+extern int  g_mglv3d_first_colour_vertex;   /* vertexbuffer_min.c */
 
 /* The context the batches' GPU copies were made for (one context at a time,
  * see the header comment): their blocks are parked or freed through it. */
@@ -227,6 +282,8 @@ void dl_FreeAll(void)
     s_nlist     = 0;
     s_compiling = 0;
     s_mode      = 0;
+    s_replaying = 0;
+    dl_SetRecord();
 }
 
 /* ---------------------------------------------------------------- names ---- */
@@ -259,6 +316,12 @@ void dl_SwapContext(GLcontext from, GLcontext to)
         from->DlNList     = s_nlist;
         from->DlCompiling = s_compiling;
         from->DlMode      = s_mode;
+        from->DlCompileColour  = s_compile_colour;
+        from->DlCompileNormal  = s_compile_normal;
+        from->DlCompileBind[0] = s_compile_bind[0];
+        from->DlCompileBind[1] = s_compile_bind[1];
+        from->DlCompileActive  = s_compile_active;
+        from->DlFirstColour    = g_mglv3d_first_colour_vertex;
     }
     if (to)
     {
@@ -266,6 +329,12 @@ void dl_SwapContext(GLcontext from, GLcontext to)
         s_nlist     = to->DlNList;
         s_compiling = to->DlCompiling;
         s_mode      = to->DlMode;
+        s_compile_colour  = to->DlCompileColour;
+        s_compile_normal  = to->DlCompileNormal;
+        s_compile_bind[0] = to->DlCompileBind[0];
+        s_compile_bind[1] = to->DlCompileBind[1];
+        s_compile_active  = to->DlCompileActive;
+        g_mglv3d_first_colour_vertex = to->DlFirstColour;
     }
     else
     {
@@ -274,6 +343,10 @@ void dl_SwapContext(GLcontext from, GLcontext to)
         s_compiling = 0;
         s_mode      = 0;
     }
+    /* Recording follows the list being compiled: the context switched to may
+     * be compiling one, or not, whatever the one before was doing. A list's
+     * replay never spans a switch (glCallList holds the shell's lock). */
+    dl_SetRecord();
 }
 
 /*
@@ -350,7 +423,10 @@ void GLDeleteLists(GLcontext context, GLuint list, GLsizei range)
 
         /* Deleting the list being compiled would leave s_compiling dangling. */
         if (n == s_compiling)
+        {
             s_compiling = 0;
+            dl_SetRecord();
+        }
 
         dl_FreeBatches(&s_list[n]);
         s_list[n].inuse = GL_FALSE;
@@ -396,6 +472,18 @@ void GLNewList(GLcontext context, GLuint list, GLenum mode)
 
     s_compiling = list;
     s_mode      = mode;
+    /* A block compiled under GL_COMPILE still sets the current colour as it is
+     * captured; glEndList puts this back, so GL_COMPILE changes no state. */
+    s_compile_colour = context->CurrentColor;
+    /* And the normal and the bindings: a block's glNormal still sets the
+     * current normal as it is captured, and a glBindTexture in the list runs
+     * at once too (texture calls that are not recorded, glTexImage2D and
+     * glTexParameter, must reach the texture it names). */
+    s_compile_normal = context->NormalBuffer[context->NormalBufferPointer];
+    s_compile_bind[0] = context->CurrentBinding;
+    s_compile_bind[1] = context->VirtualBinding;
+    s_compile_active  = context->ActiveTexture;
+    dl_SetRecord();
 }
 
 void GLEndList(GLcontext context)
@@ -406,6 +494,109 @@ void GLEndList(GLcontext context)
         return;
     }
     s_compiling = 0;
+    dl_SetRecord();
+    if (s_mode == GL_COMPILE)
+    {
+        GLuint u;
+
+        GLColor4f(context, s_compile_colour.r, s_compile_colour.g,
+                  s_compile_colour.b, s_compile_colour.a);
+        GLNormal3f(context, s_compile_normal.x, s_compile_normal.y, s_compile_normal.z);
+        /* The bindings back, a texture deleted meanwhile as 0. */
+        for (u = 0; u < 2; u++)
+        {
+            GLint  t   = s_compile_bind[u];
+            GLint  now = u ? context->VirtualBinding : context->CurrentBinding;
+
+            if (t != 0 && (context->textureObjects == NULL || context->textureObjects[t] == NULL))
+                t = 0;
+            if (t != now)
+            {
+                GLActiveTextureARB(context, GL_TEXTURE0_ARB + u);
+                GLBindTexture(context, GL_TEXTURE_2D, (GLuint)t);
+            }
+        }
+        GLActiveTextureARB(context, GL_TEXTURE0_ARB + s_compile_active);
+    }
+}
+
+/*
+ * A new entry at the end of the list being compiled, zeroed, not yet counted
+ * (the caller fills it and counts it). NULL, with GL_OUT_OF_MEMORY, if the
+ * list cannot grow.
+ */
+static dl_batch *dl_NewEntry(GLcontext context)
+{
+    dl_list *L = &s_list[s_compiling];
+
+    if (L->count == L->cap)
+    {
+        GLuint    cap = (L->cap == 0) ? 4 : L->cap * 2;
+        dl_batch *p   = (dl_batch *)realloc(L->batch, (size_t)cap * sizeof(dl_batch));
+        if (p == NULL)
+        {
+            GLFlagError(context, 1, GL_OUT_OF_MEMORY);
+            return NULL;
+        }
+        L->batch = p;
+        L->cap   = cap;
+    }
+    memset(&L->batch[L->count], 0, sizeof(dl_batch));
+    return &L->batch[L->count];
+}
+
+/*
+ * The state calls a list records (only while g_mglv3d_dl_record is set). Each
+ * returns GL_TRUE when the call must not execute as well -- GL_COMPILE --
+ * and GL_FALSE under GL_COMPILE_AND_EXECUTE.
+ */
+static GLboolean dl_RecordOp(GLcontext context, GLubyte op, const GLfloat *v, GLuint name, GLenum target)
+{
+    dl_batch *e = dl_NewEntry(context);
+
+    if (e != NULL)
+    {
+        e->op = op;
+        if (v != NULL)
+            memcpy(e->v, v, sizeof(e->v));
+        e->name   = name;
+        e->target = target;
+        s_list[s_compiling].count++;
+    }
+    return (s_mode == GL_COMPILE) ? GL_TRUE : GL_FALSE;
+}
+
+GLboolean dl_RecordColour(GLcontext context, GLfloat r, GLfloat g, GLfloat b, GLfloat a)
+{
+    GLfloat v[4];
+
+    v[0] = r; v[1] = g; v[2] = b; v[3] = a;
+    return dl_RecordOp(context, DL_OP_COLOUR, v, 0, 0);
+}
+
+GLboolean dl_RecordNormal(GLcontext context, GLfloat x, GLfloat y, GLfloat z)
+{
+    GLfloat v[4];
+
+    v[0] = x; v[1] = y; v[2] = z; v[3] = 0.0f;
+    return dl_RecordOp(context, DL_OP_NORMAL, v, 0, 0);
+}
+
+/* Recorded with the unit active now, and done now as well, under GL_COMPILE
+ * too: texture calls a list does not record (glTexImage2D, glTexParameter)
+ * act on the bound texture at compile time, as they did before lists
+ * recorded binds. glEndList puts GL_COMPILE's bindings back. */
+void dl_RecordBindTexture(GLcontext context, GLenum target, GLuint texture)
+{
+    dl_batch *e;
+    GLuint    before = s_list[s_compiling].count;
+
+    (void)dl_RecordOp(context, DL_OP_BINDTEXTURE, NULL, texture, target);
+    if (s_list[s_compiling].count > before)
+    {
+        e = &s_list[s_compiling].batch[before];
+        e->unit = (GLubyte)context->ActiveTexture;
+    }
 }
 
 /*
@@ -427,21 +618,9 @@ GLboolean dl_CaptureBatch(GLcontext context)
 
     L = &s_list[s_compiling];
 
-    if (L->count == L->cap)
-    {
-        GLuint    cap = (L->cap == 0) ? 4 : L->cap * 2;
-        dl_batch *p   = (dl_batch *)realloc(L->batch, (size_t)cap * sizeof(dl_batch));
-        if (p == NULL)
-        {
-            GLFlagError(context, 1, GL_OUT_OF_MEMORY);
-            return GL_FALSE;                 /* draw it at least once */
-        }
-        L->batch = p;
-        L->cap   = cap;
-    }
-
-    b = &L->batch[L->count];
-    memset(b, 0, sizeof(*b));
+    b = dl_NewEntry(context);
+    if (b == NULL)
+        return GL_FALSE;                     /* draw it at least once */
     b->primitive = context->CurrentPrimitive;
 
     /*
@@ -491,21 +670,46 @@ GLboolean dl_CaptureBatch(GLcontext context)
         b->draw = context->CurrentDraw;
     }
 
-    /* Colour uniformity, one pass. See the header comment. */
+    /* Colour uniformity, one pass. See the header comment. A block that set a
+     * colour itself (UpdateCurrentColor: glBegin clears it, glColor sets it)
+     * keeps it: only a block without a glColor of its own takes the colour
+     * current at replay. Its vertices before its first glColor take the
+     * current one too (first_own). */
     {
         GLuint    i;
         MGLColor  c0 = b->verts[0].color;
+        GLboolean uniform = GL_TRUE;
 
-        b->colour_agnostic = GL_TRUE;
         for (i = 1; i < nv; i++)
         {
             if (b->verts[i].color.r != c0.r || b->verts[i].color.g != c0.g ||
                 b->verts[i].color.b != c0.b || b->verts[i].color.a != c0.a)
             {
-                b->colour_agnostic = GL_FALSE;
+                uniform = GL_FALSE;
                 break;
             }
         }
+        /* A block whose only glColor came after its last vertex has no
+         * vertex with a colour of its own: all take the current one. */
+        if (context->UpdateCurrentColor && (GLuint)g_mglv3d_first_colour_vertex < nv)
+        {
+            b->colour_agnostic = GL_FALSE;
+            b->first_own = (g_mglv3d_first_colour_vertex > 0) ? (GLuint)g_mglv3d_first_colour_vertex : 0;
+            b->own_uniform = (uniform && b->first_own == 0) ? GL_TRUE : GL_FALSE;
+        }
+        else
+            b->colour_agnostic = uniform;
+    }
+
+    /* The vertices before the block's first glNormal: they reference slot 0
+     * (an index only grows inside a block), see norm_prefix. An ArrayElement
+     * batch gathers its normals afresh. */
+    if (b->elems == NULL)
+    {
+        GLuint i;
+
+        for (i = 0; i < nv && b->verts[i].normal == 0; i++)
+            b->norm_prefix++;
     }
 
     /* Direct replay: a primitive the direct path draws (quads keep their own
@@ -525,6 +729,28 @@ GLboolean dl_CaptureBatch(GLcontext context)
     }
 
     L->count++;
+
+    /* A block that set colours leaves the last one current: recorded after
+     * it, so the current colour after the list is GL's. */
+    if (context->UpdateCurrentColor)
+    {
+        GLfloat v[4];
+
+        v[0] = context->CurrentColor.r; v[1] = context->CurrentColor.g;
+        v[2] = context->CurrentColor.b; v[3] = context->CurrentColor.a;
+        (void)dl_RecordOp(context, DL_OP_COLOUR, v, 0, 0);
+    }
+    /* The same for a block that set normals: its last one is current after
+     * it, for the next block's vertices before their own and after the list
+     * (the replay puts the context's normal state back after each block). */
+    if (nn > 1 && b->elems == NULL)
+    {
+        GLfloat v[4];
+
+        v[0] = b->norms[nn - 1].x; v[1] = b->norms[nn - 1].y;
+        v[2] = b->norms[nn - 1].z; v[3] = 0.0f;
+        (void)dl_RecordOp(context, DL_OP_NORMAL, v, 0, 0);
+    }
     return (s_mode == GL_COMPILE) ? GL_TRUE : GL_FALSE;
 }
 
@@ -591,6 +817,7 @@ static const GLubyte *dl_GpuCopy(GLcontext context, dl_batch *b)
         w[7] = dl_Swap(v->v.v0);
     }
     CachePreDMA(b->gpu.hostptr, &len, 0);
+    b->gpu_n0 = b->norms[0];
     return (const GLubyte *)b->gpu.hostptr;
 }
 
@@ -601,6 +828,15 @@ static const GLubyte *dl_GpuCopy(GLcontext context, dl_batch *b)
  * binding, texgen mode, fog, texenv) is whatever is current NOW, which is what
  * makes a list drawn under a rotating modelview animate.
  */
+/* A colour as backend.fixed_color packs it. NOT inlined: float code in
+ * dl_ReplayBatch, which GCC inlines into GLCallList, makes every glCallList
+ * save another FP register (state.calllist.empty lost 27 % that way once). */
+static __attribute__((noinline)) v3d_u32 dl_PackColour(const MGLColor *c)
+{
+    return ((v3d_u32)(c->a * 255.0f) << 24) | ((v3d_u32)(c->b * 255.0f) << 16)
+         | ((v3d_u32)(c->g * 255.0f) << 8)  |  (v3d_u32)(c->r * 255.0f);
+}
+
 static void dl_ReplayBatch(GLcontext context, dl_batch *b)
 {
     MGLVertex *save_vb  = context->VertexBuffer;
@@ -617,17 +853,42 @@ static void dl_ReplayBatch(GLcontext context, dl_batch *b)
     if (b->nverts == 0)
         return;
 
+    /* The prefix's normal: the one current now (norm_prefix). A struct copy,
+     * no float arithmetic in GLCallList's frame. */
+    if (b->norm_prefix > 0)
+        b->norms[0] = context->NormalBuffer[context->NormalBufferPointer];
+
     /* Straight from the batch's GPU copy when the state allows (draw.c,
      * d_DrawBatchDirect); the gathers below otherwise. The colour a direct
      * draw uses is the current one too: flat shapes take the fixed colour,
      * lit ones none. So a GL_FLAT batch with colours of its own goes through
      * the gathers, where each primitive takes its provoking vertex's colour
-     * (draw.c, d_FlatDraw); a lit GL_FLAT one is declined in draw.c. */
-    if (b->direct_ok && (b->colour_agnostic || context->ShadeModel != GL_FLAT))
+     * (draw.c, d_FlatDraw); a lit GL_FLAT one is declined in draw.c. A
+     * batch in one colour of its own draws in that one as the fixed colour,
+     * the current one put back after. */
+    /* A lit batch whose prefix takes the current normal goes direct only
+     * while that is the normal its GPU copy baked in (or no copy exists yet:
+     * it is made now, with this one); otherwise through the gathers. Compared
+     * as bytes, which keeps float code out of GLCallList. */
+    if (b->direct_ok
+        && !(b->norm_prefix > 0 && context->Lighting_State && b->gpu.hostptr
+             && memcmp(&b->gpu_n0, &b->norms[0], sizeof(MGLNormal)) != 0)
+        && (b->colour_agnostic || b->own_uniform || context->ShadeModel != GL_FLAT))
     {
         const GLubyte *g = dl_GpuCopy(context, b);
 
-        if (g && d_DrawBatchDirect(context, b->primitive, b->nverts, g))
+        if (g && b->own_uniform)
+        {
+            v3d_u32 keep = context->backend.fixed_color;
+            int     done;
+
+            context->backend.fixed_color = dl_PackColour(&b->verts[0].color);
+            done = d_DrawBatchDirect(context, b->primitive, b->nverts, g);
+            context->backend.fixed_color = keep;
+            if (done)
+                return;
+        }
+        else if (g && d_DrawBatchDirect(context, b->primitive, b->nverts, g))
             return;
     }
 
@@ -636,10 +897,10 @@ static void dl_ReplayBatch(GLcontext context, dl_batch *b)
      * vertex that specified no colour of its own the colour in force at execution,
      * and scene03 depends on it: glColor4f changes every frame, outside the list.
      */
-    if (b->colour_agnostic)
+    if (b->colour_agnostic || b->first_own > 0)
     {
-        GLuint i;
-        for (i = 0; i < b->nverts; i++)
+        GLuint i, n = b->colour_agnostic ? b->nverts : b->first_own;
+        for (i = 0; i < n; i++)
         {
             b->verts[i].color.r = context->CurrentColor.r;
             b->verts[i].color.g = context->CurrentColor.g;
@@ -727,16 +988,98 @@ static void dl_ReplayBatch(GLcontext context, dl_batch *b)
     context->UpdateCurrentColor  = save_ucc;
 }
 
+/* A recorded state call, executed. Not recorded again: while a list
+ * executes, g_mglv3d_dl_record is clear. */
+static void dl_ReplayOp(GLcontext context, const dl_batch *e)
+{
+    switch (e->op)
+    {
+        case DL_OP_COLOUR:      GLColor4f(context, e->v[0], e->v[1], e->v[2], e->v[3]); break;
+        case DL_OP_NORMAL:      GLNormal3f(context, e->v[0], e->v[1], e->v[2]);         break;
+        case DL_OP_BINDTEXTURE:
+            if (e->unit != context->ActiveTexture)
+            {
+                GLuint keep = context->ActiveTexture;
+
+                GLActiveTextureARB(context, GL_TEXTURE0_ARB + e->unit);
+                GLBindTexture(context, e->target, e->name);
+                GLActiveTextureARB(context, GL_TEXTURE0_ARB + keep);
+            }
+            else
+                GLBindTexture(context, e->target, e->name);
+            break;
+        default:                break;
+    }
+}
+
+/* Whether a list name can be executed: GL ignores an undefined name, not an
+ * error, and the list being compiled is empty until glEndList (glNewList
+ * dropped its old blocks). An empty list needs nothing either. */
+static int dl_Runnable(GLuint list)
+{
+    return list != 0 && list < s_nlist && s_list[list].inuse && list != s_compiling
+        && s_list[list].count != 0;
+}
+
+/*
+ * A list calling a list does NOT recurse: the callers' places wait on this
+ * stack, so 64 levels (GL_MAX_LIST_NESTING; a call past it is ignored) cost
+ * no more of the caller's stack than one. One stack is enough: a list's
+ * replay never reaches GLCallList (its calls are taken here), and the lists
+ * are shared by every context anyway.
+ */
+static struct { GLuint list, i; } s_callstack[DL_MAX_NESTING];
+
 void GLCallList(GLcontext context, GLuint list)
 {
-    dl_list *L;
-    GLuint   i;
+    const dl_batch *e;
+    GLuint l, i;
+    int    depth;
 
-    /* GL: an undefined name is silently ignored, not an error. */
-    if (list == 0 || list >= s_nlist || !s_list[list].inuse)
+    /* While a list is compiled, a call is recorded by name and, under
+     * GL_COMPILE, not executed. */
+    if (g_mglv3d_dl_record && dl_RecordOp(context, DL_OP_CALLLIST, NULL, list, 0))
+        return;
+    if (!dl_Runnable(list))
         return;
 
-    L = &s_list[list];
-    for (i = 0; i < L->count; i++)
-        dl_ReplayBatch(context, &L->batch[i]);
+    /* Nothing replayed is recorded again. g_mglv3d_dl_record is clear
+     * already unless a list is being compiled (GL_COMPILE_AND_EXECUTE). */
+    s_replaying++;
+    if (s_compiling != 0)
+        dl_SetRecord();
+    depth = 0;
+    l = list;
+    i = 0;
+    for (;;)
+    {
+        if (i >= s_list[l].count)
+        {
+            if (depth == 0)
+                break;
+            depth--;
+            l = s_callstack[depth].list;
+            i = s_callstack[depth].i;
+            continue;
+        }
+        e = &s_list[l].batch[i++];
+        if (e->op == DL_OP_BLOCK)
+            dl_ReplayBatch(context, (dl_batch *)e);
+        else if (e->op == DL_OP_CALLLIST)
+        {
+            if (depth + 1 < DL_MAX_NESTING && dl_Runnable(e->name))
+            {
+                s_callstack[depth].list = l;
+                s_callstack[depth].i    = i;
+                depth++;
+                l = e->name;
+                i = 0;
+            }
+        }
+        else
+            dl_ReplayOp(context, e);
+    }
+    s_replaying--;
+    if (s_compiling != 0)
+        dl_SetRecord();
 }

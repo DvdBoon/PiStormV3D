@@ -1247,6 +1247,17 @@ struct GLcontext_t
 	GLenum                  DlMode;
 	GLboolean               LiveCounted;   /* counted in context.c's s_live_contexts */
 
+	/*
+	 * dlist.c's state of a list being compiled, saved with the lists above
+	 * while another context runs: what glNewList found current (GL_COMPILE
+	 * puts it back at glEndList) and where a block's own colours begin.
+	 */
+	MGLColor                DlCompileColour;
+	MGLNormal               DlCompileNormal;
+	GLint                   DlCompileBind[2];
+	GLuint                  DlCompileActive;
+	int                     DlFirstColour;
+
 };
 
 #define     CurrentT  (&(context->Texture[context->TextureNr]))

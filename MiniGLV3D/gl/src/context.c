@@ -4135,11 +4135,20 @@ static void gl_ClearViaQuad(GLcontext context, GLbitfield mask)
 	            (GLboolean)(do_color && s_cr), (GLboolean)(do_color && s_cg),
 	            (GLboolean)(do_color && s_cb), (GLboolean)(do_color && s_ca));
 
-	GLColor4f(context,
-	          (GLfloat)((cc >> 16) & 0xFF) * (1.0f / 255.0f),
-	          (GLfloat)((cc >>  8) & 0xFF) * (1.0f / 255.0f),
-	          (GLfloat)( cc        & 0xFF) * (1.0f / 255.0f),
-	          (GLfloat)((cc >> 24) & 0xFF) * (1.0f / 255.0f));
+	/* Not recorded into a list being compiled (dlist.c): this colour is the
+	 * clear's own, put back below. */
+	{
+		extern int g_mglv3d_dl_record;
+		int        keep_rec = g_mglv3d_dl_record;
+
+		g_mglv3d_dl_record = 0;
+		GLColor4f(context,
+		          (GLfloat)((cc >> 16) & 0xFF) * (1.0f / 255.0f),
+		          (GLfloat)((cc >>  8) & 0xFF) * (1.0f / 255.0f),
+		          (GLfloat)( cc        & 0xFF) * (1.0f / 255.0f),
+		          (GLfloat)((cc >> 24) & 0xFF) * (1.0f / 255.0f));
+		g_mglv3d_dl_record = keep_rec;
+	}
 
 	z = do_depth ? (GLfloat)(context->ClearDepth * 2.0 - 1.0) : 0.0f;
 

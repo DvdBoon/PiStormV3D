@@ -988,9 +988,17 @@ static V3DTexture *tex_NewObject(GLcontext context, GLuint name)
 	return tex;
 }
 
+extern int       g_mglv3d_dl_record;   /* dlist.c */
+extern void      dl_RecordBindTexture(GLcontext context, GLenum target, GLuint texture);
+
 void GLBindTexture(GLcontext context, GLenum target, GLuint texture)
 {
    int active;
+
+	/* While a display list is compiled the bind is recorded in it, and done
+	 * now as well (dlist.c, dl_RecordBindTexture). */
+	if (g_mglv3d_dl_record)
+		dl_RecordBindTexture(context, target, texture);
 
 	/* GL_TEXTURE_2D is the only target this driver has; any other one is
 	 * refused, and the binding is left alone. */
