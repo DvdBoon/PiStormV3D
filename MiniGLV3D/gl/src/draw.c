@@ -6688,6 +6688,11 @@ void mglv3d_ContextSwitch(GLcontext from, GLcontext to)
 		MGLFlushPendingRender(from);
 
 	s_dd.gen = 0xFFFFFFFFUL;
+	/* The flat-shade flags live in each context's own control list, but
+	 * whether a draw must sync them is one global: the incoming context may
+	 * still have flags set in its pass while the outgoing one cleared the
+	 * global. Its next draw syncs them (s_dd above no longer vouches). */
+	s_flat_fs = 1;
 	for (i = 0; i < D_TEXCACHE_SIZE; i++)
 		s_texcache[i].tex = NULL;
 	s_srec.valid    = 0;
