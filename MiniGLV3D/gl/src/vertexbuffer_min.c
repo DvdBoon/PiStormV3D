@@ -54,6 +54,8 @@
  */
 
 #include "sysinc.h"
+#include <stdlib.h>
+#include <string.h>
 #include "../../backend/hw/v3d_debug.h"
 
 extern void fog_Set(GLcontext context);
@@ -92,6 +94,9 @@ void GLBegin(GLcontext context, GLenum mode)
 	 * callers (see GLVertex4f). */
 	context->CurTexQ0 = 1.0f;
 	context->VertexBufferPointer = 0;
+	/* Units 2 and 3's per-vertex coordinates start again with the block
+	 * (context.h, ExtTexCoords). */
+	context->ExtTexFilled = 0;
 	/* No vertex in the block yet, so none carries a real w or q. */
 	context->VBRealW = GL_FALSE;
 	/* Reset per glBegin/glEnd sequence; see context.h's comment on
@@ -760,23 +765,78 @@ void GLTexCoord4fv(GLcontext context, GLfloat *v)
 }
 
 /*
+ * Units 2 and 3's per-vertex coordinates (context.h, ExtTexCoords): vertices
+ * ExtTexFilled .. upto-1 take the current pair. glMultiTexCoord2fARB calls it
+ * before it changes the pair, the extended draw (drawext.c) before it
+ * packs. The array grows with the block; without memory the vertices keep no
+ * pair of their own (the draw then gives every vertex the current one).
+ */
+void vb_ExtTexFill(GLcontext context, int upto)
+{
+	GLfloat *p;
+	int i;
+
+	if (upto <= context->ExtTexFilled)
+		return;
+	if (upto > context->ExtTexCapacity)
+	{
+		int cap = ((int)context->VertexBufferSize > upto) ? (int)context->VertexBufferSize : upto;
+		GLfloat *n = (GLfloat *)malloc((size_t)cap * 4 * sizeof(GLfloat));
+
+		if (n == NULL)
+		{
+			context->ExtTexFilled = 0;
+			return;
+		}
+		if (context->ExtTexCoords != NULL)
+		{
+			memcpy(n, context->ExtTexCoords, (size_t)context->ExtTexFilled * 4 * sizeof(GLfloat));
+			free(context->ExtTexCoords);
+		}
+		context->ExtTexCoords   = n;
+		context->ExtTexCapacity = cap;
+	}
+	p = context->ExtTexCoords + context->ExtTexFilled * 4;
+	for (i = context->ExtTexFilled; i < upto; i++, p += 4)
+	{
+		p[0] = context->CurTexST23[0][0];
+		p[1] = context->CurTexST23[0][1];
+		p[2] = context->CurTexST23[1][0];
+		p[3] = context->CurTexST23[1][1];
+	}
+	context->ExtTexFilled = upto;
+}
+
+/*
  * Ported from minigl.h's inline (USE_MGLAPI-only)
  * `glActiveTextureARB`/`glMultiTexCoord2fARB`/`glMultiTexCoord2fvARB`
  * bodies (GLActiveTextureARB is in texture.c), which never compile in
  * here, like GLTexCoord2f/4f's (see that comment above). `unit - GL_TEXTURE0_ARB` selects which of MGLVertex_t's
  * two texcoord pairs the vertex gets -- `.v.u0/.v0` for unit 0,
- * `.v.u1/.v1` for unit 1 -- matching MAX_TEXUNIT == 2 (vertexbuffer.h). An
- * out-of-range unit is refused with GL_INVALID_ENUM.
+ * `.v.u1/.v1` for unit 1 -- matching MAX_TEXUNIT == 2 (vertexbuffer.h).
+ * Units 2 and 3 are not in MGLVertex: their pairs go into a side array
+ * parallel to the vertex buffer (context.h, ExtTexCoords), so no other draw
+ * pays for them. An out-of-range unit is refused with GL_INVALID_ENUM.
  */
 void GLMultiTexCoord2fARB(GLcontext context, GLenum unit, GLfloat s, GLfloat t)
 {
 	int u = unit - GL_TEXTURE0_ARB;
 
-	/* `>=`, not `>`: unit MAX_TEXUNIT is already out of range, and letting
-	 * GL_TEXTURE2_ARB through here would overwrite unit 1's texcoord. */
-	if (u < 0 || u >= MAX_TEXUNIT)
+	/* `>=`, not `>`: unit MGL_TEXUNITS is already out of range. */
+	if (u < 0 || u >= MGL_TEXUNITS)
 	{
 		GLFlagError(context, 1, GL_INVALID_ENUM);
+		return;
+	}
+
+	/* Units 2 and 3: the vertices since their last change take the pair
+	 * current until now, then the new pair is current (the draw gives the
+	 * rest of the block the current one -- vb_ExtTexFill). */
+	if (u >= MAX_TEXUNIT)
+	{
+		vb_ExtTexFill(context, context->VertexBufferPointer);
+		context->CurTexST23[u - MAX_TEXUNIT][0] = s;
+		context->CurTexST23[u - MAX_TEXUNIT][1] = t;
 		return;
 	}
 

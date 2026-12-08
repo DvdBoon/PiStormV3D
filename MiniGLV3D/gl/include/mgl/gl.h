@@ -350,6 +350,71 @@ typedef unsigned int    GLenum;
 #define GL_TEXTURE2                      0x84C2
 #define GL_TEXTURE3                      0x84C3
 #define GL_MAX_TEXTURE_UNITS_ARB         0x84E2
+	/* Four texture units (GL_MAX_TEXTURE_UNITS_ARB answers 4), and the active
+	 * and client-active unit as glGet reads them. MAX_TEXUNIT above stays 2:
+	 * it sizes the context's original per-unit arrays, which units 0 and 1
+	 * keep; units 2 and 3 live in the context's appended TexUnit[] (context.h).
+	 * Real GL values, as GL_TEXTURE0_ARB's. */
+#define GL_ACTIVE_TEXTURE_ARB            0x84E0
+#define GL_CLIENT_ACTIVE_TEXTURE_ARB     0x84E1
+#define GL_ACTIVE_TEXTURE                0x84E0
+#define GL_CLIENT_ACTIVE_TEXTURE         0x84E1
+#define GL_MAX_TEXTURE_UNITS             0x84E2
+	/* GL_ARB_texture_env_combine (GL 1.3's GL_COMBINE), with
+	 * GL_ARB_texture_env_dot3's two functions and GL_ARB_texture_env_crossbar's
+	 * GL_TEXTUREn sources: glTexEnvi's GL_COMBINE mode and its parameters,
+	 * per unit. GL_RGB_SCALE and GL_ALPHA_SCALE (GL 1.0's 0x0D1C, above) take
+	 * 1, 2 or 4. A unit in GL_COMBINE -- or any unit above 1 -- draws through
+	 * shaders written for the texture state at the first draw (drawext.c).
+	 * Real GL values. */
+#define GL_COMBINE                       0x8570
+#define GL_COMBINE_RGB                   0x8571
+#define GL_COMBINE_ALPHA                 0x8572
+#define GL_RGB_SCALE                     0x8573
+#define GL_ADD_SIGNED                    0x8574
+#define GL_INTERPOLATE                   0x8575
+#define GL_CONSTANT                      0x8576
+#define GL_PRIMARY_COLOR                 0x8577
+#define GL_PREVIOUS                      0x8578
+#define GL_SOURCE0_RGB                   0x8580
+#define GL_SOURCE1_RGB                   0x8581
+#define GL_SOURCE2_RGB                   0x8582
+#define GL_SOURCE0_ALPHA                 0x8588
+#define GL_SOURCE1_ALPHA                 0x8589
+#define GL_SOURCE2_ALPHA                 0x858A
+#define GL_OPERAND0_RGB                  0x8590
+#define GL_OPERAND1_RGB                  0x8591
+#define GL_OPERAND2_RGB                  0x8592
+#define GL_OPERAND0_ALPHA                0x8598
+#define GL_OPERAND1_ALPHA                0x8599
+#define GL_OPERAND2_ALPHA                0x859A
+#define GL_SUBTRACT                      0x84E7
+#define GL_DOT3_RGB                      0x86AE
+#define GL_DOT3_RGBA                     0x86AF
+#define GL_COMBINE_ARB                   0x8570
+#define GL_COMBINE_RGB_ARB               0x8571
+#define GL_COMBINE_ALPHA_ARB             0x8572
+#define GL_RGB_SCALE_ARB                 0x8573
+#define GL_ADD_SIGNED_ARB                0x8574
+#define GL_INTERPOLATE_ARB               0x8575
+#define GL_CONSTANT_ARB                  0x8576
+#define GL_PRIMARY_COLOR_ARB             0x8577
+#define GL_PREVIOUS_ARB                  0x8578
+#define GL_SOURCE0_RGB_ARB               0x8580
+#define GL_SOURCE1_RGB_ARB               0x8581
+#define GL_SOURCE2_RGB_ARB               0x8582
+#define GL_SOURCE0_ALPHA_ARB             0x8588
+#define GL_SOURCE1_ALPHA_ARB             0x8589
+#define GL_SOURCE2_ALPHA_ARB             0x858A
+#define GL_OPERAND0_RGB_ARB              0x8590
+#define GL_OPERAND1_RGB_ARB              0x8591
+#define GL_OPERAND2_RGB_ARB              0x8592
+#define GL_OPERAND0_ALPHA_ARB            0x8598
+#define GL_OPERAND1_ALPHA_ARB            0x8599
+#define GL_OPERAND2_ALPHA_ARB            0x859A
+#define GL_SUBTRACT_ARB                  0x84E7
+#define GL_DOT3_RGB_ARB                  0x86AE
+#define GL_DOT3_RGBA_ARB                 0x86AF
 #define MGL_LOCK_AUTOMATIC               0x7010
 #define MGL_LOCK_MANUAL                  0x7011
 #define MGL_LOCK_SMART                   0x7012

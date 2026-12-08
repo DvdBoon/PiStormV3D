@@ -328,6 +328,34 @@ typedef struct MGLBufferObject_t
 	GLenum      idx_type;
 } MGLBufferObject;
 
+/*
+ * A texture unit's state beyond the original two units' fields (GL 1.3,
+ * GL_ARB_multitexture's four units and GL_ARB_texture_env_combine). Units 0
+ * and 1 keep their enable, binding, environment mode and colour where they
+ * always were (Texture2D_State[], CurrentBinding / VirtualBinding, TexEnv[],
+ * TexEnvColor[]): every draw reads those, and minigl.h's inlines bake the
+ * context's offsets. Units 2 and 3 have theirs here, in the first four fields
+ * (unused for units 0 and 1); the combine state is here for all four.
+ * texture.c's tex_Unit* accessors pick the field for a unit. Stage C's
+ * per-unit target and texgen belong here too.
+ */
+#define MGL_TEXUNITS 4
+typedef struct MGLTexUnit_t
+{
+	GLboolean   Enabled2D;          /* units 2, 3: glEnable(GL_TEXTURE_2D) */
+	GLint       Binding;            /* units 2, 3: the bound texture's name */
+	GLenum      EnvMode;            /* units 2, 3: GL_TEXTURE_ENV_MODE */
+	GLfloat     EnvColor[4];        /* units 2, 3: GL_TEXTURE_ENV_COLOR */
+	GLenum      CombineRGB;         /* GL_COMBINE_RGB */
+	GLenum      CombineAlpha;       /* GL_COMBINE_ALPHA */
+	GLenum      SourceRGB[3];       /* GL_SOURCEn_RGB */
+	GLenum      SourceAlpha[3];     /* GL_SOURCEn_ALPHA */
+	GLenum      OperandRGB[3];      /* GL_OPERANDn_RGB */
+	GLenum      OperandAlpha[3];    /* GL_OPERANDn_ALPHA */
+	GLfloat     RGBScale;           /* GL_RGB_SCALE: 1, 2 or 4 */
+	GLfloat     AlphaScale;         /* GL_ALPHA_SCALE: 1, 2 or 4 */
+} MGLTexUnit;
+
 /* Framebuffer and renderbuffer objects: defined in gl/src/fbo.c. */
 struct MGLFramebuffer_t;
 struct MGLRenderbuffer_t;
@@ -1260,6 +1288,49 @@ struct GLcontext_t
 	GLuint                  DlCompileActive;
 	int                     DlFirstColour;
 
+	/*
+	 * FOUR TEXTURE UNITS AND GL_COMBINE. APPENDED, per the rule above. See
+	 * MGLTexUnit for which unit's state lives where.
+	 */
+	MGLTexUnit              TexUnit[MGL_TEXUNITS];
+
+	/* Units 2 and 3's current texture coordinate, s and t each
+	 * (glMultiTexCoord2fARB). Units 0 and 1 have CurTexU0/V0, CurTexU1/V1. */
+	GLfloat                 CurTexST23[2][2];
+
+	/*
+	 * TRUE when a draw needs the generated shaders (drawext.c): unit
+	 * 2 or 3 enabled, or GL_COMBINE on an enabled unit. Kept by the calls that
+	 * change either (texture.c, tex_UpdateExtended), so every other draw pays
+	 * one test of it.
+	 */
+	GLboolean               ExtTexDraw;
+
+	/*
+	 * Units 2 and 3's texture coordinates per vertex of an immediate-mode
+	 * block, PARALLEL to VertexBuffer -- s2 t2 s3 t3, four floats a vertex --
+	 * so MGLVertex keeps its size and no other draw pays for them. Filled
+	 * lazily: the first ExtTexFilled vertices hold theirs; a glMultiTexCoord
+	 * for unit 2 or 3 writes the current pair into the vertices since, and
+	 * the draw fills the rest. GLBegin restarts it. Grown with VertexBuffer's
+	 * size when needed (ExtTexCapacity vertices); freed with the context.
+	 */
+	GLfloat *               ExtTexCoords;
+	int                     ExtTexCapacity;
+	int                     ExtTexFilled;
+
+	/* Units 2 and 3's texture coordinate arrays (glClientActiveTextureARB
+	 * with glTexCoordPointer and GL_TEXTURE_COORD_ARRAY): accepted and kept,
+	 * so they do not land on unit 0's, but not drawn from -- an array draw
+	 * gives those units their current coordinate. */
+	const GLvoid *          TexCoordPointer23[2];
+	GLint                   TexCoordSize23[2];
+	GLint                   TexCoordStride23[2];
+	GLboolean               TexCoordArray23[2];
+
+	/* The generated programs (drawext.c): this context's cache of
+	 * them and their GPU code. Freed with the context. */
+	void *                  ExtProgs;
 };
 
 #define     CurrentT  (&(context->Texture[context->TextureNr]))
