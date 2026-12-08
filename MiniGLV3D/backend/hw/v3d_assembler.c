@@ -7791,8 +7791,9 @@ static const char* g_vertex_shader_lit_assembly[] =
     "ftoin rf9, rf9 ; fmul rf13, rf6, r4",
     /* The Z scale and offset come from the uniform stream
      * (v3d_my_uniforms.z_scale / .z_offset, draw.c), APPENDED after the 16
-     * matrix values -- so these two reads must stay the LAST ldunif* in this
-     * shader. rf0/rf1 held x_m/y_m and are dead from the end of the matrix
+     * matrix values; the lighting tail (draw.c: modelview, normal matrix,
+     * light) follows them, read from the eye-space block below on -- so these
+     * two reads must stay between the matrix and the tail's first word. rf0/rf1 held x_m/y_m and are dead from the end of the matrix
      * multiply above to the end of the shader, so no new register is needed.
      * Two instructions of slack before first use; the matrix multiply above
      * proves one is enough. */
@@ -7857,36 +7858,39 @@ static const char* g_vertex_shader_lit_assembly[] =
     "nop ; fmul rf9, rf9, r4",
 
     /* ---------------------------------------------------------------- LIGHTING
-     * Object space, one light, ambient + diffuse + specular.
+     * Eye space, one light, ambient + diffuse + specular.
      *
      * r4 IS FREE HERE. It carried 1/w from "or recip, rf7, rf7" up to the
-     * "stvpmv 3, r4" just above, and nothing reads it again, so both SFU
-     * lookups below can use it without disturbing the matrix core. The block
+     * "stvpmv 3, r4" above, and nothing reads that value again, so the SFU
+     * lookups from there on -- the rsqrt that renormalised N above, and the
+     * rsqrt and log/exp lookups below -- can use it without disturbing the
+     * matrix core. The block
      * sits between the position stores and the colour stores for exactly that
      * reason.
      *
      * THE UNIFORM TAIL IS POSITIONAL -- ldunif carries no address. It is read
-     * in this order and the CPU writes it in this order: light position (3),
-     * view direction (3), shininess (1), diffuse product (3), specular product (3), base
-     * colour (3), shininess (1), diffuse product (3), specular product (3), base
-     * colour (3), alpha (1) -- SEVENTEEN words, and seventeen instructions
-     * minimum: one signal field per instruction is a hardware floor.
+     * in this order and the CPU writes it in this order (draw.c's lit tail,
+     * words 21..34): light position (3), shininess (1), diffuse product (3),
+     * specular product (3), base colour (3), alpha (1) -- FOURTEEN words, and
+     * fourteen instructions minimum: one signal field per instruction is a
+     * hardware floor.
      *
-     * The two trailing z_scale/z_offset ldunifrf above MUST stay the last reads
-     * before the first read here, or the tail's first word arrives as z_scale.
+     * Words 0..20 of the tail (modelview 12, normal matrix 9) are read in the
+     * eye-space block above, right after z_scale/z_offset; nothing else may
+     * read the stream in between, or every later word arrives one place off.
      *
      * Every operand pair keeps to at most TWO register-file reads, which is the
      * port limit; partial products live in the accumulators r0-r2.
      */
 
     /* Zero, made by subtracting rf3 from itself -- the idiom the screen-space
-     * conversion above already uses. rf3 holds w_m = 1.0 and is dead from the end
-     * of the matrix multiply, so 1.0 needs no register of its own. */
+     * conversion above already uses. rf3 holds w_m (1.0, or the real w in the real-w
+     * shapes), finite, so rf3 - rf3 is an exact zero and needs no constant. */
     "fsub rf18, rf3, rf3 ; nop",
 
-    /* L = light_position_object - vertex_position_object. The light arrives
-     * already carried into object space by the CPU (draw.c), once per draw,
-     * which is why no inverse matrix appears in this shader. */
+    /* L = light_position_eye - vertex_position_eye. The light position is in
+     * eye space already: GL transforms it by the modelview in force at
+     * glLightfv(GL_POSITION) time, and light.c stores it so. */
     "nop ; nop ; ldunif",
     "fsub rf19, r5, rf4 ; nop ; ldunif",
     "fsub rf20, r5, rf5 ; nop ; ldunif",
@@ -7915,9 +7919,9 @@ static const char* g_vertex_shader_lit_assembly[] =
     "nop ; fmul rf20, rf20, r4",
     "nop ; fmul rf21, rf21, r4",
 
-    /* H = Lhat + Vobj, the half vector. V is the eye-space view direction
-     * (0,0,1) carried into object space and normalised by the CPU;
-     * GL_LIGHT_MODEL_LOCAL_VIEWER is false, so it is constant for the draw. */
+    /* H = Lhat + V, the half vector. V is the eye-space view direction
+     * (0,0,1), constant: GL_LIGHT_MODEL_LOCAL_VIEWER is not implemented, so
+     * the viewer is at infinity. */
     "or rf25, rf19, rf19 ; nop",
     "or rf26, rf20, rf20 ; nop",
     "fadd rf27, rf21, rf3 ; nop",
@@ -7974,7 +7978,7 @@ static const char* g_vertex_shader_lit_assembly[] =
     "or exp, r0, r0 ; nop",
     "nop ; nop",
 
-    /* colour = base + diffuse_product * (N.L) + specular_product * (N.H)^10.
+    /* colour = base + diffuse_product * (N.L) + specular_product * (N.H)^shininess.
      * The products are folded on the CPU (light.c), so no light x material
      * multiply happens per vertex. */
     "nop ; nop ; ldunif",
@@ -8090,8 +8094,9 @@ static const char* g_vertex_shader_lit_colormaterial_assembly[] = {
     "ftoin rf9, rf9 ; fmul rf13, rf6, r4",
     /* The Z scale and offset come from the uniform stream
      * (v3d_my_uniforms.z_scale / .z_offset, draw.c), APPENDED after the 16
-     * matrix values -- so these two reads must stay the LAST ldunif* in this
-     * shader. rf0/rf1 held x_m/y_m and are dead from the end of the matrix
+     * matrix values; the lighting tail (draw.c: modelview, normal matrix,
+     * light) follows them, read from the eye-space block below on -- so these
+     * two reads must stay between the matrix and the tail's first word. rf0/rf1 held x_m/y_m and are dead from the end of the matrix
      * multiply above to the end of the shader, so no new register is needed.
      * Two instructions of slack before first use; the matrix multiply above
      * proves one is enough. */
@@ -8156,36 +8161,39 @@ static const char* g_vertex_shader_lit_colormaterial_assembly[] = {
     "nop ; fmul rf9, rf9, r4",
 
     /* ---------------------------------------------------------------- LIGHTING
-     * Object space, one light, ambient + diffuse + specular.
+     * Eye space, one light, ambient + diffuse + specular.
      *
      * r4 IS FREE HERE. It carried 1/w from "or recip, rf7, rf7" up to the
-     * "stvpmv 3, r4" just above, and nothing reads it again, so both SFU
-     * lookups below can use it without disturbing the matrix core. The block
+     * "stvpmv 3, r4" above, and nothing reads that value again, so the SFU
+     * lookups from there on -- the rsqrt that renormalised N above, and the
+     * rsqrt and log/exp lookups below -- can use it without disturbing the
+     * matrix core. The block
      * sits between the position stores and the colour stores for exactly that
      * reason.
      *
      * THE UNIFORM TAIL IS POSITIONAL -- ldunif carries no address. It is read
-     * in this order and the CPU writes it in this order: light position (3),
-     * view direction (3), shininess (1), diffuse product (3), specular product (3), base
-     * colour (3), shininess (1), diffuse product (3), specular product (3), base
-     * colour (3), alpha (1) -- SEVENTEEN words, and seventeen instructions
-     * minimum: one signal field per instruction is a hardware floor.
+     * in this order and the CPU writes it in this order (draw.c's lit tail,
+     * words 21..34): light position (3), shininess (1), diffuse product (3),
+     * specular product (3), base colour (3), alpha (1) -- FOURTEEN words, and
+     * fourteen instructions minimum: one signal field per instruction is a
+     * hardware floor.
      *
-     * The two trailing z_scale/z_offset ldunifrf above MUST stay the last reads
-     * before the first read here, or the tail's first word arrives as z_scale.
+     * Words 0..20 of the tail (modelview 12, normal matrix 9) are read in the
+     * eye-space block above, right after z_scale/z_offset; nothing else may
+     * read the stream in between, or every later word arrives one place off.
      *
      * Every operand pair keeps to at most TWO register-file reads, which is the
      * port limit; partial products live in the accumulators r0-r2.
      */
 
     /* Zero, made by subtracting rf3 from itself -- the idiom the screen-space
-     * conversion above already uses. rf3 holds w_m = 1.0 and is dead from the end
-     * of the matrix multiply, so 1.0 needs no register of its own. */
+     * conversion above already uses. rf3 holds w_m (1.0, or the real w in the real-w
+     * shapes), finite, so rf3 - rf3 is an exact zero and needs no constant. */
     "fsub rf18, rf3, rf3 ; nop",
 
-    /* L = light_position_object - vertex_position_object. The light arrives
-     * already carried into object space by the CPU (draw.c), once per draw,
-     * which is why no inverse matrix appears in this shader. */
+    /* L = light_position_eye - vertex_position_eye. The light position is in
+     * eye space already: GL transforms it by the modelview in force at
+     * glLightfv(GL_POSITION) time, and light.c stores it so. */
     "nop ; nop ; ldunif",
     "fsub rf19, r5, rf4 ; nop ; ldunif",
     "fsub rf20, r5, rf5 ; nop ; ldunif",
@@ -8214,9 +8222,9 @@ static const char* g_vertex_shader_lit_colormaterial_assembly[] = {
     "nop ; fmul rf20, rf20, r4",
     "nop ; fmul rf21, rf21, r4",
 
-    /* H = Lhat + Vobj, the half vector. V is the eye-space view direction
-     * (0,0,1) carried into object space and normalised by the CPU;
-     * GL_LIGHT_MODEL_LOCAL_VIEWER is false, so it is constant for the draw. */
+    /* H = Lhat + V, the half vector. V is the eye-space view direction
+     * (0,0,1), constant: GL_LIGHT_MODEL_LOCAL_VIEWER is not implemented, so
+     * the viewer is at infinity. */
     "or rf25, rf19, rf19 ; nop",
     "or rf26, rf20, rf20 ; nop",
     "fadd rf27, rf21, rf3 ; nop",
@@ -8273,7 +8281,7 @@ static const char* g_vertex_shader_lit_colormaterial_assembly[] = {
     "or exp, r0, r0 ; nop",
     "nop ; nop",
 
-    /* colour = base + diffuse_product * (N.L) + specular_product * (N.H)^10.
+    /* colour = base + diffuse_product * (N.L) + specular_product * (N.H)^shininess.
      * The products are folded on the CPU (light.c), so no light x material
      * multiply happens per vertex. */
     "nop ; nop ; ldunif",
@@ -8415,8 +8423,9 @@ static const char* g_vertex_shader_lit_textured_assembly[] =
     "ftoin rf9, rf9 ; fmul rf13, rf6, r4",
     /* The Z scale and offset come from the uniform stream
      * (v3d_my_uniforms.z_scale / .z_offset, draw.c), APPENDED after the 16
-     * matrix values -- so these two reads must stay the LAST ldunif* in this
-     * shader. rf0/rf1 held x_m/y_m and are dead from the end of the matrix
+     * matrix values; the lighting tail (draw.c: modelview, normal matrix,
+     * light) follows them, read from the eye-space block below on -- so these
+     * two reads must stay between the matrix and the tail's first word. rf0/rf1 held x_m/y_m and are dead from the end of the matrix
      * multiply above to the end of the shader, so no new register is needed.
      * Two instructions of slack before first use; the matrix multiply above
      * proves one is enough. */
@@ -8481,36 +8490,39 @@ static const char* g_vertex_shader_lit_textured_assembly[] =
     "nop ; fmul rf9, rf9, r4",
 
     /* ---------------------------------------------------------------- LIGHTING
-     * Object space, one light, ambient + diffuse + specular.
+     * Eye space, one light, ambient + diffuse + specular.
      *
      * r4 IS FREE HERE. It carried 1/w from "or recip, rf7, rf7" up to the
-     * "stvpmv 3, r4" just above, and nothing reads it again, so both SFU
-     * lookups below can use it without disturbing the matrix core. The block
+     * "stvpmv 3, r4" above, and nothing reads that value again, so the SFU
+     * lookups from there on -- the rsqrt that renormalised N above, and the
+     * rsqrt and log/exp lookups below -- can use it without disturbing the
+     * matrix core. The block
      * sits between the position stores and the colour stores for exactly that
      * reason.
      *
      * THE UNIFORM TAIL IS POSITIONAL -- ldunif carries no address. It is read
-     * in this order and the CPU writes it in this order: light position (3),
-     * view direction (3), shininess (1), diffuse product (3), specular product (3), base
-     * colour (3), shininess (1), diffuse product (3), specular product (3), base
-     * colour (3), alpha (1) -- SEVENTEEN words, and seventeen instructions
-     * minimum: one signal field per instruction is a hardware floor.
+     * in this order and the CPU writes it in this order (draw.c's lit tail,
+     * words 21..34): light position (3), shininess (1), diffuse product (3),
+     * specular product (3), base colour (3), alpha (1) -- FOURTEEN words, and
+     * fourteen instructions minimum: one signal field per instruction is a
+     * hardware floor.
      *
-     * The two trailing z_scale/z_offset ldunifrf above MUST stay the last reads
-     * before the first read here, or the tail's first word arrives as z_scale.
+     * Words 0..20 of the tail (modelview 12, normal matrix 9) are read in the
+     * eye-space block above, right after z_scale/z_offset; nothing else may
+     * read the stream in between, or every later word arrives one place off.
      *
      * Every operand pair keeps to at most TWO register-file reads, which is the
      * port limit; partial products live in the accumulators r0-r2.
      */
 
     /* Zero, made by subtracting rf3 from itself -- the idiom the screen-space
-     * conversion above already uses. rf3 holds w_m = 1.0 and is dead from the end
-     * of the matrix multiply, so 1.0 needs no register of its own. */
+     * conversion above already uses. rf3 holds w_m (1.0, or the real w in the real-w
+     * shapes), finite, so rf3 - rf3 is an exact zero and needs no constant. */
     "fsub rf22, rf3, rf3 ; nop",
 
-    /* L = light_position_object - vertex_position_object. The light arrives
-     * already carried into object space by the CPU (draw.c), once per draw,
-     * which is why no inverse matrix appears in this shader. */
+    /* L = light_position_eye - vertex_position_eye. The light position is in
+     * eye space already: GL transforms it by the modelview in force at
+     * glLightfv(GL_POSITION) time, and light.c stores it so. */
     "nop ; nop ; ldunif",
     "fsub rf23, r5, rf4 ; nop ; ldunif",
     "fsub rf24, r5, rf5 ; nop ; ldunif",
@@ -8539,9 +8551,9 @@ static const char* g_vertex_shader_lit_textured_assembly[] =
     "nop ; fmul rf24, rf24, r4",
     "nop ; fmul rf25, rf25, r4",
 
-    /* H = Lhat + Vobj, the half vector. V is the eye-space view direction
-     * (0,0,1) carried into object space and normalised by the CPU;
-     * GL_LIGHT_MODEL_LOCAL_VIEWER is false, so it is constant for the draw. */
+    /* H = Lhat + V, the half vector. V is the eye-space view direction
+     * (0,0,1), constant: GL_LIGHT_MODEL_LOCAL_VIEWER is not implemented, so
+     * the viewer is at infinity. */
     "or rf26, rf23, rf23 ; nop",
     "or rf27, rf24, rf24 ; nop",
     "fadd rf28, rf25, rf3 ; nop",
@@ -8599,7 +8611,7 @@ static const char* g_vertex_shader_lit_textured_assembly[] =
     "or exp, r0, r0 ; nop",
     "nop ; nop",
 
-    /* colour = base + diffuse_product * (N.L) + specular_product * (N.H)^10.
+    /* colour = base + diffuse_product * (N.L) + specular_product * (N.H)^shininess.
      * The products are folded on the CPU (light.c), so no light x material
      * multiply happens per vertex. */
     "nop ; nop ; ldunif",
@@ -8724,8 +8736,9 @@ static const char* g_vertex_shader_lit_textured_colormaterial_assembly[] = {
     "ftoin rf9, rf9 ; fmul rf13, rf6, r4",
     /* The Z scale and offset come from the uniform stream
      * (v3d_my_uniforms.z_scale / .z_offset, draw.c), APPENDED after the 16
-     * matrix values -- so these two reads must stay the LAST ldunif* in this
-     * shader. rf0/rf1 held x_m/y_m and are dead from the end of the matrix
+     * matrix values; the lighting tail (draw.c: modelview, normal matrix,
+     * light) follows them, read from the eye-space block below on -- so these
+     * two reads must stay between the matrix and the tail's first word. rf0/rf1 held x_m/y_m and are dead from the end of the matrix
      * multiply above to the end of the shader, so no new register is needed.
      * Two instructions of slack before first use; the matrix multiply above
      * proves one is enough. */
@@ -8790,36 +8803,39 @@ static const char* g_vertex_shader_lit_textured_colormaterial_assembly[] = {
     "nop ; fmul rf9, rf9, r4",
 
     /* ---------------------------------------------------------------- LIGHTING
-     * Object space, one light, ambient + diffuse + specular.
+     * Eye space, one light, ambient + diffuse + specular.
      *
      * r4 IS FREE HERE. It carried 1/w from "or recip, rf7, rf7" up to the
-     * "stvpmv 3, r4" just above, and nothing reads it again, so both SFU
-     * lookups below can use it without disturbing the matrix core. The block
+     * "stvpmv 3, r4" above, and nothing reads that value again, so the SFU
+     * lookups from there on -- the rsqrt that renormalised N above, and the
+     * rsqrt and log/exp lookups below -- can use it without disturbing the
+     * matrix core. The block
      * sits between the position stores and the colour stores for exactly that
      * reason.
      *
      * THE UNIFORM TAIL IS POSITIONAL -- ldunif carries no address. It is read
-     * in this order and the CPU writes it in this order: light position (3),
-     * view direction (3), shininess (1), diffuse product (3), specular product (3), base
-     * colour (3), shininess (1), diffuse product (3), specular product (3), base
-     * colour (3), alpha (1) -- SEVENTEEN words, and seventeen instructions
-     * minimum: one signal field per instruction is a hardware floor.
+     * in this order and the CPU writes it in this order (draw.c's lit tail,
+     * words 21..34): light position (3), shininess (1), diffuse product (3),
+     * specular product (3), base colour (3), alpha (1) -- FOURTEEN words, and
+     * fourteen instructions minimum: one signal field per instruction is a
+     * hardware floor.
      *
-     * The two trailing z_scale/z_offset ldunifrf above MUST stay the last reads
-     * before the first read here, or the tail's first word arrives as z_scale.
+     * Words 0..20 of the tail (modelview 12, normal matrix 9) are read in the
+     * eye-space block above, right after z_scale/z_offset; nothing else may
+     * read the stream in between, or every later word arrives one place off.
      *
      * Every operand pair keeps to at most TWO register-file reads, which is the
      * port limit; partial products live in the accumulators r0-r2.
      */
 
     /* Zero, made by subtracting rf3 from itself -- the idiom the screen-space
-     * conversion above already uses. rf3 holds w_m = 1.0 and is dead from the end
-     * of the matrix multiply, so 1.0 needs no register of its own. */
+     * conversion above already uses. rf3 holds w_m (1.0, or the real w in the real-w
+     * shapes), finite, so rf3 - rf3 is an exact zero and needs no constant. */
     "fsub rf22, rf3, rf3 ; nop",
 
-    /* L = light_position_object - vertex_position_object. The light arrives
-     * already carried into object space by the CPU (draw.c), once per draw,
-     * which is why no inverse matrix appears in this shader. */
+    /* L = light_position_eye - vertex_position_eye. The light position is in
+     * eye space already: GL transforms it by the modelview in force at
+     * glLightfv(GL_POSITION) time, and light.c stores it so. */
     "nop ; nop ; ldunif",
     "fsub rf23, r5, rf4 ; nop ; ldunif",
     "fsub rf24, r5, rf5 ; nop ; ldunif",
@@ -8848,9 +8864,9 @@ static const char* g_vertex_shader_lit_textured_colormaterial_assembly[] = {
     "nop ; fmul rf24, rf24, r4",
     "nop ; fmul rf25, rf25, r4",
 
-    /* H = Lhat + Vobj, the half vector. V is the eye-space view direction
-     * (0,0,1) carried into object space and normalised by the CPU;
-     * GL_LIGHT_MODEL_LOCAL_VIEWER is false, so it is constant for the draw. */
+    /* H = Lhat + V, the half vector. V is the eye-space view direction
+     * (0,0,1), constant: GL_LIGHT_MODEL_LOCAL_VIEWER is not implemented, so
+     * the viewer is at infinity. */
     "or rf26, rf23, rf23 ; nop",
     "or rf27, rf24, rf24 ; nop",
     "fadd rf28, rf25, rf3 ; nop",
@@ -8908,7 +8924,7 @@ static const char* g_vertex_shader_lit_textured_colormaterial_assembly[] = {
     "or exp, r0, r0 ; nop",
     "nop ; nop",
 
-    /* colour = base + diffuse_product * (N.L) + specular_product * (N.H)^10.
+    /* colour = base + diffuse_product * (N.L) + specular_product * (N.H)^shininess.
      * The products are folded on the CPU (light.c), so no light x material
      * multiply happens per vertex. */
     "nop ; nop ; ldunif",
@@ -9082,8 +9098,9 @@ static const char* g_vertex_shader_lit_multitexture_assembly[] = {
     "ftoin rf9, rf9 ; fmul rf13, rf6, r4",
     /* The Z scale and offset come from the uniform stream
      * (v3d_my_uniforms.z_scale / .z_offset, draw.c), APPENDED after the 16
-     * matrix values -- so these two reads must stay the LAST ldunif* in this
-     * shader. rf0/rf1 held x_m/y_m and are dead from the end of the matrix
+     * matrix values; the lighting tail (draw.c: modelview, normal matrix,
+     * light) follows them, read from the eye-space block below on -- so these
+     * two reads must stay between the matrix and the tail's first word. rf0/rf1 held x_m/y_m and are dead from the end of the matrix
      * multiply above to the end of the shader, so no new register is needed.
      * Two instructions of slack before first use; the matrix multiply above
      * proves one is enough. */
@@ -9148,36 +9165,39 @@ static const char* g_vertex_shader_lit_multitexture_assembly[] = {
     "nop ; fmul rf9, rf9, r4",
 
     /* ---------------------------------------------------------------- LIGHTING
-     * Object space, one light, ambient + diffuse + specular.
+     * Eye space, one light, ambient + diffuse + specular.
      *
      * r4 IS FREE HERE. It carried 1/w from "or recip, rf7, rf7" up to the
-     * "stvpmv 3, r4" just above, and nothing reads it again, so both SFU
-     * lookups below can use it without disturbing the matrix core. The block
+     * "stvpmv 3, r4" above, and nothing reads that value again, so the SFU
+     * lookups from there on -- the rsqrt that renormalised N above, and the
+     * rsqrt and log/exp lookups below -- can use it without disturbing the
+     * matrix core. The block
      * sits between the position stores and the colour stores for exactly that
      * reason.
      *
      * THE UNIFORM TAIL IS POSITIONAL -- ldunif carries no address. It is read
-     * in this order and the CPU writes it in this order: light position (3),
-     * view direction (3), shininess (1), diffuse product (3), specular product (3), base
-     * colour (3), shininess (1), diffuse product (3), specular product (3), base
-     * colour (3), alpha (1) -- SEVENTEEN words, and seventeen instructions
-     * minimum: one signal field per instruction is a hardware floor.
+     * in this order and the CPU writes it in this order (draw.c's lit tail,
+     * words 21..34): light position (3), shininess (1), diffuse product (3),
+     * specular product (3), base colour (3), alpha (1) -- FOURTEEN words, and
+     * fourteen instructions minimum: one signal field per instruction is a
+     * hardware floor.
      *
-     * The two trailing z_scale/z_offset ldunifrf above MUST stay the last reads
-     * before the first read here, or the tail's first word arrives as z_scale.
+     * Words 0..20 of the tail (modelview 12, normal matrix 9) are read in the
+     * eye-space block above, right after z_scale/z_offset; nothing else may
+     * read the stream in between, or every later word arrives one place off.
      *
      * Every operand pair keeps to at most TWO register-file reads, which is the
      * port limit; partial products live in the accumulators r0-r2.
      */
 
     /* Zero, made by subtracting rf3 from itself -- the idiom the screen-space
-     * conversion above already uses. rf3 holds w_m = 1.0 and is dead from the end
-     * of the matrix multiply, so 1.0 needs no register of its own. */
+     * conversion above already uses. rf3 holds w_m (1.0, or the real w in the real-w
+     * shapes), finite, so rf3 - rf3 is an exact zero and needs no constant. */
     "fsub rf22, rf3, rf3 ; nop",
 
-    /* L = light_position_object - vertex_position_object. The light arrives
-     * already carried into object space by the CPU (draw.c), once per draw,
-     * which is why no inverse matrix appears in this shader. */
+    /* L = light_position_eye - vertex_position_eye. The light position is in
+     * eye space already: GL transforms it by the modelview in force at
+     * glLightfv(GL_POSITION) time, and light.c stores it so. */
     "nop ; nop ; ldunif",
     "fsub rf23, r5, rf4 ; nop ; ldunif",
     "fsub rf24, r5, rf5 ; nop ; ldunif",
@@ -9206,9 +9226,9 @@ static const char* g_vertex_shader_lit_multitexture_assembly[] = {
     "nop ; fmul rf24, rf24, r4",
     "nop ; fmul rf25, rf25, r4",
 
-    /* H = Lhat + Vobj, the half vector. V is the eye-space view direction
-     * (0,0,1) carried into object space and normalised by the CPU;
-     * GL_LIGHT_MODEL_LOCAL_VIEWER is false, so it is constant for the draw. */
+    /* H = Lhat + V, the half vector. V is the eye-space view direction
+     * (0,0,1), constant: GL_LIGHT_MODEL_LOCAL_VIEWER is not implemented, so
+     * the viewer is at infinity. */
     "or rf26, rf23, rf23 ; nop",
     "or rf27, rf24, rf24 ; nop",
     "fadd rf28, rf25, rf3 ; nop",
@@ -9266,7 +9286,7 @@ static const char* g_vertex_shader_lit_multitexture_assembly[] = {
     "or exp, r0, r0 ; nop",
     "nop ; nop",
 
-    /* colour = base + diffuse_product * (N.L) + specular_product * (N.H)^10.
+    /* colour = base + diffuse_product * (N.L) + specular_product * (N.H)^shininess.
      * The products are folded on the CPU (light.c), so no light x material
      * multiply happens per vertex. */
     "nop ; nop ; ldunif",
@@ -9400,8 +9420,9 @@ static const char* g_vertex_shader_lit_multitexture_colormaterial_assembly[] = {
     "ftoin rf9, rf9 ; fmul rf13, rf6, r4",
     /* The Z scale and offset come from the uniform stream
      * (v3d_my_uniforms.z_scale / .z_offset, draw.c), APPENDED after the 16
-     * matrix values -- so these two reads must stay the LAST ldunif* in this
-     * shader. rf0/rf1 held x_m/y_m and are dead from the end of the matrix
+     * matrix values; the lighting tail (draw.c: modelview, normal matrix,
+     * light) follows them, read from the eye-space block below on -- so these
+     * two reads must stay between the matrix and the tail's first word. rf0/rf1 held x_m/y_m and are dead from the end of the matrix
      * multiply above to the end of the shader, so no new register is needed.
      * Two instructions of slack before first use; the matrix multiply above
      * proves one is enough. */
@@ -9466,36 +9487,39 @@ static const char* g_vertex_shader_lit_multitexture_colormaterial_assembly[] = {
     "nop ; fmul rf9, rf9, r4",
 
     /* ---------------------------------------------------------------- LIGHTING
-     * Object space, one light, ambient + diffuse + specular.
+     * Eye space, one light, ambient + diffuse + specular.
      *
      * r4 IS FREE HERE. It carried 1/w from "or recip, rf7, rf7" up to the
-     * "stvpmv 3, r4" just above, and nothing reads it again, so both SFU
-     * lookups below can use it without disturbing the matrix core. The block
+     * "stvpmv 3, r4" above, and nothing reads that value again, so the SFU
+     * lookups from there on -- the rsqrt that renormalised N above, and the
+     * rsqrt and log/exp lookups below -- can use it without disturbing the
+     * matrix core. The block
      * sits between the position stores and the colour stores for exactly that
      * reason.
      *
      * THE UNIFORM TAIL IS POSITIONAL -- ldunif carries no address. It is read
-     * in this order and the CPU writes it in this order: light position (3),
-     * view direction (3), shininess (1), diffuse product (3), specular product (3), base
-     * colour (3), shininess (1), diffuse product (3), specular product (3), base
-     * colour (3), alpha (1) -- SEVENTEEN words, and seventeen instructions
-     * minimum: one signal field per instruction is a hardware floor.
+     * in this order and the CPU writes it in this order (draw.c's lit tail,
+     * words 21..34): light position (3), shininess (1), diffuse product (3),
+     * specular product (3), base colour (3), alpha (1) -- FOURTEEN words, and
+     * fourteen instructions minimum: one signal field per instruction is a
+     * hardware floor.
      *
-     * The two trailing z_scale/z_offset ldunifrf above MUST stay the last reads
-     * before the first read here, or the tail's first word arrives as z_scale.
+     * Words 0..20 of the tail (modelview 12, normal matrix 9) are read in the
+     * eye-space block above, right after z_scale/z_offset; nothing else may
+     * read the stream in between, or every later word arrives one place off.
      *
      * Every operand pair keeps to at most TWO register-file reads, which is the
      * port limit; partial products live in the accumulators r0-r2.
      */
 
     /* Zero, made by subtracting rf3 from itself -- the idiom the screen-space
-     * conversion above already uses. rf3 holds w_m = 1.0 and is dead from the end
-     * of the matrix multiply, so 1.0 needs no register of its own. */
+     * conversion above already uses. rf3 holds w_m (1.0, or the real w in the real-w
+     * shapes), finite, so rf3 - rf3 is an exact zero and needs no constant. */
     "fsub rf22, rf3, rf3 ; nop",
 
-    /* L = light_position_object - vertex_position_object. The light arrives
-     * already carried into object space by the CPU (draw.c), once per draw,
-     * which is why no inverse matrix appears in this shader. */
+    /* L = light_position_eye - vertex_position_eye. The light position is in
+     * eye space already: GL transforms it by the modelview in force at
+     * glLightfv(GL_POSITION) time, and light.c stores it so. */
     "nop ; nop ; ldunif",
     "fsub rf23, r5, rf4 ; nop ; ldunif",
     "fsub rf24, r5, rf5 ; nop ; ldunif",
@@ -9524,9 +9548,9 @@ static const char* g_vertex_shader_lit_multitexture_colormaterial_assembly[] = {
     "nop ; fmul rf24, rf24, r4",
     "nop ; fmul rf25, rf25, r4",
 
-    /* H = Lhat + Vobj, the half vector. V is the eye-space view direction
-     * (0,0,1) carried into object space and normalised by the CPU;
-     * GL_LIGHT_MODEL_LOCAL_VIEWER is false, so it is constant for the draw. */
+    /* H = Lhat + V, the half vector. V is the eye-space view direction
+     * (0,0,1), constant: GL_LIGHT_MODEL_LOCAL_VIEWER is not implemented, so
+     * the viewer is at infinity. */
     "or rf26, rf23, rf23 ; nop",
     "or rf27, rf24, rf24 ; nop",
     "fadd rf28, rf25, rf3 ; nop",
@@ -9584,7 +9608,7 @@ static const char* g_vertex_shader_lit_multitexture_colormaterial_assembly[] = {
     "or exp, r0, r0 ; nop",
     "nop ; nop",
 
-    /* colour = base + diffuse_product * (N.L) + specular_product * (N.H)^10.
+    /* colour = base + diffuse_product * (N.L) + specular_product * (N.H)^shininess.
      * The products are folded on the CPU (light.c), so no light x material
      * multiply happens per vertex. */
     "nop ; nop ; ldunif",
@@ -9748,8 +9772,9 @@ static const char* g_vertex_shader_lit_realw_assembly[] = {
     "ftoin rf9, rf9 ; fmul rf13, rf6, r4",
     /* The Z scale and offset come from the uniform stream
      * (v3d_my_uniforms.z_scale / .z_offset, draw.c), APPENDED after the 16
-     * matrix values -- so these two reads must stay the LAST ldunif* in this
-     * shader. rf0/rf1 held x_m/y_m and are dead from the end of the matrix
+     * matrix values; the lighting tail (draw.c: modelview, normal matrix,
+     * light) follows them, read from the eye-space block below on -- so these
+     * two reads must stay between the matrix and the tail's first word. rf0/rf1 held x_m/y_m and are dead from the end of the matrix
      * multiply above to the end of the shader, so no new register is needed.
      * Two instructions of slack before first use; the matrix multiply above
      * proves one is enough. */
@@ -9814,36 +9839,39 @@ static const char* g_vertex_shader_lit_realw_assembly[] = {
     "nop ; fmul rf9, rf9, r4",
 
     /* ---------------------------------------------------------------- LIGHTING
-     * Object space, one light, ambient + diffuse + specular.
+     * Eye space, one light, ambient + diffuse + specular.
      *
      * r4 IS FREE HERE. It carried 1/w from "or recip, rf7, rf7" up to the
-     * "stvpmv 3, r4" just above, and nothing reads it again, so both SFU
-     * lookups below can use it without disturbing the matrix core. The block
+     * "stvpmv 3, r4" above, and nothing reads that value again, so the SFU
+     * lookups from there on -- the rsqrt that renormalised N above, and the
+     * rsqrt and log/exp lookups below -- can use it without disturbing the
+     * matrix core. The block
      * sits between the position stores and the colour stores for exactly that
      * reason.
      *
      * THE UNIFORM TAIL IS POSITIONAL -- ldunif carries no address. It is read
-     * in this order and the CPU writes it in this order: light position (3),
-     * view direction (3), shininess (1), diffuse product (3), specular product (3), base
-     * colour (3), shininess (1), diffuse product (3), specular product (3), base
-     * colour (3), alpha (1) -- SEVENTEEN words, and seventeen instructions
-     * minimum: one signal field per instruction is a hardware floor.
+     * in this order and the CPU writes it in this order (draw.c's lit tail,
+     * words 21..34): light position (3), shininess (1), diffuse product (3),
+     * specular product (3), base colour (3), alpha (1) -- FOURTEEN words, and
+     * fourteen instructions minimum: one signal field per instruction is a
+     * hardware floor.
      *
-     * The two trailing z_scale/z_offset ldunifrf above MUST stay the last reads
-     * before the first read here, or the tail's first word arrives as z_scale.
+     * Words 0..20 of the tail (modelview 12, normal matrix 9) are read in the
+     * eye-space block above, right after z_scale/z_offset; nothing else may
+     * read the stream in between, or every later word arrives one place off.
      *
      * Every operand pair keeps to at most TWO register-file reads, which is the
      * port limit; partial products live in the accumulators r0-r2.
      */
 
     /* Zero, made by subtracting rf3 from itself -- the idiom the screen-space
-     * conversion above already uses. rf3 holds w_m = 1.0 and is dead from the end
-     * of the matrix multiply, so 1.0 needs no register of its own. */
+     * conversion above already uses. rf3 holds w_m (1.0, or the real w in the real-w
+     * shapes), finite, so rf3 - rf3 is an exact zero and needs no constant. */
     "fsub rf22, rf3, rf3 ; nop",
 
-    /* L = light_position_object - vertex_position_object. The light arrives
-     * already carried into object space by the CPU (draw.c), once per draw,
-     * which is why no inverse matrix appears in this shader. */
+    /* L = light_position_eye - vertex_position_eye. The light position is in
+     * eye space already: GL transforms it by the modelview in force at
+     * glLightfv(GL_POSITION) time, and light.c stores it so. */
     "nop ; nop ; ldunif",
     "fsub rf23, r5, rf4 ; nop ; ldunif",
     "fsub rf24, r5, rf5 ; nop ; ldunif",
@@ -9872,9 +9900,9 @@ static const char* g_vertex_shader_lit_realw_assembly[] = {
     "nop ; fmul rf24, rf24, r4",
     "nop ; fmul rf25, rf25, r4",
 
-    /* H = Lhat + Vobj, the half vector. V is the eye-space view direction
-     * (0,0,1) carried into object space and normalised by the CPU;
-     * GL_LIGHT_MODEL_LOCAL_VIEWER is false, so it is constant for the draw. */
+    /* H = Lhat + V, the half vector. V is the eye-space view direction
+     * (0,0,1), constant: GL_LIGHT_MODEL_LOCAL_VIEWER is not implemented, so
+     * the viewer is at infinity. */
     "or rf26, rf23, rf23 ; nop",
     "or rf27, rf24, rf24 ; nop",
     "fadd rf28, rf25, 0x3f800000 ; nop",
@@ -9932,7 +9960,7 @@ static const char* g_vertex_shader_lit_realw_assembly[] = {
     "or exp, r0, r0 ; nop",
     "nop ; nop",
 
-    /* colour = base + diffuse_product * (N.L) + specular_product * (N.H)^10.
+    /* colour = base + diffuse_product * (N.L) + specular_product * (N.H)^shininess.
      * The products are folded on the CPU (light.c), so no light x material
      * multiply happens per vertex. */
     "nop ; nop ; ldunif",
@@ -10057,8 +10085,9 @@ static const char* g_vertex_shader_lit_realw_colormaterial_assembly[] = {
     "ftoin rf9, rf9 ; fmul rf13, rf6, r4",
     /* The Z scale and offset come from the uniform stream
      * (v3d_my_uniforms.z_scale / .z_offset, draw.c), APPENDED after the 16
-     * matrix values -- so these two reads must stay the LAST ldunif* in this
-     * shader. rf0/rf1 held x_m/y_m and are dead from the end of the matrix
+     * matrix values; the lighting tail (draw.c: modelview, normal matrix,
+     * light) follows them, read from the eye-space block below on -- so these
+     * two reads must stay between the matrix and the tail's first word. rf0/rf1 held x_m/y_m and are dead from the end of the matrix
      * multiply above to the end of the shader, so no new register is needed.
      * Two instructions of slack before first use; the matrix multiply above
      * proves one is enough. */
@@ -10123,36 +10152,39 @@ static const char* g_vertex_shader_lit_realw_colormaterial_assembly[] = {
     "nop ; fmul rf9, rf9, r4",
 
     /* ---------------------------------------------------------------- LIGHTING
-     * Object space, one light, ambient + diffuse + specular.
+     * Eye space, one light, ambient + diffuse + specular.
      *
      * r4 IS FREE HERE. It carried 1/w from "or recip, rf7, rf7" up to the
-     * "stvpmv 3, r4" just above, and nothing reads it again, so both SFU
-     * lookups below can use it without disturbing the matrix core. The block
+     * "stvpmv 3, r4" above, and nothing reads that value again, so the SFU
+     * lookups from there on -- the rsqrt that renormalised N above, and the
+     * rsqrt and log/exp lookups below -- can use it without disturbing the
+     * matrix core. The block
      * sits between the position stores and the colour stores for exactly that
      * reason.
      *
      * THE UNIFORM TAIL IS POSITIONAL -- ldunif carries no address. It is read
-     * in this order and the CPU writes it in this order: light position (3),
-     * view direction (3), shininess (1), diffuse product (3), specular product (3), base
-     * colour (3), shininess (1), diffuse product (3), specular product (3), base
-     * colour (3), alpha (1) -- SEVENTEEN words, and seventeen instructions
-     * minimum: one signal field per instruction is a hardware floor.
+     * in this order and the CPU writes it in this order (draw.c's lit tail,
+     * words 21..34): light position (3), shininess (1), diffuse product (3),
+     * specular product (3), base colour (3), alpha (1) -- FOURTEEN words, and
+     * fourteen instructions minimum: one signal field per instruction is a
+     * hardware floor.
      *
-     * The two trailing z_scale/z_offset ldunifrf above MUST stay the last reads
-     * before the first read here, or the tail's first word arrives as z_scale.
+     * Words 0..20 of the tail (modelview 12, normal matrix 9) are read in the
+     * eye-space block above, right after z_scale/z_offset; nothing else may
+     * read the stream in between, or every later word arrives one place off.
      *
      * Every operand pair keeps to at most TWO register-file reads, which is the
      * port limit; partial products live in the accumulators r0-r2.
      */
 
     /* Zero, made by subtracting rf3 from itself -- the idiom the screen-space
-     * conversion above already uses. rf3 holds w_m = 1.0 and is dead from the end
-     * of the matrix multiply, so 1.0 needs no register of its own. */
+     * conversion above already uses. rf3 holds w_m (1.0, or the real w in the real-w
+     * shapes), finite, so rf3 - rf3 is an exact zero and needs no constant. */
     "fsub rf22, rf3, rf3 ; nop",
 
-    /* L = light_position_object - vertex_position_object. The light arrives
-     * already carried into object space by the CPU (draw.c), once per draw,
-     * which is why no inverse matrix appears in this shader. */
+    /* L = light_position_eye - vertex_position_eye. The light position is in
+     * eye space already: GL transforms it by the modelview in force at
+     * glLightfv(GL_POSITION) time, and light.c stores it so. */
     "nop ; nop ; ldunif",
     "fsub rf23, r5, rf4 ; nop ; ldunif",
     "fsub rf24, r5, rf5 ; nop ; ldunif",
@@ -10181,9 +10213,9 @@ static const char* g_vertex_shader_lit_realw_colormaterial_assembly[] = {
     "nop ; fmul rf24, rf24, r4",
     "nop ; fmul rf25, rf25, r4",
 
-    /* H = Lhat + Vobj, the half vector. V is the eye-space view direction
-     * (0,0,1) carried into object space and normalised by the CPU;
-     * GL_LIGHT_MODEL_LOCAL_VIEWER is false, so it is constant for the draw. */
+    /* H = Lhat + V, the half vector. V is the eye-space view direction
+     * (0,0,1), constant: GL_LIGHT_MODEL_LOCAL_VIEWER is not implemented, so
+     * the viewer is at infinity. */
     "or rf26, rf23, rf23 ; nop",
     "or rf27, rf24, rf24 ; nop",
     "fadd rf28, rf25, 0x3f800000 ; nop",
@@ -10241,7 +10273,7 @@ static const char* g_vertex_shader_lit_realw_colormaterial_assembly[] = {
     "or exp, r0, r0 ; nop",
     "nop ; nop",
 
-    /* colour = base + diffuse_product * (N.L) + specular_product * (N.H)^10.
+    /* colour = base + diffuse_product * (N.L) + specular_product * (N.H)^shininess.
      * The products are folded on the CPU (light.c), so no light x material
      * multiply happens per vertex. */
     "nop ; nop ; ldunif",
