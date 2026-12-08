@@ -22,7 +22,7 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
-	1.26 (20261208) - 18 AREAS, one revision for the day.
+	1.26 (20261208) - 19 AREAS, one revision for the day.
 	
 	                  MULTITEXTURE TAKES THE PRIMARY COLOUR, AND THE GL_GREATER ALPHA TEST. With
 	                  GL_MODULATE on both units and no fog a multitextured draw is now colour x texel0 x
@@ -142,6 +142,13 @@ mgl.lib/--changelog--
 	                  light takes them too. glLightf refuses a spot exponent outside [0,128], a cutoff
 	                  outside [0,90] other than 180 and a NaN attenuation factor with GL_INVALID_VALUE.
 	                  glLightf, glLightfv and glGetLightfv say which draws consume the spot parameters.
+	
+	                  A DISPLAY LIST'S QUADS IN ONE COLOUR OF THEIR OWN ARE DRAWN FROM THE GPU COPY. A
+	                  GL_QUADS or GL_QUAD_STRIP block that sets one colour before its first vertex and no
+	                  other replays from its copy in GPU memory with that colour, as a block with no colour
+	                  of its own does. A block that sets its own colour and normals leaves its last normal
+	                  current after it however long the list grows. glCallList says which batches go
+	                  direct under GL_FLAT.
 	
 	1.25 (20261207) - 17 AREAS, one revision for the day.
 	

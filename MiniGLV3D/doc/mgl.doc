@@ -5768,11 +5768,12 @@ mgl.lib/glCallList
 		made at its first replay, when the draw is unlit under GL_FLAT or lit
 		under GL_SMOOTH, with no multitexture, colour material, texgen,
 		texture matrix or wireframe, and every w and q 1 -- under GL_FLAT only
-		if the batch set no colour of its own -- and the context is the one
-		whose replay made the first copy. A GL_QUADS or GL_QUAD_STRIP batch
-		qualifies only if it set no colour of its own, and a GL_QUAD_STRIP not
-		under GL_SMOOTH; its copy holds two triangles a quad, split as the
-		ordinary path splits it.
+		if the batch set no colour of its own, or one colour before its first
+		vertex and no other, drawn as the fixed colour -- and the context is
+		the one whose replay made the first copy. A GL_QUADS or GL_QUAD_STRIP
+		batch qualifies on the same colour terms under either shade model,
+		and a GL_QUAD_STRIP not under GL_SMOOTH; its copy holds two triangles
+		a quad, split as the ordinary path splits it.
 		
 		Any other glVertex batch is drawn by pointing the context's vertex and
 		normal buffers at the captured arrays and running the ordinary glEnd
