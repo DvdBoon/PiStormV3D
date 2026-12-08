@@ -6179,12 +6179,17 @@ static v3d_u32 d_PackColour(const MGLColor *c)
 
 /* gl_EmitPrimitiveV3DEx's own test: both units enabled with a complete
  * texture. The multitexture shaders read the two units' texcoords and no
- * colour. */
+ * colour. An extended draw (ExtTexDraw: unit 2 or 3, or GL_COMBINE) is not
+ * one of theirs: its program reads the primary colour whatever its units, so
+ * the GL_FLAT paths below give it its provoking colours as for one texture.
+ * Asked only with both units enabled, so other draws pay nothing for it. */
 static int d_Multitextured(GLcontext context)
 {
 	const V3DTexture *t0, *t1;
 
 	if (context->Texture2D_State[0] != GL_TRUE || context->Texture2D_State[1] != GL_TRUE)
+		return 0;
+	if (context->ExtTexDraw)
 		return 0;
 	t0 = context->textureObjects[context->CurrentBinding];
 	t1 = context->textureObjects[context->VirtualBinding];
