@@ -7567,8 +7567,14 @@ static const char* g_vertex_shader_lit_assembly[] =
      * The result STAYS IN r4 and is used from there by the specular multiplies
      * below -- no SFU lookup follows, so nothing disturbs it, and skipping the
      * move back to a register is what pays for the log and exp. */
-    "nop ; nop",
+    "nop ; fmul r1, rf28, 0x43000000",   /* specular gate: N.L x 2^7 (log latency slot) */
     "nop ; fmul r0, r4, r5",
+    "nop ; fmul r1, r1, 0x43000000",
+    "nop ; fmul r1, r1, 0x43000000",
+    "fmin r1, r1, 0x3f800000 ; nop",    /* step = min(N.L x 2^21, 1): 1 where N.L >= 2^-21, 0 where N.L <= 0 */
+    "fsub r1, r1, 0x3f800000 ; nop",
+    "nop ; fmul r1, r1, 0x43000000",    /* (step - 1) x 128 */
+    "fadd r0, r0, r1 ; nop",            /* no highlight where N.L <= 0 (GL 1.1 2.13.1) */
     "or exp, r0, r0 ; nop",
     "nop ; nop",
 
@@ -7860,8 +7866,14 @@ static const char* g_vertex_shader_lit_colormaterial_assembly[] = {
      * The result STAYS IN r4 and is used from there by the specular multiplies
      * below -- no SFU lookup follows, so nothing disturbs it, and skipping the
      * move back to a register is what pays for the log and exp. */
-    "nop ; nop",
+    "nop ; fmul r1, rf28, 0x43000000",   /* specular gate: N.L x 2^7 (log latency slot) */
     "nop ; fmul r0, r4, r5",
+    "nop ; fmul r1, r1, 0x43000000",
+    "nop ; fmul r1, r1, 0x43000000",
+    "fmin r1, r1, 0x3f800000 ; nop",    /* step = min(N.L x 2^21, 1): 1 where N.L >= 2^-21, 0 where N.L <= 0 */
+    "fsub r1, r1, 0x3f800000 ; nop",
+    "nop ; fmul r1, r1, 0x43000000",    /* (step - 1) x 128 */
+    "fadd r0, r0, r1 ; nop",            /* no highlight where N.L <= 0 (GL 1.1 2.13.1) */
     "or exp, r0, r0 ; nop",
     "nop ; nop",
 
@@ -8180,8 +8192,14 @@ static const char* g_vertex_shader_lit_textured_assembly[] =
      * below -- no SFU lookup follows, so nothing disturbs it, and skipping the
      * move back to a register is what pays for the log and exp. */
     "or log, rf30, rf30 ; nop",
-    "nop ; nop",
+    "nop ; fmul r1, rf29, 0x43000000",   /* specular gate: N.L x 2^7 (log latency slot) */
     "nop ; fmul r0, r4, r5",
+    "nop ; fmul r1, r1, 0x43000000",
+    "nop ; fmul r1, r1, 0x43000000",
+    "fmin r1, r1, 0x3f800000 ; nop",    /* step = min(N.L x 2^21, 1): 1 where N.L >= 2^-21, 0 where N.L <= 0 */
+    "fsub r1, r1, 0x3f800000 ; nop",
+    "nop ; fmul r1, r1, 0x43000000",    /* (step - 1) x 128 */
+    "fadd r0, r0, r1 ; nop",            /* no highlight where N.L <= 0 (GL 1.1 2.13.1) */
     "or exp, r0, r0 ; nop",
     "nop ; nop",
 
@@ -8483,8 +8501,14 @@ static const char* g_vertex_shader_lit_textured_colormaterial_assembly[] = {
      * below -- no SFU lookup follows, so nothing disturbs it, and skipping the
      * move back to a register is what pays for the log and exp. */
     "or log, rf30, rf30 ; nop",
-    "nop ; nop",
+    "nop ; fmul r1, rf29, 0x43000000",   /* specular gate: N.L x 2^7 (log latency slot) */
     "nop ; fmul r0, r4, r5",
+    "nop ; fmul r1, r1, 0x43000000",
+    "nop ; fmul r1, r1, 0x43000000",
+    "fmin r1, r1, 0x3f800000 ; nop",    /* step = min(N.L x 2^21, 1): 1 where N.L >= 2^-21, 0 where N.L <= 0 */
+    "fsub r1, r1, 0x3f800000 ; nop",
+    "nop ; fmul r1, r1, 0x43000000",    /* (step - 1) x 128 */
+    "fadd r0, r0, r1 ; nop",            /* no highlight where N.L <= 0 (GL 1.1 2.13.1) */
     "or exp, r0, r0 ; nop",
     "nop ; nop",
 
@@ -8835,8 +8859,14 @@ static const char* g_vertex_shader_lit_multitexture_assembly[] = {
      * below -- no SFU lookup follows, so nothing disturbs it, and skipping the
      * move back to a register is what pays for the log and exp. */
     "or log, rf30, rf30 ; nop",
-    "nop ; nop",
+    "nop ; fmul r1, rf29, 0x43000000",   /* specular gate: N.L x 2^7 (log latency slot) */
     "nop ; fmul r0, r4, r5",
+    "nop ; fmul r1, r1, 0x43000000",
+    "nop ; fmul r1, r1, 0x43000000",
+    "fmin r1, r1, 0x3f800000 ; nop",    /* step = min(N.L x 2^21, 1): 1 where N.L >= 2^-21, 0 where N.L <= 0 */
+    "fsub r1, r1, 0x3f800000 ; nop",
+    "nop ; fmul r1, r1, 0x43000000",    /* (step - 1) x 128 */
+    "fadd r0, r0, r1 ; nop",            /* no highlight where N.L <= 0 (GL 1.1 2.13.1) */
     "or exp, r0, r0 ; nop",
     "nop ; nop",
 
@@ -9147,8 +9177,14 @@ static const char* g_vertex_shader_lit_multitexture_colormaterial_assembly[] = {
      * below -- no SFU lookup follows, so nothing disturbs it, and skipping the
      * move back to a register is what pays for the log and exp. */
     "or log, rf30, rf30 ; nop",
-    "nop ; nop",
+    "nop ; fmul r1, rf29, 0x43000000",   /* specular gate: N.L x 2^7 (log latency slot) */
     "nop ; fmul r0, r4, r5",
+    "nop ; fmul r1, r1, 0x43000000",
+    "nop ; fmul r1, r1, 0x43000000",
+    "fmin r1, r1, 0x3f800000 ; nop",    /* step = min(N.L x 2^21, 1): 1 where N.L >= 2^-21, 0 where N.L <= 0 */
+    "fsub r1, r1, 0x3f800000 ; nop",
+    "nop ; fmul r1, r1, 0x43000000",    /* (step - 1) x 128 */
+    "fadd r0, r0, r1 ; nop",            /* no highlight where N.L <= 0 (GL 1.1 2.13.1) */
     "or exp, r0, r0 ; nop",
     "nop ; nop",
 
@@ -9489,8 +9525,14 @@ static const char* g_vertex_shader_lit_realw_assembly[] = {
      * below -- no SFU lookup follows, so nothing disturbs it, and skipping the
      * move back to a register is what pays for the log and exp. */
     "or log, rf30, rf30 ; nop",
-    "nop ; nop",
+    "nop ; fmul r1, rf29, 0x43000000",   /* specular gate: N.L x 2^7 (log latency slot) */
     "nop ; fmul r0, r4, r5",
+    "nop ; fmul r1, r1, 0x43000000",
+    "nop ; fmul r1, r1, 0x43000000",
+    "fmin r1, r1, 0x3f800000 ; nop",    /* step = min(N.L x 2^21, 1): 1 where N.L >= 2^-21, 0 where N.L <= 0 */
+    "fsub r1, r1, 0x3f800000 ; nop",
+    "nop ; fmul r1, r1, 0x43000000",    /* (step - 1) x 128 */
+    "fadd r0, r0, r1 ; nop",            /* no highlight where N.L <= 0 (GL 1.1 2.13.1) */
     "or exp, r0, r0 ; nop",
     "nop ; nop",
 
@@ -9792,8 +9834,14 @@ static const char* g_vertex_shader_lit_realw_colormaterial_assembly[] = {
      * below -- no SFU lookup follows, so nothing disturbs it, and skipping the
      * move back to a register is what pays for the log and exp. */
     "or log, rf30, rf30 ; nop",
-    "nop ; nop",
+    "nop ; fmul r1, rf29, 0x43000000",   /* specular gate: N.L x 2^7 (log latency slot) */
     "nop ; fmul r0, r4, r5",
+    "nop ; fmul r1, r1, 0x43000000",
+    "nop ; fmul r1, r1, 0x43000000",
+    "fmin r1, r1, 0x3f800000 ; nop",    /* step = min(N.L x 2^21, 1): 1 where N.L >= 2^-21, 0 where N.L <= 0 */
+    "fsub r1, r1, 0x3f800000 ; nop",
+    "nop ; fmul r1, r1, 0x43000000",    /* (step - 1) x 128 */
+    "fadd r0, r0, r1 ; nop",            /* no highlight where N.L <= 0 (GL 1.1 2.13.1) */
     "or exp, r0, r0 ; nop",
     "nop ; nop",
 
