@@ -6932,9 +6932,11 @@ mgl.lib/glLightfv
 		specular product, the material shininess and the folded base colour.
 		It computes the per-vertex direction, normalises it, clamps N.L at
 		zero, builds the half vector and raises N.H to the real shininess with
-		a log/exp pair, so any shininess in GL's [0,128] works. What it does
-		NOT consume: the spot direction, spot exponent, spot cutoff and all
-		three attenuation factors.
+		a log/exp pair, so any shininess in GL's [0,128] works. The specular
+		term is added only where N.L > 0 (GL 1.1 2.13.1): a surface turned
+		away from the light gets no highlight. What it does NOT consume: the
+		spot direction, spot exponent, spot cutoff and all three attenuation
+		factors.
 		
 		LIGHTING IS COMPUTED IN EYE SPACE. The shader transforms the
 		vertex by the modelview and the normal by the 3x3
