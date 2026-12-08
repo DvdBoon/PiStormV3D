@@ -22,7 +22,7 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
-	1.26 (20261208) - 12 AREAS, one revision for the day.
+	1.26 (20261208) - 13 AREAS, one revision for the day.
 	
 	                  MULTITEXTURE TAKES THE PRIMARY COLOUR, AND THE GL_GREATER ALPHA TEST. With
 	                  GL_MODULATE on both units and no fog a multitextured draw is now colour x texel0 x
@@ -101,6 +101,13 @@ mgl.lib/--changelog--
 	                  written as two triangles a quad, as other batches already could; a GL_QUAD_STRIP
 	                  under GL_SMOOTH still takes the ordinary glEnd path. glCallList says which batches
 	                  replay from their copy.
+	
+	                  NON-POWER-OF-TWO TEXTURES SAMPLE AS UPLOADED. A texture level that V3D's UIF layout
+	                  pads -- 480x270 or 300x500, say, and the mip levels from 2 on of a non-power-of-two
+	                  texture -- was uploaded with its own height but read in columns of its padded one,
+	                  so it came out skewed column by column. Uploads, rendering into such a texture
+	                  through a framebuffer object and glReadPixels from one now all use the padded
+	                  height.
 	
 	1.25 (20261207) - 17 AREAS, one revision for the day.
 	
