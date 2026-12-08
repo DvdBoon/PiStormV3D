@@ -251,7 +251,7 @@ mgl.lib/glutSolidDodecahedron
 
 mgl.lib/--info--
 
-	$VER: 1.25 (20261207)
+	$VER: 1.26 (20261208)
 
 	THE CHANGELOG IS NOT HERE. It is mgl.lib/--changelog-- in doc/mgl_changes.doc, its
 	own AutoDoc.
@@ -2397,9 +2397,11 @@ mgl.lib/glAlphaFunc
 		it selects a dedicated alpha-test fragment shader. Flat and smooth,
 		textured and untextured, fogged and not, lit and unlit, all have one.
 
-		TWO SHAPES HAVE NONE, and on those the test is not applied at all
-		whatever this function was given: a MULTITEXTURED draw, and a point with
-		GL_POINT_SMOOTH enabled, which is drawn square not round.
+		A MULTITEXTURED DRAW IS TESTED UNDER GL_GREATER ONLY, the function
+		cut-outs use, with GL_MODULATE on unit 1 and no fog, lit or not (unlit,
+		GL_MODULATE on unit 0 as well). Under any other function or combine
+		the test is not applied. A point with GL_POINT_SMOOTH enabled has no
+		alpha-test shader either: it is drawn square not round, untested.
 
 		ref is NOT clamped to [0,1] here, although GL specifies clamping for
 		a GLclampf argument.
@@ -3245,10 +3247,13 @@ mgl.lib/glEnable
 		error as fatal. Nothing is logged, so a game may make the call every
 		frame.
 
-		Capabilities GL 1.1 has and this driver refuses with GL_INVALID_ENUM:
-		GL_STENCIL_TEST, GL_CLIP_PLANEi, GL_POLYGON_SMOOTH, GL_LINE_STIPPLE,
-		GL_POLYGON_STIPPLE, GL_TEXTURE_1D, GL_COLOR_LOGIC_OP and GL_AUTO_NORMAL.
-		Every one of those IS a token value in <mgl/gl.h>; only
+		Capabilities GL 1.1 has and this driver does not: GL_STENCIL_TEST,
+		GL_CLIP_PLANEi, GL_POLYGON_SMOOTH, GL_LINE_STIPPLE, GL_POLYGON_STIPPLE,
+		GL_TEXTURE_1D, GL_COLOR_LOGIC_OP, GL_INDEX_LOGIC_OP, GL_AUTO_NORMAL,
+		GL_TEXTURE_GEN_R, GL_TEXTURE_GEN_Q and the GL_MAP1_ and GL_MAP2_
+		evaluator maps. Enabling one records GL_INVALID_ENUM; disabling one is
+		no error and changes nothing, the capability being off, as glIsEnabled
+		answers. Every one of those IS a token value in <mgl/gl.h>; only
 		GL_RESCALE_NORMAL is genuinely absent as a name. GL_NORMALIZE and
 		GL_LINE_SMOOTH are accepted and stored but change nothing: normals are
 		renormalised either way (see glLightfv) and lines are not smoothed.
@@ -5089,6 +5094,11 @@ mgl.lib/glTexEnvi
 		without fog but not under lighting: a lit multitextured draw renders it
 		as GL_MODULATE. GL_BLEND on unit 1 renders as GL_MODULATE.
 
+		THE PRIMARY COLOUR ON A MULTITEXTURED DRAW: with GL_MODULATE on both
+		units and no fog it is colour x texel0 x texel1, GL 1.1 3.8.9, and a
+		draw in white takes the shader without the colour. The other unit 1
+		combines draw as if the primary colour were white.
+
 		THE MODE IS PER TEXTURE UNIT, as GL 1.1 3.8.9 requires, so binding a
 		different texture does not change it. glActiveTextureARB selects which
 		unit the call addresses. No texture need be bound: the value is kept until
@@ -6469,7 +6479,8 @@ mgl.lib/glGenLists
 		A negative range flags GL_INVALID_VALUE and returns 0.
 		
 		The name table grows by doubling, up to 2^20 names, and is never
-		released; a range that would pass 2^20 returns 0. It is
+		released; a range that would pass 2^20, or that the table cannot grow
+		to hold, returns 0 and records GL_OUT_OF_MEMORY. It is
 		file-static, not per context, because this driver runs one context at
 		a time; GL scopes lists to a context share group, which here amounts
 		to the same thing.
@@ -6664,28 +6675,30 @@ mgl.lib/glInterleavedArrays
 		glInterleavedArrays( GLenum, GLsizei, const GLvoid * )
 		
 		FUNCTION
-		Binds position, colour and texture coordinate arrays in one call from
+		Binds position, normal, colour and texture coordinate arrays in one call from
 		a single interleaved block, and sets the client array enable bits to
 		exactly the set the format implies.
 		
 		INPUTS
 		format - GL_V2F, GL_V3F, GL_C4UB_V2F, GL_C4UB_V3F, GL_C3F_V3F,
-		         GL_T2F_V3F, GL_T2F_C4UB_V3F or GL_T2F_C3F_V3F
+		         GL_N3F_V3F, GL_C4F_N3F_V3F, GL_T2F_V3F, GL_T2F_C4UB_V3F,
+		         GL_T2F_C3F_V3F, GL_T2F_N3F_V3F or GL_T2F_C4F_N3F_V3F
 		stride - byte offset between consecutive vertices, 0 for the format's
 		         own packing
 		pointer - first vertex
 		
 		NOTES
-		EIGHT OF GL 1.1's FOURTEEN FORMATS. The two 2-component ones are
+		TWELVE OF GL 1.1's FOURTEEN FORMATS. The two 2-component ones are
 		included: GL_V2F is two floats, and GL_C4UB_V2F carries the four
 		colour bytes FIRST with the two position floats at offset 4, for a
 		packed stride of 12.
 
-		The other six are not tokens at all and will not compile:
-		GL_N3F_V3F, GL_C4F_N3F_V3F, GL_T2F_N3F_V3F, GL_T2F_C4F_N3F_V3F,
-		GL_T4F_C4F_N3F_V4F and GL_T4F_V4F. Five carry a normal and one a
-		4-component texture coordinate; the gathers take s and t only, and
-		no token is declared for any of them, so a caller cannot name one.
+		The four with a normal, GL_N3F_V3F, GL_C4F_N3F_V3F, GL_T2F_N3F_V3F
+		and GL_T2F_C4F_N3F_V3F, set the normal array as glNormalPointer
+		would, at its GL 1.1 table 2.5 offset. <mgl/gl.h> does not declare
+		their tokens: a caller passes the GL 1.1 values 0x2A25, 0x2A26,
+		0x2A2B and 0x2A2C. GL_T4F_C4F_N3F_V4F and GL_T4F_V4F are refused,
+		the gathers taking s and t only, and have no token either.
 		
 		The enable bits are ASSIGNED, not merged, which is what GL requires,
 		so this call also clears GL_INDEX_ARRAY and GL_EDGE_FLAG_ARRAY.
@@ -6945,8 +6958,8 @@ mgl.lib/glLightfv
 		combines render UNLIT, each needing a lit fragment shader of its own and
 		having none; GL_REPLACE renders unlit and correctly so, texel1 replacing the
 		primary colour, and is left outside the gate rather than special-cased.
-		Alpha test is dropped either way, lit or not, there being no multitexture
-		alpha-test variant; see glAlphaFunc(). The first draw a run renders unlit
+		Under the alpha test only GL_GREATER is applied, lit or not; see
+		glAlphaFunc(). The first draw a run renders unlit
 		prints one line on the serial console naming the combine mode and whether fog
 		was on; it is otherwise silent.
 
