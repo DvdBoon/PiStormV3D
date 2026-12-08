@@ -22,7 +22,7 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
-	1.26 (20261208) - 10 AREAS, one revision for the day.
+	1.26 (20261208) - 11 AREAS, one revision for the day.
 	
 	                  MULTITEXTURE TAKES THE PRIMARY COLOUR, AND THE GL_GREATER ALPHA TEST. With
 	                  GL_MODULATE on both units and no fog a multitextured draw is now colour x texel0 x
@@ -87,6 +87,14 @@ mgl.lib/--changelog--
 	                  the built-in shaders into one pool and frees it once their code is on the GPU, so
 	                  minigl.library keeps 263,656 bytes less static memory (474,996 to 211,340 bytes of
 	                  BSS from build 595 to 596). One shader may now be up to 1,024 instructions long.
+	
+	                  EVERY ENABLED LIGHT, AND DISTANCE ATTENUATION. A lit draw with two or more enabled
+	                  lights, or one point light whose attenuation factors are not GL's 1, 0, 0, is lit
+	                  by every enabled light, each attenuated by 1/(k0 + k1 d + k2 d^2), its ambient too;
+	                  it was lit by the lowest-numbered light alone, unattenuated. A draw with a spot
+	                  light, a local viewer, GL_COLOR_MATERIAL, multitexture or vertices with w other
+	                  than 1 still is. glLightf records GL_INVALID_VALUE for a negative attenuation
+	                  factor.
 	
 	1.25 (20261207) - 17 AREAS, one revision for the day.
 	

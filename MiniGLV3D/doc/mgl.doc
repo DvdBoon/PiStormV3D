@@ -6891,15 +6891,19 @@ mgl.lib/glLightf
 		param - the value
 		
 		NOTES
-		ALL FIVE OF THESE PARAMETERS ARE STORED AND NONE IS CONSUMED. There is
-		no spot cone, no spot exponent falloff and no distance attenuation
-		term in the lit vertex shader. They are stored so that glGetLightfv
-		can answer truthfully: a parameter dropped on the way in cannot be
-		answered later.
+		THE THREE ATTENUATION FACTORS ARE CONSUMED, THE SPOT PARAMETERS ARE
+		NOT. A draw lit by the multi-light shaders (see glLightfv) divides
+		each light by k0 + k1 d + k2 d^2; there is no spot cone and no spot
+		exponent falloff in any lit shader. The spot parameters are stored so
+		that glGetLightfv can answer truthfully: a parameter dropped on the
+		way in cannot be answered later.
 		
 		Practical consequence: a spotlight behaves as an ordinary point light
-		with no cone and no falloff, and a light given a quadratic attenuation
-		does not dim with distance.
+		with no cone and no falloff, and a draw that keeps the one-light
+		shader does not dim with distance.
+		
+		A negative attenuation factor flags GL_INVALID_VALUE and leaves the
+		light as it was, as GL specifies.
 		
 		Defaults are GL's: spot exponent 0, spot cutoff 180, constant
 		attenuation 1, linear and quadratic 0.
@@ -6945,14 +6949,19 @@ mgl.lib/glLightfv
 		params - pointer to 4 floats, or 3 for GL_SPOT_DIRECTION
 		
 		NOTES
-		EIGHT LIGHTS OF STATE, ONE LIGHT PER DRAW. All eight lights exist and
-		are settable and queryable, but the lit shader unrolls its light
-		inline, because the QPU text assembler rejects branches, so the number
-		of lights is baked into the shader variant and only ONE variant pair
-		exists. A draw uses the LOWEST-NUMBERED enabled light for its diffuse
-		and specular; the diffuse and specular of every other enabled light
-		are ignored. Each enabled light's AMBIENT does contribute, because all
-		of them are summed into the folded base term.
+		EIGHT LIGHTS, WITH TWO KINDS OF SHADER. The lit shaders unroll their
+		lights inline, because the QPU text assembler rejects branches, so the
+		number of lights is baked into the shader variant. A draw with two or
+		more enabled lights, or one point light whose attenuation factors are
+		not 1, 0, 0, takes a multi-light shader of 2, 4 or 8 light blocks, the
+		unused blocks padded with a black light: every enabled light lights
+		it, attenuated. Every other draw keeps the ONE-LIGHT shader, and so
+		does any draw with a spot light (a cutoff other than 180), a local
+		viewer, GL_COLOR_MATERIAL, multitexture or vertices with w other than
+		1: it uses the LOWEST-NUMBERED enabled light for its diffuse and
+		specular, unattenuated, and ignores the diffuse and specular of every
+		other enabled light. Each enabled light's AMBIENT does contribute
+		there, because all of them are summed into the folded base term.
 		
 		WHAT THE SHADER CONSUMES: the light position, the diffuse product, the
 		specular product, the material shininess and the folded base colour.
@@ -6960,9 +6969,10 @@ mgl.lib/glLightfv
 		zero, builds the half vector and raises N.H to the real shininess with
 		a log/exp pair, so any shininess in GL's [0,128] works. The specular
 		term is added only where N.L > 0 (GL 1.1 2.13.1): a surface turned
-		away from the light gets no highlight. What it does NOT consume: the
-		spot direction, spot exponent, spot cutoff and all three attenuation
-		factors.
+		away from the light gets no highlight. The multi-light shaders do the
+		same for every light and consume the three attenuation factors too,
+		attenuating each light's ambient as GL 1.1 2.13.1 does. What no lit
+		shader consumes: the spot direction, spot exponent and spot cutoff.
 		
 		LIGHTING IS COMPUTED IN EYE SPACE. The shader transforms the
 		vertex by the modelview and the normal by the 3x3
