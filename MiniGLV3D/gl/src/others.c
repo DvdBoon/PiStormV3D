@@ -1197,7 +1197,7 @@ GLboolean GLIsEnabled(GLcontext context, GLenum cap)
 		 * client that asserts on glGetError.
 		 *
 		 * NAMED, from <mgl/gl.h>, so a client can pass one by name too. The
-		 * values are the ones two real GL headers agree on, all 34 of them. */
+		 * values are the ones two real GL headers agree on, all 33 of them. */
 		case GL_STENCIL_TEST:
 		case GL_LINE_STIPPLE:
 		case GL_POLYGON_SMOOTH: case GL_POLYGON_STIPPLE:

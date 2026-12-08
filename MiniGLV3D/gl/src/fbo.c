@@ -562,7 +562,7 @@ void GLFramebufferTexture2D(GLcontext context, GLenum target, GLenum attachment,
 	{
 		if (textarget >= 0x8515 && textarget <= 0x851A)   /* the six cube faces */
 		{
-			GLFlagError(context, 1, GL_INVALID_OPERATION);   /* no cube maps here */
+			GLFlagError(context, 1, GL_INVALID_OPERATION);   /* a cube face cannot be attached */
 			return;
 		}
 		if (textarget != GL_TEXTURE_2D)

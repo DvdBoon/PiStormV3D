@@ -654,20 +654,6 @@ void tex_SetEnv(GLcontext context, GLenum env)
 }
 
 /*
- * GL_TEXTURE_ENV_COLOR, which GL_BLEND's equation needs and no other mode
- * reads. It takes four floats, which the integer entry point cannot carry, so
- * it needs a function of its own.
- *
- * GL_TEXTURE_ENV_MODE is accepted here too, GL allowing either entry point for
- * either pname, and forwarded so there is one implementation of the mode.
- *
- * The colour is NOT clamped. GL clamps it to [0,1] on the way in; the shader
- * multiplies it by a texel in [0,1] and the result is clamped at the vfpack,
- * so an out-of-range value cannot reach the framebuffer un-clamped -- but a
- * negative one would darken rather than being treated as zero. Clamped here
- * for that reason.
- */
-/*
  * GL_COMBINE's parameters (GL_ARB_texture_env_combine, _dot3, _crossbar), for
  * the active unit, from either entry point: `iv` the integer form, `fv` the
  * float form (the two scales, which take 1, 2 or 4). Stored whatever the unit's
@@ -751,6 +737,19 @@ static void tex_SetCombine(GLcontext context, GLenum pname, GLint iv, GLfloat fv
 	}
 }
 
+/*
+ * GL_TEXTURE_ENV_COLOR, which GL_BLEND's equation and GL_COMBINE's
+ * GL_CONSTANT source read (drawext.c). It takes four floats, which the
+ * integer entry point cannot carry, so it needs a function of its own.
+ *
+ * GL_TEXTURE_ENV_MODE and GL_COMBINE's parameters are accepted here too, GL
+ * allowing either entry point for either pname, and forwarded so each has
+ * one implementation.
+ *
+ * The colour is clamped to [0,1], as GL clamps it on the way in: the vfpack
+ * clamps the shader's result anyway, but a negative component would darken
+ * rather than count as zero.
+ */
 void GLTexEnvfv(GLcontext context, GLenum target, GLenum pname, const GLfloat *params)
 {
 	int unit = (int)context->ActiveTexture;
@@ -3365,10 +3364,9 @@ void GLTexGeni(GLcontext context, GLenum coord, GLenum mode, GLenum map)
  * glTexGenfv. This is what makes the two linear modes usable: they are
  * DEFINED by a plane equation, and without a way to supply one only the GL
  * default planes -- S = (1,0,0,0), T = (0,1,0,0), set at context creation --
- * would ever be used. GL_R and GL_Q are deliberately out of scope: the
- * hardware-facing vertex carries u0/v0/u1/v1 and no r or q, so generating
- * them would mean changing the vertex format, the attribute record and the
- * shaders.
+ * would ever be used. S, T and R take planes, per unit; R is a cube map's
+ * third coordinate, which only the extended draw reads (drawext.c,
+ * texcube.c). GL_Q is refused: the hardware-facing vertex carries no q.
  *
  * GL_EYE_PLANE is transformed HERE, once, by the inverse of the modelview
  * that is current at this call -- p' = p * inverse(M) -- exactly as GL
