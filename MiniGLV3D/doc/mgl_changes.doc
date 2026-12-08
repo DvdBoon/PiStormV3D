@@ -22,7 +22,7 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
-	1.26 (20261208) - 8 AREAS, one revision for the day.
+	1.26 (20261208) - 9 AREAS, one revision for the day.
 	
 	                  MULTITEXTURE TAKES THE PRIMARY COLOUR, AND THE GL_GREATER ALPHA TEST. With
 	                  GL_MODULATE on both units and no fog a multitextured draw is now colour x texel0 x
@@ -73,6 +73,15 @@ mgl.lib/--changelog--
 	                  under every context still alive. A context's retired spill and state blocks and its
 	                  parked texture blocks are freed with that context alone, and mglTexMemStat's
 	                  counters are reset with the last one.
+	
+	                  SEVERAL PROGRAMS AT ONCE. Every program that opens minigl.library has a current
+	                  context of its own, so several programs can draw at the same time; another
+	                  program's mglCreateContext no longer replaces it. While one context lives its
+	                  program's calls go straight to the driver; with two or more every call takes the
+	                  library lock and, when another context ran last, switches the driver to its own.
+	                  The library's last close deletes the contexts programs left without
+	                  mglDeleteContext. A GLUT window or game mode still runs alone: it is refused while
+	                  another context lives, and other creates while it lives.
 	
 	1.25 (20261207) - 17 AREAS, one revision for the day.
 	

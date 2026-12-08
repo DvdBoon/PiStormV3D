@@ -542,11 +542,15 @@ mgl.lib/MGLCreateContext
 		Holding two context pointers is possible but every gl call still
 		goes to that one.
 		
-		IN THE SHARED LIBRARY THAT ONE CONTEXT SERVES EVERY PROGRAM that
-		opens it. A program that only opens and closes minigl.library -- a
-		version check, Herald -- leaves it alone: it is cleared when the task
-		that created it closes the library for the last time, or when nobody
-		has the library open. Another program's MGLCreateContext replaces it.
+		THROUGH minigl.library EVERY PROGRAM HAS A CURRENT CONTEXT OF ITS OWN:
+		each task that opens the library gets a dispatch table of its own, and
+		mglCreateContext stores the new context there, so several programs can
+		draw at once. While one context lives, its program's calls go straight
+		to the driver; with two or more, every call takes the library lock
+		and, when another context ran last, switches the driver to its own. A
+		create that cannot have the lock within five seconds (a program
+		crashed inside the library) returns NULL, and so does one made while a
+		GLUT window or game mode lives.
 		
 		After creation the depth range is 0..1 and the clear colour is
 		opaque white -- not GL 1.1's black. Call glClearColor if that
@@ -761,6 +765,12 @@ mgl.lib/MGLDeleteContext
 		With several contexts alive, the V3D is switched off, and the
 		vertex-number table, the wireframe buffer and the blank pointer sprite
 		are freed, only when the last one is deleted.
+		
+		A context its program leaves without this call is deleted at
+		minigl.library's last close, from the task that closes the library
+		last, so its submit task can stay (see below). It leaks instead while
+		a GLUT window or game mode lives, or when the library lock cannot be
+		had.
 		
 		It also resets EVERY mglChoose and mglProhibit request to its
 		documented default for whoever creates the next context. In a
@@ -6505,10 +6515,10 @@ mgl.lib/glGenLists
 		
 		The name table grows by doubling, up to 2^20 names, and is never
 		released; a range that would pass 2^20, or that the table cannot grow
-		to hold, returns 0 and records GL_OUT_OF_MEMORY. It is
-		file-static, not per context, because this driver runs one context at
-		a time; GL scopes lists to a context share group, which here amounts
-		to the same thing.
+		to hold, returns 0 and records GL_OUT_OF_MEMORY. Through
+		minigl.library each context has a table of its own, as GL scopes lists
+		to a context; in a program linked with the driver itself, every
+		context it makes shares one.
 		
 		glNewList on a name this call never handed out is legal and defines
 		it, so glGenLists is a convention rather than a requirement.
@@ -9842,6 +9852,11 @@ mgl.lib/glutCreateWindow
 		current context pointer and leak the first context; there is no
 		glutSetWindow, glutGetWindow or glutDestroyWindow to manage more.
 
+		THROUGH minigl.library GLUT RUNS ALONE, since it keeps one set of
+		state for the whole library: this returns 0, without a message, while
+		any other context lives, and while the window lives every other
+		context create returns NULL.
+
 		A DISPLAY MODE THIS DRIVER CANNOT SERVE IS REFUSED HERE, which is
 		where GLUT reads the mode too: GLUT_INDEX, GLUT_ACCUM,
 		GLUT_STENCIL, GLUT_STEREO or GLUT_LUMINANCE returns 0 and names the
@@ -10319,6 +10334,10 @@ mgl.lib/glutEnterGameMode
 		leaves the window alone. Real GLUT creates a new fullscreen window
 		at this point. The refusal happens before the geometry is
 		adopted, so a live window's size is not disturbed either.
+		
+		Through minigl.library that covers every program: this returns 0,
+		without a message, while any other context lives, and while the
+		game-mode display lives every other context create returns NULL.
 		
 		Fullscreen needs a screen mode of EXACTLY the requested width and
 		height in PIXFMT_BGRA32. There is no nearest-mode fallback, so an
