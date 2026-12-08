@@ -721,9 +721,11 @@ GLboolean dl_CaptureBatch(GLcontext context)
      * colours (d_DrawQuads splits a GL_FLAT block by each quad's provoking
      * vertex), which the direct path's one fixed colour cannot -- unless the
      * batch is colour-agnostic: then every vertex takes the colour current at
-     * replay, so every quad's flat colour IS the fixed colour. Such a quad
-     * batch goes direct as triangles (dl_GpuCopy). GLExcess scene 3 is one:
-     * 64,516 vertices of GL_QUADS, drawn under GL_FLAT, coloured outside. */
+     * replay, so every quad's flat colour IS the fixed colour. Or the batch
+     * set one colour of its own before its first vertex (own_uniform): the
+     * replay makes that the fixed colour. Such a quad batch goes direct as
+     * triangles (dl_GpuCopy). GLExcess scene 3 is one: 64,516 vertices of
+     * GL_QUADS, drawn under GL_FLAT, coloured outside. */
     {
         GLuint i;
         GLenum p = b->primitive;
@@ -733,7 +735,7 @@ GLboolean dl_CaptureBatch(GLcontext context)
                         (p == GL_TRIANGLES || p == GL_TRIANGLE_STRIP || p == GL_TRIANGLE_FAN ||
                          p == GL_POLYGON || p == GL_POINTS || p == GL_LINES ||
                          p == GL_LINE_STRIP || p == GL_LINE_LOOP ||
-                         (quads && b->colour_agnostic && nv >= 4))) ? GL_TRUE : GL_FALSE;
+                         (quads && (b->colour_agnostic || b->own_uniform) && nv >= 4))) ? GL_TRUE : GL_FALSE;
         for (i = 0; b->direct_ok && i < nv; i++)
             if (b->verts[i].v.w != 1.0f || b->verts[i].q != 1.0f)
                 b->direct_ok = GL_FALSE;
