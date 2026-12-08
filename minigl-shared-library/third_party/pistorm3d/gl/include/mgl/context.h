@@ -938,6 +938,7 @@ struct GLcontext_t
 	GLfloat     LightModelAmbient[4];
 	GLboolean   LightModelTwoSide;
 	GLboolean   LightModelLocalViewer;
+	GLboolean   LightModelSeparateSpecular;   /* GL_LIGHT_MODEL_COLOR_CONTROL */
 
 	/* Which lights are enabled, bit i for GL_LIGHTi. A MASK and not a count,
 	 * because the shader's uniform tail is COMPACTED: whichever lights are on

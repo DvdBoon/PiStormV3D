@@ -1027,6 +1027,17 @@ void        GLCallList(GLcontext context, GLuint list);
 #define GL_RESCALE_NORMAL                0x803A
 #define GL_RESCALE_NORMAL_EXT            0x803A
 
+/* GL_EXT_separate_specular_color (GL 1.2): glLightModel's colour control. The
+ * secondary colour is added after the texture for a lit textured GL_MODULATE
+ * draw without colour material, fog or alpha test; other lit draws keep the
+ * single colour. */
+#define GL_LIGHT_MODEL_COLOR_CONTROL     0x81F8
+#define GL_LIGHT_MODEL_COLOR_CONTROL_EXT 0x81F8
+#define GL_SINGLE_COLOR                  0x81F9
+#define GL_SINGLE_COLOR_EXT              0x81F9
+#define GL_SEPARATE_SPECULAR_COLOR       0x81FA
+#define GL_SEPARATE_SPECULAR_COLOR_EXT   0x81FA
+
 void        GLLightf(GLcontext context, GLenum light, GLenum pname, GLfloat param);
 void        GLLightfv(GLcontext context, GLenum light, GLenum pname, const GLfloat *params);
 void        GLMaterialf(GLcontext context, GLenum face, GLenum pname, GLfloat param);

@@ -597,6 +597,9 @@ static int mgl_QueryState(GLcontext context, GLenum pname, GLfloat *v)
 			return 1;
 		case GL_NORMALIZE:           v[0] = (GLfloat)context->Normalize_State;           return 1;
 		case GL_RESCALE_NORMAL:      v[0] = (GLfloat)context->RescaleNormal_State;       return 1;
+		case GL_LIGHT_MODEL_COLOR_CONTROL:
+			v[0] = (GLfloat)(context->LightModelSeparateSpecular ? GL_SEPARATE_SPECULAR_COLOR : GL_SINGLE_COLOR);
+			return 1;
 		case GL_LINE_SMOOTH:         v[0] = (GLfloat)context->LineSmooth_State;          return 1;
 		/* Display lists (dlist.c). GL 1.1 lists all four as glGet names, and
 		 * a client asking set GL_INVALID_ENUM. GL_LIST_BASE is 0: there is no
@@ -905,7 +908,7 @@ const GLubyte * GLGetString(GLcontext context, GLenum name)
 			 * (multitexture, with and without fog). Clients look for the
 			 * name before they use GL_ADD at all (Zod drew its hit flash
 			 * plain on PiStorm3D for want of it). */
-			return (const GLubyte*)"GL_MGL_ARB_multitexture GL_EXT_compiled_vertex_array GL_MGL_packed_pixels GL_EXT_color_table GL_EXT_paletted_texture GL_EXT_shared_texture_palette GL_ARB_vertex_buffer_object GL_EXT_framebuffer_object GL_EXT_texture_env_add GL_SGIS_texture_edge_clamp GL_EXT_texture_edge_clamp GL_EXT_bgra GL_EXT_rescale_normal GL_SGIS_texture_lod";
+			return (const GLubyte*)"GL_MGL_ARB_multitexture GL_EXT_compiled_vertex_array GL_MGL_packed_pixels GL_EXT_color_table GL_EXT_paletted_texture GL_EXT_shared_texture_palette GL_ARB_vertex_buffer_object GL_EXT_framebuffer_object GL_EXT_texture_env_add GL_SGIS_texture_edge_clamp GL_EXT_texture_edge_clamp GL_EXT_bgra GL_EXT_rescale_normal GL_SGIS_texture_lod GL_EXT_separate_specular_color";
 
 		/*
 		 * GL says an unrecognised name is GL_INVALID_ENUM and the return is 0.
