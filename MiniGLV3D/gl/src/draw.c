@@ -1558,12 +1558,14 @@ static inline ULONG d_Bits(const float* f)
  * mapped on the V3DTexture pointer.
  *
  * The records are a pure function of the texture fields that function reads
- * (all twelve are in the entry and compared on every lookup, filter and wrap
+ * (every one is in the entry and compared on every lookup, filter and wrap
  * included -- tex_SetFilter/tex_SetWrap change them without invalidating
- * anything) and of FPCR. The addresses stay valid for the whole control-list
- * generation: state_buf is append-only until the CL is reset, which bumps
- * g_v3d_cl_generation, and a block replaced by growth is retired only after
- * its render wait. texture_mem.hostptr in the key covers texture renaming.
+ * anything; no_alpha too, which picks the alpha swizzle and the form of the
+ * border colour) and of FPCR. The addresses stay valid for the whole
+ * control-list generation: state_buf is append-only until the CL is reset,
+ * which bumps g_v3d_cl_generation, and a block replaced by growth is retired
+ * only after its render wait. texture_mem.hostptr in the key covers texture
+ * renaming.
  *
  * fragpair: where a [p0][p1] TMU config pair naming exactly these two records
  * was written this generation, for reuse as the whole fragment-uniform stream
@@ -1585,6 +1587,8 @@ typedef struct
 	v3d_u8      max_level_uploaded, tiling_format, ub_pad;
 	v3d_u8      min_filter, mag_filter, mip_filter_nearest, wrap_s, wrap_t;
 	v3d_u32     lod_key;            /* V3DTexture.lod_key: the four GL_SGIS_texture_lod values */
+	v3d_u32     border_key;         /* V3DTexture.border_key: GL_TEXTURE_BORDER_COLOR */
+	v3d_u8      no_alpha;
 } d_texcache_entry;
 
 static d_texcache_entry s_texcache[D_TEXCACHE_SIZE];
@@ -1604,7 +1608,8 @@ static inline int d_TexCacheHit(const d_texcache_entry* e, const V3DTexture* tex
 	       e->max_level_uploaded == tex->max_level_uploaded && e->tiling_format == tex->tiling_format &&
 	       e->ub_pad == tex->ub_pad && e->min_filter == tex->min_filter && e->mag_filter == tex->mag_filter &&
 	       e->mip_filter_nearest == tex->mip_filter_nearest && e->wrap_s == tex->wrap_s && e->wrap_t == tex->wrap_t &&
-	       e->lod_key == tex->lod_key;
+	       e->lod_key == tex->lod_key && e->border_key == tex->border_key &&
+	       e->no_alpha == tex->no_alpha;
 }
 
 /* After v3d_texture_emit_state: sb_start is read now, so a claim that grew
@@ -1632,6 +1637,8 @@ static inline void d_TexCacheFill(d_texcache_entry* e, V3DTexture* tex, const v3
 	e->wrap_s             = tex->wrap_s;
 	e->wrap_t             = tex->wrap_t;
 	e->lod_key            = tex->lod_key;
+	e->border_key         = tex->border_key;
+	e->no_alpha           = tex->no_alpha;
 }
 
 #pragma pack(pop)

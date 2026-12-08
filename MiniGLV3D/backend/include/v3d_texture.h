@@ -56,7 +56,7 @@ enum {
 enum {
     V3D_TEXWRAP_REPEAT = 0,
     V3D_TEXWRAP_CLAMP,
-    V3D_TEXWRAP_BORDER   /* V3D_WRAP_MODE_BORDER, v3d_texture_alloc's default -- no GL wrap mode maps to it (gl/src/texture.c sets REPEAT or CLAMP) */
+    V3D_TEXWRAP_BORDER   /* V3D_WRAP_MODE_BORDER, v3d_texture_alloc's default -- GL_CLAMP_TO_BORDER (GL_ARB_texture_border_clamp) is the one GL wrap mode that maps to it */
 };
 
 /*
@@ -130,6 +130,10 @@ typedef struct V3DTexture {
      * 1 = nearest (pick one level), 0 = linear (blend two). */
     v3d_u8  mip_filter_nearest;
     v3d_u8  wrap_s, wrap_t;            /* V3D_TEXWRAP_* */
+    /* GL_TEXTURE_BORDER_COLOR (GL_ARB_texture_border_clamp), GL's order,
+     * each component clamped to [0,1] and held as the texels are, in 8 bits.
+     * Read by v3d_texture_emit_state only while a wrap is V3D_TEXWRAP_BORDER;
+     * border_key below packs the four. */
     v3d_u8  border_r, border_g, border_b, border_a;
 
     v3d_u8  texenv_mode;          /* modulate/decal/replace/etc, backend-local id */
@@ -270,7 +274,22 @@ typedef struct V3DTexture {
      * GL_MODULATE when the environment is GL_ADD. Set by GLTexImage2DNoMIP
      * after v3d_texture_alloc, like no_alpha. Appended last. */
     v3d_u8  alpha_only;
+
+    /* wrap_clamp_gl: bit 0 for s, bit 1 for t, set when the wrap was given
+     * as GL_CLAMP rather than GL_CLAMP_TO_EDGE. Both are V3D_TEXWRAP_CLAMP;
+     * the bit only tells glGetTexParameter which name to answer.
+     *
+     * border_key: border_r..border_a packed (V3D_TEX_BORDER_KEY), refreshed
+     * wherever they change, for the draw path's texture-state cache.
+     *
+     * Set where the texture object is made (texture.c) and carried across a
+     * reallocation like the filters. Appended last. */
+    v3d_u8  wrap_clamp_gl;
+    v3d_u32 border_key;
 } V3DTexture;
+
+#define V3D_TEX_BORDER_KEY(t) (((v3d_u32)(t)->border_r << 24) | ((v3d_u32)(t)->border_g << 16) | \
+                               ((v3d_u32)(t)->border_b << 8) | (v3d_u32)(t)->border_a)
 
 /*
  * Allocates GPU memory for a width x height RGBA8 texture, sized from the

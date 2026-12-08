@@ -514,6 +514,17 @@ typedef unsigned int    GLenum;
 #define GL_MAP2_VERTEX_3                 0x0DB7
 #define GL_MAP2_VERTEX_4                 0x0DB8
 
+/* GL_ARB_texture_border_clamp (GL 1.3's GL_CLAMP_TO_BORDER), a wrap mode that
+ * samples the texture's border colour outside [0,1], and GL_TEXTURE_BORDER_COLOR,
+ * that colour: four values, (0,0,0,0) until set, so GLTexParameterfv and
+ * GLTexParameteriv set it and glTexParameteri refuses it (texture.c).
+ *
+ * APPENDED, per the rule above, and every one carries its REAL OpenGL value. */
+#define GL_TEXTURE_BORDER_COLOR          0x1004
+#define GL_CLAMP_TO_BORDER               0x812D
+#define GL_CLAMP_TO_BORDER_ARB           0x812D
+#define GL_CLAMP_TO_BORDER_SGIS          0x812D
+
 /* OpenGL's own values. These are a MASK, so a program that passes
  * GL's 0x4000 while the driver tests 0x1 gets a glClear that silently
  * does nothing -- nothing fails, the frame is simply not cleared. */
@@ -718,6 +729,15 @@ void        GLCopyTexImage2D(GLcontext context, GLenum target, GLint level, GLen
 void        GLTexGenfv(GLcontext context, GLenum coord, GLenum pname, const GLfloat *params);
 void        GLTexImage2D(GLcontext context, GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height, GLint border, GLenum format, GLenum type, const GLvoid *pixels);
 void        GLTexParameteri(GLcontext context, GLenum target, GLenum pname, GLint param);
+/* The vector forms, which GL_TEXTURE_BORDER_COLOR needs, and the texture
+ * queries. A program linked with the driver archive has them as
+ * glTexParameterfv/iv and glGetTexParameterfv/iv below; a library client has
+ * not, until the dispatch table carries them (its glTexParameterfv passes the
+ * first value to glTexParameterf). */
+void        GLTexParameterfv(GLcontext context, GLenum target, GLenum pname, const GLfloat *params);
+void        GLTexParameteriv(GLcontext context, GLenum target, GLenum pname, const GLint *params);
+void        GLGetTexParameterfv(GLcontext context, GLenum target, GLenum pname, GLfloat *params);
+void        GLGetTexParameteriv(GLcontext context, GLenum target, GLenum pname, GLint *params);
 void        GLTexSubImage2D(GLcontext context, GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width, GLsizei height, GLenum format, GLenum type, const GLvoid *pixels);
 void        GLTranslated(GLcontext context, GLdouble x, GLdouble y, GLdouble z);
 void        GLTranslatef(GLcontext context, GLfloat x, GLfloat y, GLfloat z);
@@ -1631,9 +1651,13 @@ void        GLGenerateMipmap(GLcontext context, GLenum target);
 
 #define glTexParameterf(target, pname, param) glTexParameteri(target, pname, (GLint)param)
 
-#define glTexParameteriv(target, pname, param) glTexParameteri(target, pname, *(param))
+#define glTexParameteriv(target, pname, param) GLTexParameteriv(mini_CurrentContext, target, pname, param)
 
-#define glTexParameterfv(target, pname, param) glTexParameteri(target, pname, (GLint)*(param))
+#define glTexParameterfv(target, pname, param) GLTexParameterfv(mini_CurrentContext, target, pname, param)
+
+#define glGetTexParameteriv(target, pname, params) GLGetTexParameteriv(mini_CurrentContext, target, pname, params)
+
+#define glGetTexParameterfv(target, pname, params) GLGetTexParameterfv(mini_CurrentContext, target, pname, params)
 
 #define mglEnableSync(enable) MGLEnableSync(mini_CurrentContext, enable)
 
