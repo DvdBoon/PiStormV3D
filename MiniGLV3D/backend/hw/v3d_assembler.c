@@ -13086,6 +13086,7 @@ int v3d_gen_program(V3DDevice* device, const V3DGenKey* key, V3DGenProgram* out,
     if (g.lines == NULL || g.arena == NULL || unpackedInstructions == NULL)
     {
         D(("v3d_gen_program: no memory\n"));
+        ok = -1;
         goto done;
     }
 

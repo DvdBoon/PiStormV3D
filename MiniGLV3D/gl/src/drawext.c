@@ -387,15 +387,19 @@ typedef char d_gen_layout_check[(sizeof(V3DGenKey) == 88 && sizeof(V3DGenProgram
 
 /* One program in a context's cache: the key, the counts and uniform list, the
  * code in GPU memory (fragment, vertex, coordinate shader). code.hostptr NULL
- * with `failed` set: the key could not be made, and is not tried again. */
+ * means no program: with `failed` set, the generator refused the key and it
+ * is not tried again; with `nomem` set, memory ran out making it and it is
+ * tried again once the cache's tick reaches `retry`. */
 typedef struct
 {
 	V3DGenKey     key;
 	V3DGenProgram prog;
 	v3d_mem       code;
 	ULONG         used;      /* the cache's tick at its last use */
+	ULONG         retry;     /* nomem: the tick of the next attempt */
 	UBYTE         valid;
 	UBYTE         failed;
+	UBYTE         nomem;     /* attempts that ran out of memory in a row */
 } d_ext_prog;
 
 #define D_EXT_PROGS 32
@@ -555,10 +559,17 @@ static void d_ExtCombineUnit(GLcontext context, int u, V3DGenUnit* k)
 
 /*
  * The program for `key`: from the cache, or generated, uploaded and cached.
- * NULL when it cannot be made (no memory, a key the generator refuses) --
- * remembered, so a refused key costs the assembly once. A full cache gives
- * up its least recently used entry, its code retired with the job being built
- * (v3d_frame_defer_free): draws already binned may still name it.
+ * NULL when there is none (the variant path then draws units 0 and 1):
+ *   - a key the generator refuses is remembered for good, so it costs the
+ *     assembly once;
+ *   - a key whose making ran out of memory (the assembler's working memory,
+ *     this buffer, the GPU code) is tried again after 16 extended draws,
+ *     then 32, 64 ... at most 4096 -- memory that frees up brings the
+ *     program back, memory that does not costs one attempt in thousands of
+ *     draws.
+ * A full cache gives up its least recently used entry, its code retired with
+ * the job being built (v3d_frame_defer_free): draws already binned may still
+ * name it. The tick counts extended draws.
  */
 static d_ext_prog* d_ExtProgram(GLcontext context, const V3DGenKey* key)
 {
@@ -567,7 +578,7 @@ static d_ext_prog* d_ExtProgram(GLcontext context, const V3DGenKey* key)
 	d_ext_cache* c = (d_ext_cache*)context->ExtProgs;
 	d_ext_prog* e;
 	v3d_qpu_instruction* tmp;
-	int i, victim, ok;
+	int i, victim = 0, ok, found;
 
 	if (c == NULL)
 	{
@@ -578,41 +589,55 @@ static d_ext_prog* d_ExtProgram(GLcontext context, const V3DGenKey* key)
 	}
 	c->tick++;
 
+	found = 0;
 	e = &c->p[c->last];
 	if (e->valid && memcmp(&e->key, key, sizeof(V3DGenKey)) == 0)
+		found = 1;
+	else
 	{
-		e->used = c->tick;
-		return e->failed ? NULL : e;
-	}
-	victim = 0;
-	for (i = 0; i < D_EXT_PROGS; i++)
-	{
-		e = &c->p[i];
-		if (e->valid && memcmp(&e->key, key, sizeof(V3DGenKey)) == 0)
+		victim = 0;
+		for (i = 0; i < D_EXT_PROGS; i++)
 		{
-			e->used = c->tick;
-			c->last = i;
-			return e->failed ? NULL : e;
-		}
-		if (!e->valid)
-		{
-			if (c->p[victim].valid)
+			e = &c->p[i];
+			if (e->valid && memcmp(&e->key, key, sizeof(V3DGenKey)) == 0)
+			{
+				c->last = i;
+				found = 1;
+				break;
+			}
+			if (!e->valid)
+			{
+				if (c->p[victim].valid)
+					victim = i;
+			}
+			else if (c->p[victim].valid && e->used < c->p[victim].used)
 				victim = i;
 		}
-		else if (c->p[victim].valid && e->used < c->p[victim].used)
-			victim = i;
+	}
+	if (found)
+	{
+		e->used = c->tick;
+		if (e->code.hostptr != NULL)
+			return e;
+		if (e->failed || (LONG)(c->tick - e->retry) < 0)
+			return NULL;
+		/* out of memory last time, and its wait is over: once more, in
+		 * the same entry (it keeps its count) */
+		memset(&e->prog, 0, sizeof(e->prog));
+	}
+	else
+	{
+		e = &c->p[victim];
+		if (e->valid && e->code.hostptr != NULL)
+			v3d_frame_defer_free(&backend->frame, &e->code);
+		memset(e, 0, sizeof(*e));
+		e->key   = *key;
+		e->valid = 1;
+		e->used  = c->tick;
+		c->last  = victim;
 	}
 
-	e = &c->p[victim];
-	if (e->valid && e->code.hostptr != NULL)
-		v3d_frame_defer_free(&backend->frame, &e->code);
-	memset(e, 0, sizeof(*e));
-	e->key   = *key;
-	e->valid = 1;
-	e->used  = c->tick;
-	c->last  = victim;
-
-	ok = 0;
+	ok = -1;   /* no memory, until the generator says otherwise */
 	tmp = (v3d_qpu_instruction*)AllocVec(2 * V3D_SHADER_MAX_INSTRUCTIONS * sizeof(v3d_qpu_instruction), MEMF_ANY);
 	if (tmp != NULL)
 	{
@@ -622,7 +647,7 @@ static d_ext_prog* d_ExtProgram(GLcontext context, const V3DGenKey* key)
 		ok = v3d_gen_program(&context->device, key, &e->prog, tmp, 2 * V3D_SHADER_MAX_INSTRUCTIONS);
 		mglv3d_ShaderSem(SysBase, 0);
 	}
-	if (ok)
+	if (ok > 0)
 	{
 		ULONG n = (ULONG)(e->prog.frag_count + e->prog.vert_count + e->prog.coord_count);
 
@@ -638,12 +663,12 @@ static d_ext_prog* d_ExtProgram(GLcontext context, const V3DGenKey* key)
 		else
 		{
 			e->code.hostptr = NULL;
-			ok = 0;
+			ok = -1;
 		}
 	}
 	if (tmp != NULL)
 		FreeVec(tmp);
-	if (!ok)
+	if (ok == 0)
 	{
 		e->failed = 1;
 		if (!s_ext_said)
@@ -653,6 +678,16 @@ static d_ext_prog* d_ExtProgram(GLcontext context, const V3DGenKey* key)
 		}
 		return NULL;
 	}
+	if (ok < 0)
+	{
+		if (e->nomem < 255)
+			e->nomem++;
+		e->retry = c->tick + (16UL << ((e->nomem > 9) ? 8 : e->nomem - 1));
+		D(("d_ExtProgram: out of memory making a program (%ld in a row), tried again in %ld draws\n",
+		   (LONG)e->nomem, (LONG)(e->retry - c->tick)));
+		return NULL;
+	}
+	e->nomem = 0;
 	return e;
 }
 

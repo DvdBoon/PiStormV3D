@@ -648,10 +648,12 @@ typedef struct V3DGenProgram {
 
 /*
  * Writes and assembles the program for `key` into code[] (capacity
- * instructions): the fragment, vertex and coordinate shaders. Returns TRUE on
- * success, FALSE on no memory, a key it cannot express, or a shader the
- * assembler or validator refuses (logged with D()). Uses the assembler's
- * statics: the caller holds the shader lock (draw.c, d_ShaderLock).
+ * instructions): the fragment, vertex and coordinate shaders. Returns TRUE
+ * (1) on success; FALSE (0) for a key it cannot express or a shader the
+ * assembler or validator refuses (logged with D()), which the same key will
+ * meet again; -1 when its working memory could not be had, which may pass --
+ * the caller may try the key again later. Uses the assembler's statics: the
+ * caller holds the shader lock (draw.c, d_ShaderLock).
  */
 int v3d_gen_program(V3DDevice* device, const V3DGenKey* key, V3DGenProgram* out,
                     v3d_qpu_instruction* code, int capacity);
