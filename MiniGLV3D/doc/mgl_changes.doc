@@ -22,7 +22,7 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
-	1.26 (20261208) - 16 AREAS, one revision for the day.
+	1.26 (20261208) - 17 AREAS, one revision for the day.
 	
 	                  MULTITEXTURE TAKES THE PRIMARY COLOUR, AND THE GL_GREATER ALPHA TEST. With
 	                  GL_MODULATE on both units and no fog a multitextured draw is now colour x texel0 x
@@ -130,6 +130,11 @@ mgl.lib/--changelog--
 	                  A block keeps the colours and normals it set itself; its vertices before them take
 	                  the ones current at execution, and its last ones are current after it. A list may
 	                  call lists, up to 64 deep.
+	
+	                  glCallList TAKES NO LIBRARY LOCK WHILE ONE CONTEXT LIVES. Its program's call goes
+	                  straight to the driver, as its other calls do. Another program's create waits for a
+	                  glCallList still running through 250 Delay(1) calls, more than seven seconds on a
+	                  PiStorm, then returns NULL.
 	
 	1.25 (20261207) - 17 AREAS, one revision for the day.
 	

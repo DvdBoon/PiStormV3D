@@ -548,9 +548,11 @@ mgl.lib/MGLCreateContext
 		draw at once. While one context lives, its program's calls go straight
 		to the driver; with two or more, every call takes the library lock
 		and, when another context ran last, switches the driver to its own. A
-		create that cannot have the lock within five seconds (a program
-		crashed inside the library) returns NULL, and so does one made while a
-		GLUT window or game mode lives.
+		create waits for a glCallList another program is in. One that cannot
+		have the lock (a program crashed inside the library), or that such a
+		glCallList holds up, through 250 Delay(1) calls each -- measured at
+		more than seven seconds on a PiStorm -- returns NULL, and so does one
+		made while a GLUT window or game mode lives.
 		
 		After creation the depth range is 0..1 and the clear colour is
 		opaque white -- not GL 1.1's black. Call glClearColor if that
@@ -770,7 +772,7 @@ mgl.lib/MGLDeleteContext
 		minigl.library's last close, from the task that closes the library
 		last, so its submit task can stay (see below). It leaks instead while
 		a GLUT window or game mode lives, or when the library lock cannot be
-		had.
+		had or a glCallList does not end (a program crashed in either).
 		
 		It also resets EVERY mglChoose and mglProhibit request to its
 		documented default for whoever creates the next context. In a
