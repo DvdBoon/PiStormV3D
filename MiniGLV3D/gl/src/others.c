@@ -750,10 +750,12 @@ static int mgl_QueryState(GLcontext context, GLenum pname, GLfloat *v)
 		case GL_MAX_COLOR_ATTACHMENTS_EXT: v[0] = 1.0f;                                 return 1;
 		case GL_FRAMEBUFFER_BINDING_EXT:   v[0] = (GLfloat)context->FramebufferBinding;  return 1;
 		case GL_RENDERBUFFER_BINDING_EXT:  v[0] = (GLfloat)context->RenderbufferBinding; return 1;
+		/* RGBA8, except a 16-bit bitmap target (5:6:5, no alpha) -- and a
+		 * bound framebuffer object's image is RGBA8 whatever the target. */
 		case GL_RED_BITS:
-		case GL_GREEN_BITS:
-		case GL_BLUE_BITS:
-		case GL_ALPHA_BITS:  v[0] = 8.0f; return 1;   /* the framebuffer is RGBA8, always */
+		case GL_BLUE_BITS:   v[0] = (context->Target565 && !context->DrawFBO) ? 5.0f : 8.0f; return 1;
+		case GL_GREEN_BITS:  v[0] = (context->Target565 && !context->DrawFBO) ? 6.0f : 8.0f; return 1;
+		case GL_ALPHA_BITS:  v[0] = (context->Target565 && !context->DrawFBO) ? 0.0f : 8.0f; return 1;
 		case GL_DEPTH_BITS:  /* of the bound framebuffer, which may have none */
 			v[0] = context->DrawHasDepth ? (GLfloat)context->backend.zbuffer_bits : 0.0f;
 			return 1;
@@ -1352,7 +1354,9 @@ void MGLWriteShotPPM(GLcontext context, char *filename)
  * The bytes the render store writes are B,G,R,A per pixel, rows top-down
  * (V3D_OUTPUT_IMAGE_FORMAT_RGBA8 with r_b_swap into the PIXFMT_BGRA32
  * screen, and the same layout into scratch_color_mem) -- R,G,B,A without
- * the swap where the target is R,G,B,A (context->TargetRGBA).
+ * the swap where the target is R,G,B,A (context->TargetRGBA). An R5G6B5PC
+ * bitmap target holds little-endian 5:6:5 words (BGR565 store, Target565),
+ * decoded below when the target itself is read; the scratch stays RGBA8.
  */
 extern GLboolean MGLReadbackBegin(GLcontext context, UBYTE **base, ULONG *stride, APTR *lock);
 extern void MGLReadbackEnd(GLcontext context, APTR lock);
@@ -1487,6 +1491,8 @@ static void mgl_ReadColor(GLcontext context, GLint x, GLint y, GLsizei width, GL
 	ULONG stride;
 	APTR lock;
 	GLint wx, wy;
+	int sixteen;
+	extern int g_mglv3d_readback_target;   /* context.c */
 
 	if (width == 0 || height == 0 || x0 >= x1 || y0 >= y1)
 		return;
@@ -1515,6 +1521,7 @@ static void mgl_ReadColor(GLcontext context, GLint x, GLint y, GLsizei width, GL
 		MGLReadbackEnd(context, lock);   /* always paired: it may discard the readback's own pass */
 		return;
 	}
+	sixteen = (!fbo && g_mglv3d_readback_target && context->Target565) ? 1 : 0;   /* an object is RGBA8 */
 
 	for (wy = y0; wy < y1; wy++)
 	{
@@ -1523,14 +1530,42 @@ static void mgl_ReadColor(GLcontext context, GLint x, GLint y, GLsizei width, GL
 
 		for (wx = x0; wx < x1; wx++)
 		{
-			const UBYTE *p = srcrow + (ULONG)(wx - xo) * 4;
+			const UBYTE *p = srcrow + (ULONG)(wx - xo) * (sixteen ? 2 : 4);
 			GLubyte *dst = dstrow + (ULONG)(pack->skippixels + (wx - x)) * (ULONG)(n * s);
 			/* An object's image is R,G,B,A; the window's B,G,R,A unless the
 			 * target is R,G,B,A (TargetRGBA, context.h) -- the scratch buffer
 			 * included, which is stored and loaded in the target's order. */
-			ULONG b = p[bi], g = p[1], r = p[ri], al = p[3];
+			ULONG b, g, r, al;
 			ULONG c[4];
 			int k;
+
+			/* A 16-bit target read directly (not the 32-bit scratch): a
+			 * little-endian 5:6:5 word, red high unless Target565Swap; no
+			 * alpha (1). Only two bytes a pixel are read there: the last
+			 * pixel of the last row may end the bitmap. */
+			if (!sixteen)
+			{
+				b  = p[bi];
+				g  = p[1];
+				r  = p[ri];
+				/* the 32-bit scratch of a 16-bit target: its alpha is the
+				 * fragments', but the target has none (GL_ALPHA_BITS 0) */
+				al = (context->Target565 && !fbo) ? 255 : p[3];
+			}
+			else
+			{
+				ULONG wv  = (ULONG)p[0] | ((ULONG)p[1] << 8);
+				ULONG hi  = (wv >> 11) & 31;
+				ULONG mid = (wv >> 5) & 63;
+				ULONG lo  = wv & 31;
+
+				r  = context->Target565Swap ? lo : hi;
+				b  = context->Target565Swap ? hi : lo;
+				r  = (r << 3) | (r >> 2);
+				b  = (b << 3) | (b >> 2);
+				g  = (mid << 2) | (mid >> 4);
+				al = 255;
+			}
 
 			switch (format)
 			{

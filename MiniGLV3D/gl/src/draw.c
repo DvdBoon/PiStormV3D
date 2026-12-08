@@ -1087,6 +1087,25 @@ static __attribute__((noinline)) void d_SyncFlatShade(V3DContext *backend, v3d_u
 		s_flat_fs = 0;
 }
 
+/* A 16-bit target (Target565) has no alpha, so GL reads its destination alpha
+ * as 1 (GL_ALPHA_BITS 0) -- but the tile buffer is RGBA8 and holds whatever
+ * alpha the fragments wrote, which the hardware's DSTALPHA factors would
+ * read. The factors as they are with destination alpha 1: DSTALPHA is ONE,
+ * INVDSTALPHA ZERO, and SRC_ALPHA_SATURATE's colour factor min(As, 1 - Ad)
+ * ZERO. The alpha channel's own factors are left: it is not stored. Out of
+ * line: gl_EmitCullBlendState is inlined into the vertex-packing emitter,
+ * where code that a 32-bit target never runs would still cost. */
+static __attribute__((noinline)) UBYTE gl_BlendNoDstAlpha(UBYTE f, int colour_src)
+{
+	if (f == V3D_BLEND_FACTOR_DSTALPHA)
+		return V3D_BLEND_FACTOR_ONE;
+	if (f == V3D_BLEND_FACTOR_INVDSTALPHA)
+		return V3D_BLEND_FACTOR_ZERO;
+	if (colour_src && f == V3D_BLEND_FACTOR_SRCALPHASATURATE)
+		return V3D_BLEND_FACTOR_ZERO;
+	return f;
+}
+
 /* vp_sx..vp_ay: the viewport packets' UWORDs, (UWORD)(sx/sy/ax/ay * 2.0f),
  * computed by gl_EmitPrimitiveV3DEx together with the ClipWindow rectangle. */
 static void gl_EmitCullBlendState(GLcontext context, GLboolean smooth, GLboolean multitextured, GLboolean textured, int multitex_env,
@@ -1095,6 +1114,7 @@ static void gl_EmitCullBlendState(GLcontext context, GLboolean smooth, GLboolean
 	V3DContext* backend = &context->backend;
 	GLboolean effp, erfp, cp, be;
 	UBYTE dtf, zue;
+	UBYTE bsrc, bdst;
 
 	if (context->CullFace_State == GL_TRUE)
 	{
@@ -1334,9 +1354,16 @@ static void gl_EmitCullBlendState(GLcontext context, GLboolean smooth, GLboolean
 
 		/* Blend packets: MESA re-emits them on V3D_DIRTY_BLEND only. The key is
 		 * the enable plus the six BLEND_CFG fields (only meaningful when on). */
+		bsrc = (UBYTE)backend->blend_srcmode;
+		bdst = (UBYTE)backend->blend_dstmode;
+		if (context->Target565 && !context->DrawFBO)   /* an object is RGBA8, with alpha */
+		{
+			bsrc = gl_BlendNoDstAlpha(bsrc, 1);
+			bdst = gl_BlendNoDstAlpha(bdst, 0);
+		}
 		if (!s_dd.bl_valid || s_dd.bl_on != (UBYTE)be ||
-		    (be && (s_dd.bl_src  != (UBYTE)backend->blend_srcmode ||
-		            s_dd.bl_dst  != (UBYTE)backend->blend_dstmode ||
+		    (be && (s_dd.bl_src  != bsrc ||
+		            s_dd.bl_dst  != bdst ||
 		            s_dd.bl_eq   != (UBYTE)backend->blend_color_equation ||
 		            s_dd.bl_asrc != (UBYTE)backend->blend_alpha_srcmode ||
 		            s_dd.bl_adst != (UBYTE)backend->blend_alpha_dstmode ||
@@ -1344,8 +1371,8 @@ static void gl_EmitCullBlendState(GLcontext context, GLboolean smooth, GLboolean
 		{
 		s_dd.bl_valid = 1;
 		s_dd.bl_on   = (UBYTE)be;
-		s_dd.bl_src  = (UBYTE)backend->blend_srcmode;
-		s_dd.bl_dst  = (UBYTE)backend->blend_dstmode;
+		s_dd.bl_src  = bsrc;
+		s_dd.bl_dst  = bdst;
 		s_dd.bl_eq   = (UBYTE)backend->blend_color_equation;
 		s_dd.bl_asrc = (UBYTE)backend->blend_alpha_srcmode;
 		s_dd.bl_adst = (UBYTE)backend->blend_alpha_dstmode;
@@ -1369,7 +1396,7 @@ static void gl_EmitCullBlendState(GLcontext context, GLboolean smooth, GLboolean
 			 * gets the colour pair in both halves (others.c passes it
 			 * twice) and the ADD both equations start at. */
 			BlendCfg(backend, 0x0F,
-			         (UBYTE)backend->blend_dstmode, (UBYTE)backend->blend_srcmode,
+			         bdst, bsrc,
 			         (UBYTE)backend->blend_color_equation,
 			         (UBYTE)backend->blend_alpha_dstmode, (UBYTE)backend->blend_alpha_srcmode,
 			         (UBYTE)backend->blend_alpha_equation);

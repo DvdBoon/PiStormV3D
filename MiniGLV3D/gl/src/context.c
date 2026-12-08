@@ -1360,12 +1360,17 @@ Duh:
 /*
  * The byte order V3D's RGBA8 colour store has to write into this bitmap:
  * 0 = B,G,R,A (r_b_swap on; PIXFMT_BGRA32), 1 = R,G,B,A (r_b_swap off;
- * PIXFMT_RGBA32), -1 = neither (ARGB32, ABGR32, 15/16/24-bit, or not a CGX
- * bitmap). The store as used here can swap R and B but not move alpha to the
+ * PIXFMT_RGBA32), 2 = R5G6B5PC (V3D's BGR565 store), -1 = neither (ARGB32,
+ * ABGR32, the other 15/16-bit layouts, 24-bit, or not a CGX bitmap). The store as used here can swap R and B but not move alpha to the
  * front, so the alpha-first layouts keep the B,G,R,A store they always had.
  */
 /* r_b_swap for the colour buffer's tile stores and loads (TargetRGBA). */
 #define MGLV3D_RBSWAP(context) ((context)->TargetRGBA ? FALSE : TRUE)
+
+/* The TARGET's own store and load (the scratch buffer keeps RGBA8 and
+ * MGLV3D_RBSWAP): BGR565 for a 16-bit target, RGBA8 otherwise. */
+#define MGLV3D_TGT_FORMAT(context) ((context)->Target565 ? V3D_OUTPUT_IMAGE_FORMAT_BGR565 : V3D_OUTPUT_IMAGE_FORMAT_RGBA8)
+#define MGLV3D_TGT_SWAP(context)   ((context)->Target565 ? ((context)->Target565Swap ? TRUE : FALSE) : MGLV3D_RBSWAP(context))
 
 static int vid_TargetOrder(struct BitMap *bm)
 {
@@ -1378,6 +1383,12 @@ static int vid_TargetOrder(struct BitMap *bm)
 		return 0;
 	if (fmt == PIXFMT_RGBA32)
 		return 1;
+	/* 16 bits: R5G6B5PC (little-endian words, red high), V3D's BGR565 store.
+	 * MEASURED on a PiStorm CM4: r_b_swap does not turn that store into
+	 * B5G6R5PC (orange came out 31,0,248), and big-endian R5G6B5 would need
+	 * its bytes swapped -- both refused. */
+	if (fmt == PIXFMT_RGB16PC)
+		return 2;
 	return -1;
 }
 
@@ -1664,8 +1675,8 @@ static GLboolean vid_AdoptBitMap(GLcontext context, struct BitMap *bitmap, int w
 		}
 		UnLockBitMap(probe);
 
-		/* FOUR BYTES PER PIXEL, checked HERE and by bytes-per-row -- NOT by
-		 * depth.
+		/* FOUR BYTES PER PIXEL (TWO for an R5G6B5PC target, vid_TargetOrder 2),
+		 * checked HERE and by bytes-per-row -- NOT by depth.
 		 *
 		 * Depth is the wrong question: on CGX a truecolour bitmap reports
 		 * depth 24, because the eighth byte is alpha and alpha is not depth.
@@ -1674,18 +1685,19 @@ static GLboolean vid_AdoptBitMap(GLcontext context, struct BitMap *bitmap, int w
 		 * surfaces.
 		 *
 		 * What actually matters is that V3D can write RGBA8 straight into this
-		 * memory, i.e. four bytes per pixel. bprow comes from the lock we just
-		 * did, so this costs nothing extra and tests the real requirement. A
-		 * 16-bit bitmap gives bprow ~= width*2 and is refused; padding only
-		 * makes bprow larger, never smaller, so the comparison is safe.
+		 * memory, i.e. four bytes per pixel -- or its BGR565 store into an
+		 * R5G6B5PC bitmap, two. bprow comes from the lock we just did, so this
+		 * costs nothing extra and tests the real requirement. Any other 16-bit
+		 * layout gives bprow ~= width*2 against four and is refused; padding
+		 * only makes bprow larger, never smaller, so the comparison is safe.
 		 * (GetCyberMapAttr's CYBRMATTR_BPPIX would answer the same question
 		 * with an extra call; bprow is already in hand from the lock above.) */
-		if (context->bprow < (ULONG)w * 4)
+		if (context->bprow < (ULONG)w * ((vid_TargetOrder(context->v3dBitMap) >= 2) ? 2 : 4))
 		{
-			E(("vid_AdoptBitMap: bprow %lu for width %ld -- needs 4 bytes/pixel\n",
+			E(("vid_AdoptBitMap: bprow %lu for width %ld -- too few bytes a pixel\n",
 			   (ULONG)context->bprow, (LONG)w));
-			E(("Error: the supplied bitmap is not 32-bit (needs 4 bytes per pixel,\n"
-			       "       got %lu bytes per row for a width of %d)\n",
+			E(("Error: the supplied bitmap is neither 32-bit nor R5G6B5PC (got %lu\n"
+			       "       bytes per row for a width of %d)\n",
 			       (unsigned long)context->bprow, w));
 			goto Duh;
 		}
@@ -1704,6 +1716,8 @@ static GLboolean vid_AdoptBitMap(GLcontext context, struct BitMap *bitmap, int w
 			if (order < 0)
 				E(("Warning: the supplied bitmap is neither B8G8R8A8 nor R8G8B8A8; drawn as B8G8R8A8\n"));
 			context->TargetRGBA = (order == 1) ? GL_TRUE : GL_FALSE;
+			context->Target565     = (order >= 2) ? GL_TRUE : GL_FALSE;
+			context->Target565Swap = (order == 3) ? GL_TRUE : GL_FALSE;
 		}
 	}
 
@@ -3273,8 +3287,8 @@ static v3d_wait_result gl_FramePresent(GLcontext context)
 			}
 
 			LoadTileBufferGeneral(backend, v3d_RENDER_TARGET_0, V3D_MEMORY_FORMAT_RASTER, FALSE,
-			                       V3D_DECIMATE_MODE_SAMPLE_0, V3D_OUTPUT_IMAGE_FORMAT_RGBA8,
-			                       FALSE, FALSE, MGLV3D_RBSWAP(context), loadStride, 0, loadBase);
+			                       V3D_DECIMATE_MODE_SAMPLE_0, MGLV3D_TGT_FORMAT(context),
+			                       FALSE, FALSE, MGLV3D_TGT_SWAP(context), loadStride, 0, loadBase);
 		}
 	}
 	if (!clearDepth)
@@ -3335,8 +3349,8 @@ static v3d_wait_result gl_FramePresent(GLcontext context)
 		 * the hardware has no finer value to dither from. */
 		StoreTileBufferGeneral(backend, v3d_RENDER_TARGET_0, V3D_MEMORY_FORMAT_RASTER, FALSE,
 		                        context->Dither_State ? V3D_DITHER_MODE_RGBA : V3D_DITHER_MODE_NONE,
-		                        V3D_DECIMATE_MODE_SAMPLE_0, V3D_OUTPUT_IMAGE_FORMAT_RGBA8,
-		                        FALSE, FALSE, MGLV3D_RBSWAP(context), context->bprow, 0, context->vmembase);
+		                        V3D_DECIMATE_MODE_SAMPLE_0, MGLV3D_TGT_FORMAT(context),
+		                        FALSE, FALSE, MGLV3D_TGT_SWAP(context), context->bprow, 0, context->vmembase);
 	}
 
 	/* Skip the depth store when nothing can read it back. It exists only to
@@ -4327,7 +4341,7 @@ static void lock_refuse(GLcontext context, MGLLockInfo *info)
 	{
 		info->width = context->backend.width;
 		info->height = context->backend.height;
-		info->depth = 32;
+		info->depth = context->Target565 ? 16 : 32;
 		info->pixel_format = 0;
 		info->base_address = NULL;
 		info->pitch = 0;
@@ -4336,6 +4350,14 @@ static void lock_refuse(GLcontext context, MGLLockInfo *info)
 
 GLboolean MGLLockBack(GLcontext context, MGLLockInfo *info)
 {
+	/* A 16-bit bitmap target: MGLLockInfo describes one 32-bit RGBA8 layout
+	 * only, and a client writing that into a 5:6:5 bitmap would run past it. */
+	if (context->Target565)
+	{
+		lock_refuse(context, info);
+		return GL_FALSE;
+	}
+
 	if (!context->v3dWindow && context->NumBuffers >= 2)
 	{
 		/* Double buffering: vmembase is the buffer ChangeScreenBuffer just
@@ -4451,8 +4473,10 @@ void MGLUnlockDisplay(GLcontext context)
  *
  * On return *base points at the top row of a width*height framebuffer in the
  * render store's layout (bytes B,G,R,A per pixel, R,G,B,A where
- * context->TargetRGBA, rows top-down, *stride bytes per row).
- * MGLReadbackEnd must always be called afterwards. A non-NULL
+ * context->TargetRGBA, rows top-down, *stride bytes per row) -- or, when the
+ * target itself is handed out and it is an R5G6B5PC bitmap, little-endian
+ * 5:6:5 words (g_mglv3d_readback_target). MGLReadbackEnd must always be
+ * called afterwards. A non-NULL
  * *lock means the fallback path, and no library call may happen before
  * MGLReadbackEnd (cybergraphics: the address is only valid inside the lock).
  * Returns GL_FALSE, with MGLReadbackEnd still required, if nothing could be
@@ -4462,6 +4486,10 @@ void MGLUnlockDisplay(GLcontext context)
  * render target is read directly.
  */
 static GLboolean s_readback_own_pass = GL_FALSE;
+
+/* Set by MGLReadbackBegin: 1 when the bytes handed out are the TARGET's (its
+ * own format, 16-bit possibly), 0 when they are the 32-bit scratch buffer. */
+int g_mglv3d_readback_target = 0;
 
 GLboolean MGLReadbackBegin(GLcontext context, UBYTE **base, ULONG *stride, APTR *lock)
 {
@@ -4503,6 +4531,7 @@ GLboolean MGLReadbackBegin(GLcontext context, UBYTE **base, ULONG *stride, APTR 
 		{
 			*base = (UBYTE *)backend->scratch_color_mem.hostptr;
 			*stride = backend->scratch_stride;
+			g_mglv3d_readback_target = 0;        /* the 32-bit scratch */
 			return GL_TRUE;
 		}
 	}
@@ -4511,6 +4540,7 @@ GLboolean MGLReadbackBegin(GLcontext context, UBYTE **base, ULONG *stride, APTR 
 	 * running and releases the lock it holds first. Same bitmap choice as
 	 * gl_FramePresent, except that double buffering reads the buffer on
 	 * display. */
+	g_mglv3d_readback_target = 1;
 	MGLFlushPendingRender(context);
 
 	/* v3dBitMap, not v3dWindow -- the same test as gl_FramePresent's own

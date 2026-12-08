@@ -1071,11 +1071,12 @@ void *      MGLCreateContextFromWindow(struct Window *window);
  * one window is last-writer-wins and the loser's frame vanishes. Here nobody
  * competes: we fill the bitmap, the host decides what happens to it.
  *
- * REQUIREMENTS on `bitmap`: FOUR BYTES PER PIXEL, and CGX-lockable
- * (LockBitMapTags must yield a base address and bytes-per-row). V3D writes
- * RGBA8 directly and this driver has no format-conversion step, so a 16-bit
- * bitmap would render garbage rather than fail cleanly. Both are checked and
- * the call refused. AllocBitMap(w, h, 32, BMF_MINPLANES|BMF_DISPLAYABLE, friend)
+ * REQUIREMENTS on `bitmap`: FOUR BYTES PER PIXEL -- or an R5G6B5PC bitmap
+ * (P96's little-endian 16-bit format, red high), which V3D's BGR565 store
+ * writes -- and CGX-lockable (LockBitMapTags must yield a base address and
+ * bytes-per-row). Any other 16-bit layout (B5G6R5PC, big-endian R5G6B5), and
+ * 15- and 24-bit bitmaps, would render garbage rather than fail cleanly: they
+ * are checked and the call refused. AllocBitMap(w, h, 32, BMF_MINPLANES|BMF_DISPLAYABLE, friend)
  * is what the driver allocates for itself and is what to pass.
  *
  * Note this is a BYTES-PER-PIXEL requirement, not a depth one. A truecolour
