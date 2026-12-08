@@ -286,6 +286,12 @@ typedef struct V3DTexture {
     v3d_u8  cube;
     v3d_u8  cube_faces;
     v3d_u32 cube_stride;
+    /* GL_TEXTURE_WRAP_R (V3D_TEXWRAP_*), a cube map's (glTexParameteri on
+     * GL_TEXTURE_CUBE_MAP): into the sampler's wrap_r as MESA puts it, for a
+     * cube map only; REPEAT, 0, is GL's default and the field a 2D texture's
+     * sampler keeps. Carried across a reallocation like the other wraps.
+     * Appended last. */
+    v3d_u8  wrap_r;
 } V3DTexture;
 
 /*

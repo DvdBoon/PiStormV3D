@@ -1245,6 +1245,11 @@ void v3d_texture_emit_state(V3DDevice* device, V3DContext* context, V3DTexture* 
                  (tex->wrap_s == V3D_TEXWRAP_CLAMP)  ? V3D_WRAP_MODE_CLAMP  : V3D_WRAP_MODE_BORDER;
     ss->wrap_t = (tex->wrap_t == V3D_TEXWRAP_REPEAT) ? V3D_WRAP_MODE_REPEAT :
                  (tex->wrap_t == V3D_TEXWRAP_CLAMP)  ? V3D_WRAP_MODE_CLAMP  : V3D_WRAP_MODE_BORDER;
+    /* A cube map's GL_TEXTURE_WRAP_R, as MESA sets wrap_r from the sampler
+     * state; a 2D texture's stays the memset's REPEAT. */
+    if (tex->cube)
+        ss->wrap_r = (tex->wrap_r == V3D_TEXWRAP_REPEAT) ? V3D_WRAP_MODE_REPEAT :
+                     (tex->wrap_r == V3D_TEXWRAP_CLAMP)  ? V3D_WRAP_MODE_CLAMP  : V3D_WRAP_MODE_BORDER;
     /* LOD clamp. With a real chain, open the range up to the levels that
      * actually exist -- anything narrower would lock sampling to one level and
      * defeat the point of having uploaded a chain.

@@ -1080,8 +1080,9 @@ static void tex_SetLod(GLcontext context, GLenum pname, GLint lod)
  * glTexParameteri on GL_TEXTURE_CUBE_MAP (stage C): the same parameters as the
  * 2D target's below, on the cube map bound at the active unit -- the
  * TexUnit[].CubeBinding name, never the 2D binding. GL_TEXTURE_WRAP_R is
- * GL 1.2's and checked as the other two wraps are, but a cube map's r is a
- * direction's third component and nothing reads it. No cube map bound (name
+ * GL 1.2's, checked and kept as the other two wraps are (V3DTexture.wrap_r,
+ * into the sampler as MESA does; a cube map's r is a direction's third
+ * component, so the TMU's face pick is what reads it). No cube map bound (name
  * 0, the default cube map, which this driver does not have): nothing to set.
  */
 static void tex_CubeParameteri(GLcontext context, GLenum pname, GLint param)
@@ -1112,7 +1113,8 @@ static void tex_CubeParameteri(GLcontext context, GLenum pname, GLint param)
 				tex->wrap_t = mode;
 			break;
 		case GL_TEXTURE_WRAP_R:
-			(void)tex_WrapMode(context, (GLenum)param, &mode);
+			if (tex_WrapMode(context, (GLenum)param, &mode) && tex)
+				tex->wrap_r = mode;
 			break;
 		case GL_TEXTURE_BASE_LEVEL:
 		case GL_TEXTURE_MAX_LEVEL:
@@ -2159,7 +2161,7 @@ void GLTexImage2DNoMIP(GLcontext context, GLenum gltarget, GLint level, GLint in
 	GLboolean was_new;
 	/* GL-level sampler state, carried across v3d_texture_alloc (see below). */
 	v3d_u8 save_min, save_mag, save_mipnear, save_wraps, save_wrapt, save_env;
-	v3d_u8 save_base, save_maxlevel;
+	v3d_u8 save_base, save_maxlevel, save_wrapr;
 	signed char save_minlod, save_maxlod;
 	int face = tex_CubeFace(gltarget);
 
@@ -2368,6 +2370,7 @@ void GLTexImage2DNoMIP(GLcontext context, GLenum gltarget, GLint level, GLint in
 		save_mipnear = tex->mip_filter_nearest;
 		save_wraps   = tex->wrap_s;
 		save_wrapt   = tex->wrap_t;
+		save_wrapr   = tex->wrap_r;
 		save_env     = tex->texenv_mode;
 		save_base    = tex->base_level;
 		save_maxlevel = tex->max_level_gl;
@@ -2413,6 +2416,7 @@ void GLTexImage2DNoMIP(GLcontext context, GLenum gltarget, GLint level, GLint in
 		tex->mip_filter_nearest = save_mipnear;
 		tex->wrap_s             = save_wraps;
 		tex->wrap_t             = save_wrapt;
+		tex->wrap_r             = save_wrapr;
 		tex->texenv_mode        = save_env;
 		tex->base_level         = save_base;
 		tex->max_level_gl       = save_maxlevel;
