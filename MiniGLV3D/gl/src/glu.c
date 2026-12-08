@@ -343,7 +343,14 @@ GLint GLUBuild2DMipmaps(GLcontext context, GLenum target, GLint internalFormat,
     int srcRowBytes, rowLen, align;
     int w, h, level, y, pw, ph, npot;
 
-    if (target != GL_TEXTURE_2D)                  return GLU_INVALID_ENUM;
+    /* GL_TEXTURE_2D, or a cube map's face (GL 1.3; the face is the active
+     * unit's cube map's, through GLTexImage2D like the 2D target): the
+     * common idiom builds each face with its own call. A square face stays
+     * square -- glu_NearestPower takes both sides alike -- and a face that
+     * is not square is GLTexImage2D's GL_INVALID_VALUE, as GL has it. */
+    if (target != GL_TEXTURE_2D &&
+        !(target >= GL_TEXTURE_CUBE_MAP_POSITIVE_X && target <= GL_TEXTURE_CUBE_MAP_NEGATIVE_Z))
+        return GLU_INVALID_ENUM;
     if (type != GL_UNSIGNED_BYTE)                 return GLU_INVALID_ENUM;
     if (bpp == 0)                                 return GLU_INVALID_ENUM;
     if (width <= 0 || height <= 0 || data == NULL) return GLU_INVALID_VALUE;
