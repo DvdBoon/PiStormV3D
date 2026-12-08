@@ -493,8 +493,8 @@ mgl.lib/MGLClearPointer
 		again. For a context created from a bitmap there is no window at
 		all, so only the sprite is freed.
 
-		The blank sprite is a single library-wide allocation, so this
-		call frees it whether or not another context is still using it.
+		The blank sprite is a single library-wide allocation, freed by this
+		call only when no other context is alive.
 
 		SEEALSO
 		MGLSetPointer(), MGLGetWindowHandle()
@@ -757,6 +757,10 @@ mgl.lib/MGLDeleteContext
 		NOTES
 		A window or bitmap the APPLICATION supplied is not closed or
 		freed; everything the driver opened is.
+		
+		With several contexts alive, the V3D is switched off, and the
+		vertex-number table, the wireframe buffer and the blank pointer sprite
+		are freed, only when the last one is deleted.
 		
 		It also resets EVERY mglChoose and mglProhibit request to its
 		documented default for whoever creates the next context. In a
@@ -1793,9 +1797,10 @@ mgl.lib/MGLTexMemStat
 		call was made.
 		
 		The counters are library-wide statics, not per context, so two
-		contexts open at once share them. They are reset when a context
-		is deleted, which matters in the resident library: otherwise the
-		next program would start with the previous one's peak.
+		contexts open at once share them. They are reset when the last
+		context is deleted, which matters in the resident library:
+		otherwise the next program would start with the previous one's
+		peak.
 		
 		SEEALSO
 		mglChooseTextureBufferSize()

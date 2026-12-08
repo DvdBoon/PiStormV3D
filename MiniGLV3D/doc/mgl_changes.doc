@@ -22,7 +22,7 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
-	1.26 (20261208) - 7 AREAS, one revision for the day.
+	1.26 (20261208) - 8 AREAS, one revision for the day.
 	
 	                  MULTITEXTURE TAKES THE PRIMARY COLOUR, AND THE GL_GREATER ALPHA TEST. With
 	                  GL_MODULATE on both units and no fog a multitextured draw is now colour x texel0 x
@@ -66,6 +66,13 @@ mgl.lib/--changelog--
 	                  bound, GL_RED/GREEN/BLUE/ALPHA_BITS answer 5, 6, 5 and 0 and blending reads
 	                  destination alpha as 1. MGLLockBack refuses such a context. Every other 16-bit
 	                  layout is still refused.
+	
+	                  DELETING ONE OF SEVERAL CONTEXTS NO LONGER STOPS THE OTHERS. MGLDeleteContext
+	                  switches the V3D off, and frees the vertex-number table, the wireframe buffer and
+	                  the blank pointer sprite, only when it deletes the last context; any delete did,
+	                  under every context still alive. A context's retired spill and state blocks and its
+	                  parked texture blocks are freed with that context alone, and mglTexMemStat's
+	                  counters are reset with the last one.
 	
 	1.25 (20261207) - 17 AREAS, one revision for the day.
 	
