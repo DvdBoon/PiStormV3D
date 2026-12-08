@@ -349,7 +349,6 @@ mgl.lib/--info--
 	    glRasterPos, glPixelZoom, glPixelTransfer, glPixelMap.
 	  - Display-list state capture. A list records GEOMETRY only -- see
 	    glNewList.
-	  - GL_RESCALE_NORMAL; GL_NORMALIZE is accepted but always on. See glLightfv.
 	  - The `i`, `s`, `d` and `b` spellings of most calls, where a provided
 	    spelling is usually a macro onto the float form and an absent one
 	    simply does not exist. glTexCoord and glVertex are the exception:
@@ -3281,10 +3280,10 @@ mgl.lib/glEnable
 		GL_TEXTURE_GEN_R, GL_TEXTURE_GEN_Q and the GL_MAP1_ and GL_MAP2_
 		evaluator maps. Enabling one records GL_INVALID_ENUM; disabling one is
 		no error and changes nothing, the capability being off, as glIsEnabled
-		answers. Every one of those IS a token value in <mgl/gl.h>; only
-		GL_RESCALE_NORMAL is genuinely absent as a name. GL_NORMALIZE and
-		GL_LINE_SMOOTH are accepted and stored but change nothing: normals are
-		renormalised either way (see glLightfv) and lines are not smoothed.
+		answers. Every one of those IS a token value in <mgl/gl.h>.
+		GL_NORMALIZE, GL_RESCALE_NORMAL and GL_LINE_SMOOTH are accepted and
+		stored but change nothing: normals are renormalised either way (see
+		glLightfv) and lines are not smoothed.
 
 		GL_LIGHT_MODEL_TWO_SIDE is real: a lit two-sided draw lights its back
 		faces with the back material; see glLightModelf. GL_COLOR_MATERIAL is
@@ -3870,7 +3869,10 @@ mgl.lib/glGetString
 		GL_EXT_color_table, GL_EXT_paletted_texture,
 		GL_EXT_shared_texture_palette, GL_ARB_vertex_buffer_object,
 		GL_EXT_framebuffer_object, GL_EXT_texture_env_add (GL_ADD; see
-		glTexEnvi), GL_SGIS_texture_edge_clamp and GL_EXT_texture_edge_clamp.
+		glTexEnvi), GL_SGIS_texture_edge_clamp, GL_EXT_texture_edge_clamp,
+		GL_EXT_bgra (see glTexImage2D and glReadPixels), GL_EXT_rescale_normal
+		(see glLightfv), GL_SGIS_texture_lod (see glTexParameteri) and
+		GL_EXT_separate_specular_color (see glLightModelf).
 		THE MGL_ PREFIXES ARE DELIBERATE and
 		must stay: "GL_MGL_ARB_multitexture" contains
 		"GL_ARB_multitexture" as a substring, so strstr-based detection still
@@ -4649,7 +4651,7 @@ mgl.lib/glReadPixels
 		width - width of the rectangle
 		height - height of the rectangle
 		format - GL_RED, GL_GREEN, GL_BLUE, GL_ALPHA, GL_LUMINANCE,
-		         GL_LUMINANCE_ALPHA, GL_RGB or GL_RGBA
+		         GL_LUMINANCE_ALPHA, GL_RGB, GL_RGBA, GL_BGR or GL_BGRA
 		type - GL_UNSIGNED_BYTE, GL_BYTE, GL_UNSIGNED_SHORT, GL_SHORT,
 		       GL_UNSIGNED_INT, GL_INT or GL_FLOAT
 		pixels - the destination buffer
@@ -5259,10 +5261,11 @@ mgl.lib/glTexImage2D
 		width - width in texels
 		height - height in texels
 		border - ignored
-		format - GL_RGBA, GL_RGB, GL_LUMINANCE_ALPHA, GL_LUMINANCE,
-		         GL_ALPHA, GL_COLOR_INDEX, or the counts 3 and 4
+		format - GL_RGBA, GL_RGB, GL_BGRA, GL_BGR, GL_LUMINANCE_ALPHA,
+		         GL_LUMINANCE, GL_ALPHA, GL_COLOR_INDEX, or the counts 3 and 4
 		type - GL_UNSIGNED_BYTE, MGL_UNSIGNED_SHORT_5_6_5,
-		       MGL_UNSIGNED_SHORT_4_4_4_4, GL_FLOAT, GL_BYTE, GL_SHORT,
+		       MGL_UNSIGNED_SHORT_4_4_4_4, GL_UNSIGNED_INT_8_8_8_8,
+		       GL_UNSIGNED_INT_8_8_8_8_REV, GL_FLOAT, GL_BYTE, GL_SHORT,
 		       GL_INT, GL_UNSIGNED_SHORT or GL_UNSIGNED_INT
 		pixels - the texel data, or NULL to define the level without data
 
@@ -5302,8 +5305,15 @@ mgl.lib/glTexImage2D
 		The GL 1.x component-count spellings 1 and 2 for `format` are NOT
 		accepted, because this header's positional enum makes GL_ALPHA equal
 		to 1, so "1 means luminance" cannot be told from GL_ALPHA. Use
-		GL_LUMINANCE and GL_LUMINANCE_ALPHA. GL_INTENSITY and GL_BGR are not
-		accepted as source formats either.
+		GL_LUMINANCE and GL_LUMINANCE_ALPHA. GL_INTENSITY is not accepted as
+		a source format either.
+		
+		GL_BGR AND GL_BGRA (GL_EXT_bgra) take GL_UNSIGNED_BYTE and the wider
+		types. GL 1.2's GL_UNSIGNED_INT_8_8_8_8 and _REV are taken with
+		GL_RGBA or GL_BGRA only; with any other format they record
+		GL_INVALID_OPERATION. A packed GLuint lies most significant byte first
+		on the 68k, and GL_UNPACK_SWAP_BYTES reads either packed type as the
+		other.
 
 		NOTHING IS GENERATED. Mipmap levels must be supplied by the
 		application, one call per level; the chain is allocated at once on
@@ -5354,13 +5364,23 @@ mgl.lib/glTexParameteri
 		INPUTS
 		target - ignored
 		pname - GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER,
-		        GL_TEXTURE_WRAP_S or GL_TEXTURE_WRAP_T
-		param - the filter or wrap mode
+		        GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T,
+		        GL_TEXTURE_BASE_LEVEL, GL_TEXTURE_MAX_LEVEL,
+		        GL_TEXTURE_MIN_LOD or GL_TEXTURE_MAX_LOD
+		param - the filter, wrap mode, level or LOD
 
 		NOTES
-		FOUR PARAMETERS, AND NO OTHERS. GL_TEXTURE_BORDER_COLOR and
-		GL_TEXTURE_PRIORITY are LEGAL GL 1.1 NAMES that this call refuses
-		with GL_INVALID_ENUM rather than ignoring.
+		EIGHT PARAMETERS, AND NO OTHERS. GL_TEXTURE_BORDER_COLOR and
+		GL_TEXTURE_PRIORITY are LEGAL GL 1.1 NAMES that this call refuses with
+		GL_INVALID_ENUM rather than ignoring.
+		
+		GL_SGIS_texture_lod: GL_TEXTURE_BASE_LEVEL and GL_TEXTURE_MAX_LEVEL
+		limit the levels the texture unit may pick, never past the last level
+		uploaded nor the top one below the base; a negative level records
+		GL_INVALID_VALUE. GL_TEXTURE_MIN_LOD and GL_TEXTURE_MAX_LOD clamp the
+		level of detail, relative to the base level, in WHOLE levels:
+		glTexParameterf reaches this call as an integer. GL's defaults leave a
+		texture as it was.
 
 		`target` is ignored; there is only GL_TEXTURE_2D.
 
@@ -5434,7 +5454,7 @@ mgl.lib/glTexSubImage2D
 
 		NOTES
 		The same formats and types as glTexImage2D(), the same conversion of
-		the wider types, and the same GL_INVALID_ENUM for any other type.
+		the wider types, and the same errors for any other type.
 
 		THE RGBA8 FAST PATH applies here as it does to glTexImage2D: an
 		RGBA8 source, into a texture whose base format is RGBA, with a
@@ -6805,12 +6825,22 @@ mgl.lib/glLightModelf
 		Sets one scalar light model parameter.
 		
 		INPUTS
-		pname - GL_LIGHT_MODEL_TWO_SIDE or GL_LIGHT_MODEL_LOCAL_VIEWER
-		param - the value; non-zero is GL_TRUE
+		pname - GL_LIGHT_MODEL_TWO_SIDE, GL_LIGHT_MODEL_LOCAL_VIEWER or
+		        GL_LIGHT_MODEL_COLOR_CONTROL
+		param - the value; non-zero is GL_TRUE, or for the colour control
+		        GL_SINGLE_COLOR or GL_SEPARATE_SPECULAR_COLOR
 		
 		NOTES
 		GL_LIGHT_MODEL_TWO_SIDE IS ACTED ON; GL_LIGHT_MODEL_LOCAL_VIEWER is stored
 		only.
+		
+		GL_LIGHT_MODEL_COLOR_CONTROL (GL_EXT_separate_specular_color):
+		GL_SEPARATE_SPECULAR_COLOR adds the specular term after the texture,
+		clamped apart from the primary colour, for a textured GL_MODULATE draw
+		lit by the one-light shader with no fog, alpha test, colour material,
+		multitexture or real w; any other lit draw keeps the single colour,
+		its specular modulated by the texel. An untextured draw looks the same
+		either way. Any other value records GL_INVALID_ENUM.
 		
 		GL_LIGHT_MODEL_TWO_SIDE: the vertex stage has no facing input, so a lit
 		two-sided draw of triangles, strips, fans, quads or polygons goes out
@@ -6852,8 +6882,8 @@ mgl.lib/glLightModelfv
 		parameters are forwarded to glLightModelf.
 		
 		INPUTS
-		pname - GL_LIGHT_MODEL_AMBIENT, GL_LIGHT_MODEL_TWO_SIDE or
-		        GL_LIGHT_MODEL_LOCAL_VIEWER
+		pname - GL_LIGHT_MODEL_AMBIENT, GL_LIGHT_MODEL_TWO_SIDE,
+		        GL_LIGHT_MODEL_LOCAL_VIEWER or GL_LIGHT_MODEL_COLOR_CONTROL
 		params - pointer to 4 floats for the ambient, 1 for the others
 		
 		NOTES
@@ -7001,8 +7031,9 @@ mgl.lib/glLightfv
 		brightness therefore gets a different answer here than GL would
 		give with normalisation disabled. glEnable and glDisable accept
 		GL_NORMALIZE and glIsEnabled answers it, but it changes nothing:
-		the renormalisation happens either way. GL_RESCALE_NORMAL (GL 1.2)
-		is not defined.
+		the renormalisation happens either way. GL_RESCALE_NORMAL
+		(GL_EXT_rescale_normal) is accepted the same way: it rescales unit
+		normals, which the renormalisation already gives.
 		
 		A DIRECTIONAL LIGHT IS APPROXIMATED. The shader has no branch, so it
 		always computes the direction as light position minus vertex position.

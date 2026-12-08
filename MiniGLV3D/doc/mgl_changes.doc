@@ -22,7 +22,7 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
-	1.26 (20261208) - 14 AREAS, one revision for the day.
+	1.26 (20261208) - 15 AREAS, one revision for the day.
 	
 	                  MULTITEXTURE TAKES THE PRIMARY COLOUR, AND THE GL_GREATER ALPHA TEST. With
 	                  GL_MODULATE on both units and no fog a multitextured draw is now colour x texel0 x
@@ -114,6 +114,15 @@ mgl.lib/--changelog--
 	                  longer reads the previous frame in the bitmap's first cache lines. One call a
 	                  frame, for a context made by mglCreateContextFromBitMap only; windows and
 	                  fullscreen are unchanged.
+	
+	                  FOUR EXTENSIONS: GL_EXT_bgra, GL_EXT_rescale_normal, GL_SGIS_texture_lod and
+	                  GL_EXT_separate_specular_color. glTexImage2D and glTexSubImage2D take GL_BGR and
+	                  GL_BGRA, and GL 1.2's GL_UNSIGNED_INT_8_8_8_8 and _REV with GL_RGBA or GL_BGRA;
+	                  glReadPixels answers GL_BGR and GL_BGRA. GL_RESCALE_NORMAL is accepted as state.
+	                  glTexParameteri takes GL_TEXTURE_BASE_LEVEL, GL_TEXTURE_MAX_LEVEL,
+	                  GL_TEXTURE_MIN_LOD and GL_TEXTURE_MAX_LOD, the LODs in whole levels. glLightModel
+	                  takes GL_LIGHT_MODEL_COLOR_CONTROL: GL_SEPARATE_SPECULAR_COLOR adds the specular
+	                  after the texture for a textured GL_MODULATE draw lit by one light.
 	
 	1.25 (20261207) - 17 AREAS, one revision for the day.
 	
