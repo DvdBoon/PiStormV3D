@@ -778,6 +778,8 @@ static const UBYTE g_shader_variant[] =
 	V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_N2,                    /* 121 */
 	V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_N4,                    /* 122 */
 	V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_N8,                    /* 123 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_SEPSPEC,               /* 124 */
+	V3D_SHADER_VARIANT_FRAGMENT_TEXTURED_SMOOTH_SEPSPEC,          /* 125 */
 };
 
 /* EXACTLY ONE ENTRY PER VARIANT, checked by the compiler: a table one short
@@ -1582,6 +1584,7 @@ typedef struct
 	v3d_u16     width, height;
 	v3d_u8      max_level_uploaded, tiling_format, ub_pad;
 	v3d_u8      min_filter, mag_filter, mip_filter_nearest, wrap_s, wrap_t;
+	v3d_u32     lod_key;            /* V3DTexture.lod_key: the four GL_SGIS_texture_lod values */
 } d_texcache_entry;
 
 static d_texcache_entry s_texcache[D_TEXCACHE_SIZE];
@@ -1600,7 +1603,8 @@ static inline int d_TexCacheHit(const d_texcache_entry* e, const V3DTexture* tex
 	       e->width == tex->width && e->height == tex->height &&
 	       e->max_level_uploaded == tex->max_level_uploaded && e->tiling_format == tex->tiling_format &&
 	       e->ub_pad == tex->ub_pad && e->min_filter == tex->min_filter && e->mag_filter == tex->mag_filter &&
-	       e->mip_filter_nearest == tex->mip_filter_nearest && e->wrap_s == tex->wrap_s && e->wrap_t == tex->wrap_t;
+	       e->mip_filter_nearest == tex->mip_filter_nearest && e->wrap_s == tex->wrap_s && e->wrap_t == tex->wrap_t &&
+	       e->lod_key == tex->lod_key;
 }
 
 /* After v3d_texture_emit_state: sb_start is read now, so a claim that grew
@@ -1627,6 +1631,7 @@ static inline void d_TexCacheFill(d_texcache_entry* e, V3DTexture* tex, const v3
 	e->mip_filter_nearest = tex->mip_filter_nearest;
 	e->wrap_s             = tex->wrap_s;
 	e->wrap_t             = tex->wrap_t;
+	e->lod_key            = tex->lod_key;
 }
 
 #pragma pack(pop)
@@ -2097,6 +2102,9 @@ static int s_lit_excl_said;
  * under GL_GREATER, whose shader carries the tlbu depth write. */
 #define D_SR_MTCOLOUR         0x2000UL
 #define D_SR_MTALPHATEST      0x4000UL
+/* A lit textured draw with the secondary colour: three more varyings
+ * (GL_EXT_separate_specular_color, the SEPSPEC pair). */
+#define D_SR_SEPSPEC          0x8000UL
 
 /* The lit uniform tail, read in this order by the lit vertex shaders; the
  * stream is positional so the order is the contract, not a convention:
@@ -2165,6 +2173,7 @@ static __attribute__((noinline)) void d_BuildShaderRecord(V3DContext* backend, v
 	GLboolean colormaterial    = (shape & D_SR_COLORMATERIAL)    ? GL_TRUE : GL_FALSE;
 	GLboolean mtcolour         = (shape & D_SR_MTCOLOUR)         ? GL_TRUE : GL_FALSE;
 	GLboolean mtalphatest      = (shape & D_SR_MTALPHATEST)      ? GL_TRUE : GL_FALSE;
+	GLboolean sepspec          = (shape & D_SR_SEPSPEC)          ? GL_TRUE : GL_FALSE;
 	v3d_gl_shader_state_record* shader = (v3d_gl_shader_state_record*)dst;
 	v3d_static_buffer attrs;
 	v3d_static_buffer* saved_buf = backend->current_buf;
@@ -2199,7 +2208,7 @@ static __attribute__((noinline)) void d_BuildShaderRecord(V3DContext* backend, v
 	 * interpolated -- so the lit arm deliberately overrides the shade model here
 	 * rather than honouring it. */
 	shader->number_of_varyings_in_fragment_shader =
-		lit ? (multitextured ? 8 : (textured ? 6 : 4))
+		lit ? (multitextured ? 8 : (textured ? (sepspec ? 9 : 6) : 4))
 		    : (mtcolour ? 8 :
 		       ((combined || smooth_alphatest) ? 6 : (smooth ? 4 : (multitextured ? 4 : (textured ? 2 : 0)))));
 
@@ -2963,6 +2972,7 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	GLboolean lit;
 	int lit_n;
 	GLboolean colormaterial;
+	GLboolean sepspec;          /* the SEPSPEC pair: see where it is decided */
 	GLboolean mt_colour;
 	GLboolean mt_alphatest;
 	ULONG     mt_bits;          /* D_SR_MTCOLOUR | D_SR_MTALPHATEST, from the two above */
@@ -5235,6 +5245,18 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	}
 	}
 
+	/* GL_SEPARATE_SPECULAR_COLOR. Only a textured draw can tell: untextured,
+	 * the sum of the two clamped colours is what the single colour gives,
+	 * every term being non-negative. One shape has the pair -- lit by the
+	 * one-light shader (lit_n 0: several lights take the multi-light
+	 * shaders), textured with GL_MODULATE, no colour material, multitexture,
+	 * real w, fog, alpha test or smooth point. Any other lit textured draw
+	 * keeps the single colour, the specular modulated by the texel. */
+	sepspec = (lit && lit_n == 0 && textured && context->LightModelSeparateSpecular &&
+	           context->TexEnv[0] == GL_MODULATE && !colormaterial && !multitextured &&
+	           !needs_real_w && !fog && !lit_alphatest && !smooth_point &&
+	           !env_add && !env_blend && !env_decal) ? GL_TRUE : GL_FALSE;
+
 	/* Which vertex and fragment shader this draw binds. The shapes are
 	 * checked combined-first, since `combined` implies both `smooth` and
 	 * `textured`; the varying count that goes with each shape is in
@@ -5293,7 +5315,7 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	                              (needs_real_w ? 84 :
 	                               (lit_n ? ((textured ? V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_N2 : V3D_SHADER_VARIANT_VERTEX_LIT_N2)
 	                                         + (lit_n == 2 ? 0 : (lit_n == 4 ? 1 : 2)))
-	                                      : (textured ? 65 : 64))))) :
+	                                      : (textured ? (sepspec ? V3D_SLOT(V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_SEPSPEC) : 65) : 64))))) :
 	                  ((clipspace_combined || real_w_combined) ? 14 :
 	                   (clipspace_multitextured ? 15 :
 	                   ((combined || smooth_alphatest) ? 5 : ((smooth && !multitextured) ? 3 :
@@ -5374,7 +5396,7 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	                                           ? V3D_SLOT(V3D_SHADER_VARIANT_FRAGMENT_MULTITEXTURE_COLOUR_ALPHATEST_GREATER) : 86) :
 	                          smooth_point ? (textured ? 69 : 67) :
 	                          lit_alphatest ? lit_alphatest_code_offset :
-	                          (textured ? (fog ? 53 : 6) : (fog ? 52 : 4))) :
+	                          (textured ? (fog ? 53 : (sepspec ? V3D_SLOT(V3D_SHADER_VARIANT_FRAGMENT_TEXTURED_SMOOTH_SEPSPEC) : 6)) : (fog ? 52 : 4))) :
 	                   smooth_point ? (textured ? (smooth ? 69 : 68) : (smooth ? 67 : 66)) :
 	                    smooth_untex_alphatest ? smooth_untex_alphatest_code_offset :
 	                    (fog && smooth_alphatest) ? smooth_fog_alphatest_code_offset :
@@ -5440,6 +5462,7 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 		              (needs_real_w     ? D_SR_NEEDS_REAL_W     : 0) |
 		              (lit              ? D_SR_LIT              : 0) |
 		              (colormaterial    ? D_SR_COLORMATERIAL    : 0) |
+		              (sepspec          ? D_SR_SEPSPEC          : 0) |
 		              ((smooth_untex_alphatest || (lit_alphatest && (!multitextured ||
 		                 context->backend.alpha_func == V3D_ALPHAFUNC_GREATER))) ?
 		                                  D_SR_SMOOTH_SHAPE_ALPHATEST : 0) |
@@ -5702,7 +5725,7 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	if (s_flat_fs)
 		d_SyncFlatShade(backend, !(g_mglv3d_flat_hw && smooth) ? 0UL
 		                         : multitextured ? (lit ? 0xF0UL : 0UL)
-		                         : (textured ? 0x3CUL : 0x0FUL));
+		                         : (textured ? (sepspec ? 0x1FCUL : 0x3CUL) : 0x0FUL));
 
 	/* MESA re-emits TRANSFORM_FEEDBACK_SPECS (enable=false, no specs)
 	 * whenever the primitive type changes (V3D_DIRTY_PRIM_MODE,

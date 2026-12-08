@@ -3586,6 +3586,87 @@ static const char* g_fragment_shader_textured_smooth_assembly[] = {
 };
 
 /*
+ * TEXTURED, SMOOTH, with the secondary colour (GL_EXT_separate_specular_color):
+ * textured_smooth, then three more varyings added after the modulate. Paired
+ * with VERTEX_LIT_TEXTURED_SEPSPEC only.
+ */
+static const char* g_fragment_shader_textured_smooth_sepspec_assembly[] = {
+    /* [unchanged from g_fragment_shader_assembly] S/T reconstruction. */
+    "nop ; nop ; ldvary.r0 ; wrtmuc",
+    "nop ; fmul r1, r0, rf0 ; wrtmuc",
+    "fadd rf6, r1, r5 ; nop ; ldvary.r0",
+    "nop ; fmul r1, r0, rf0",
+    "fadd rf5, r1, r5 ; nop",
+
+    /* [unchanged] wait, write T/S into TMU, thrsw pair, ldtmu x2. */
+    "nop ; nop",
+    "or tmut, rf5, rf5 ; nop ; thrsw",
+    "nop ; nop ; thrsw",
+    "or tmus, rf6, rf6 ; nop",
+    "nop ; nop ; ldtmu.rf4", // texel channel pair 0,1 (.l,.h)
+    "nop ; nop ; ldtmu.rf3", // texel channel pair 2,3 (.l,.h)
+
+    /* Color-varying reads happen here, after ldtmu rather than before;
+     * the position is inert either way.
+     *
+     * The 6 floats per vertex this shader consumes (s,t,r,g,b,a) cannot be
+     * declared as ONE attribute record: the hardware's vec_size field is
+     * only 2 bits, so 4 components is the absolute maximum a single
+     * attribute record can represent. draw.c therefore splits them into
+     * two records, 4 + 2 components (see its glShaderStateAttributeRecord
+     * call site and v3d_vertex.h). */
+    "nop ; nop ; ldvary.r0",    // load r/w
+    "nop ; fmul r1, r0, rf0",   // r1 = r/w * w
+    "fadd rf20, r1, r5 ; nop", // rf20 = true vertex red
+
+    "nop ; nop ; ldvary.r0",    // load g/w
+    "nop ; fmul r1, r0, rf0",   // r1 = g/w * w
+    "fadd rf21, r1, r5 ; nop", // rf21 = true vertex green
+
+    "nop ; nop ; ldvary.r0",    // load b/w
+    "nop ; fmul r1, r0, rf0",   // r1 = b/w * w
+    "fadd rf22, r1, r5 ; fmul rf8, rf4.h, rf21", // rf22 = true vertex blue
+
+    "nop ; nop ; ldvary.r0",    // load a/w
+    "nop ; fmul r1, r0, rf0",   // r1 = a/w * w
+    "fadd rf23, r1, r5 ; fmul rf7, rf4.l, rf20", // rf23 = true vertex alpha
+
+    /* modulate: texel component * vertex-color component. The CPU side
+     * (draw.c's texbuf/texbuf2 population) swaps which value (b vs r) it
+     * writes into which buffer slot, to compensate for a cross-wiring
+     * between the two split attribute records -- see draw.c's own comment
+     * on that swap -- so rf20/rf21/rf22/rf23 hold true vertex
+     * red/green/blue/alpha here. */
+    /* THE SECONDARY COLOUR, outputs 10-12 of VERTEX_LIT_TEXTURED_SEPSPEC:
+     * three more varyings, read as the four above, their channels paired
+     * with rf20-rf22 so each lands on the same TLB slot. rf5/rf6 held S and
+     * T, dead since the TMU write; only low registers, as the other
+     * fragment shaders keep to. The two modulates left over ride along. */
+    "nop ; nop ; ldvary.r0",
+    "nop ; fmul r1, r0, rf0",
+    "fadd rf5, r1, r5 ; fmul rf9, rf3.l, rf22",
+    "nop ; nop ; ldvary.r0",
+    "nop ; fmul r1, r0, rf0",
+    "fadd rf6, r1, r5 ; fmul rf10, rf3.h, rf23",
+    "nop ; nop ; ldvary.r0",
+    "nop ; fmul r1, r0, rf0",
+    "fadd rf11, r1, r5 ; nop",
+
+    /* The colour sum, after the texture, clamped to [0,1] as GL clamps it.
+     * The alpha takes no secondary. */
+    "fadd rf7, rf7, rf5 ; nop",
+    "fadd rf8, rf8, rf6 ; nop",
+    "fadd rf9, rf9, rf11 ; nop",
+    "fmin rf7, rf7, 0x3f800000 ; nop",
+    "fmin rf8, rf8, 0x3f800000 ; nop",
+    "fmin rf9, rf9, 0x3f800000 ; nop",
+
+    "vfpack tlb, rf7, rf8  ; nop ; thrsw", // thread-end thrsw
+    "vfpack tlb, rf9, rf10 ; nop",
+    "nop                   ; nop",
+};
+
+/*
  * TEXTURED, SMOOTH, GL_BLEND. Derived from textured_smooth.
  * rf7/rf8/rf9/rf10 are red/green/blue/alpha: uniform 0 is fixed_color's byte 0,
  * which is red, and it multiplies rf7.
@@ -8655,6 +8736,323 @@ static const char* g_vertex_shader_lit_textured_assembly[] =
 };
 
 /*
+ * LIT, TEXTURED, GL_SEPARATE_SPECULAR_COLOR: lit_textured with the specular
+ * term stored apart, as three more varyings, for
+ * FRAGMENT_TEXTURED_SMOOTH_SEPSPEC. Up to the colour block it is lit_textured
+ * line for line; the uniform stream is the same.
+ */
+static const char* g_vertex_shader_lit_textured_sepspec_assembly[] =
+{
+    "or rf3, 0x3f800000, 0x3f800000 ; nop", // w_m = 1.0
+
+    "nop ; nop ; ldunifrf.rf10", // scale_p
+
+    /* Separate Y-axis screen-space scale -- rf18, since rf14-17 are
+     * already taken by color r/g/b/a in this variant. */
+    "nop ; nop ; ldunifrf.rf18", // scale_p_y
+
+    "ldvpmv_in rf0,  0 ; nop", // x_m
+    "ldvpmv_in rf1,  1 ; nop", // y_m
+    "ldvpmv_in rf2,  2 ; nop", // z_m
+
+    "ldvpmv_in rf11,  3 ; nop", // s
+    "ldvpmv_in rf12,  4 ; nop", // t
+
+    /* THE NORMAL, object space, in the registers that hold colour r/g/b,
+     * for the same reason as in the untextured variant above: the
+     * matrix-multiply section never touches them.
+     *
+     * VPM input words are 0-2 position + 3-4 s,t + 5-7 normal = EIGHT, one
+     * word fewer than the smooth textured shader, the colour record being
+     * dropped for a lit draw. Eight is exactly one sector; the field stays
+     * at the 2 the combined path already sets, which is harmless. */
+    "ldvpmv_in rf14,  5 ; nop", // normal x
+    "ldvpmv_in rf15,  6 ; nop", // normal y
+    "ldvpmv_in rf16,  7 ; nop", // normal z
+
+    /* Alpha, constant 1.0. */
+    "or rf17, 0x3f800000, 0x3f800000 ; nop", // a = 1.0
+    /* Matrix multiply -- byte-for-byte identical to g_vertex_shader_assembly. */
+    "nop ; nop ; ldunif",
+    "nop ; fmul rf4, rf0, r5 ; ldunif",
+    "nop ; fmul r0, rf1, r5",
+    "fadd rf4, rf4, r0 ; nop ; ldunif",
+    "nop ; fmul r0, rf2, r5",
+    "fadd rf4, rf4, r0 ; nop ; ldunif",
+    "nop ; fmul r0, rf3, r5",
+    "fadd rf4, rf4, r0 ; nop ; ldunif",
+    "nop ; fmul rf5, rf0, r5 ; ldunif",
+    "nop ; fmul r0, rf1, r5",
+    "fadd rf5, rf5, r0 ; nop ; ldunif",
+    "nop ; fmul r0, rf2, r5",
+    "fadd rf5, rf5, r0 ; nop ; ldunif",
+    "nop ; fmul r0, rf3, r5",
+    "fadd rf5, rf5, r0 ; nop ; ldunif",
+    "nop ; fmul rf6, rf0, r5 ; ldunif",
+    "nop ; fmul r0, rf1, r5",
+    "fadd rf6, rf6, r0 ; nop ; ldunif",
+    "nop ; fmul r0, rf2, r5",
+    "fadd rf6, rf6, r0 ; nop ; ldunif",
+    "nop ; fmul r0, rf3, r5",
+    "fadd rf6, rf6, r0 ; nop ; ldunif",
+    "nop ; fmul rf7, rf0, r5 ; ldunif",
+    "nop ; fmul r0, rf1, r5",
+    "fadd rf7, rf7, r0 ; nop ; ldunif",
+    "nop ; fmul r0, rf2, r5",
+    "fadd rf7, rf7, r0 ; nop ; ldunif",
+    "nop ; fmul r0, rf3, r5",
+    "fadd rf7, rf7, r0 ; nop",
+
+    "or recip, rf7, rf7 ; nop",
+    "nop ; nop",
+    "nop ; fmul r0, rf4, r4",
+    "nop ; fmul r0, r0, rf10",
+    "nop ; fmul rf8, r0, 0x43000000",
+    "fsub r0, r0, r0 ; nop",
+    "fsub r0, r0, rf5 ; nop",
+    "nop ; fmul r0, r0, r4",
+    "nop ; fmul r0, r0, rf18", // scale_p_y, not the shared scale_p
+    "nop ; fmul rf9, r0, 0x43000000",
+    "ftoin rf8, rf8 ; nop",
+    "ftoin rf9, rf9 ; fmul rf13, rf6, r4",
+    /* The Z scale and offset come from the uniform stream
+     * (v3d_my_uniforms.z_scale / .z_offset, draw.c), APPENDED after the 16
+     * matrix values; the lighting tail (draw.c: modelview, normal matrix,
+     * light) follows them, read from the eye-space block below on -- so these
+     * two reads must stay between the matrix and the tail's first word. rf0/rf1 held x_m/y_m and are dead from the end of the matrix
+     * multiply above to the end of the shader, so no new register is needed.
+     * Two instructions of slack before first use; the matrix multiply above
+     * proves one is enough. */
+    "nop ; nop ; ldunifrf.rf19",          // viewport z scale  (context->sz)   // moved off rf0: rf0-rf2 must keep the object position
+    "nop ; fmul rf13, rf13, rf19 ; ldunifrf.rf20",          // viewport z offset (context->az)
+    "fadd rf13, rf13, rf20 ; nop",
+
+    "stvpmv 0, rf8 ; nop",
+    "stvpmv 1, rf9 ; nop",
+    "stvpmv 2, rf13 ; nop",
+    "stvpmv 3, r4 ; nop",
+
+    /* ---- EYE-SPACE LIGHTING. rf4..rf9 are all dead from here: rf4-rf7
+     * held the clip position and rf8/rf9 the screen x/y, both already
+     * written to the VPM above. ---- */
+    "nop ; nop ; ldunif",                   // mv11
+    "nop ; fmul rf4, rf0, r5 ; ldunif",      // mv12
+    "nop ; fmul r0, rf1, r5",
+    "fadd rf4, rf4, r0 ; nop ; ldunif",      // mv13
+    "nop ; fmul r0, rf2, r5",
+    "fadd rf4, rf4, r0 ; nop ; ldunif",      // mv14
+    "nop ; fmul r0, rf3, r5",
+    "fadd rf4, rf4, r0 ; nop ; ldunif",      // mv21
+    "nop ; fmul rf5, rf0, r5 ; ldunif",      // mv22
+    "nop ; fmul r0, rf1, r5",
+    "fadd rf5, rf5, r0 ; nop ; ldunif",      // mv23
+    "nop ; fmul r0, rf2, r5",
+    "fadd rf5, rf5, r0 ; nop ; ldunif",      // mv24
+    "nop ; fmul r0, rf3, r5",
+    "fadd rf5, rf5, r0 ; nop ; ldunif",      // mv31
+    "nop ; fmul rf6, rf0, r5 ; ldunif",      // mv32
+    "nop ; fmul r0, rf1, r5",
+    "fadd rf6, rf6, r0 ; nop ; ldunif",      // mv33
+    "nop ; fmul r0, rf2, r5",
+    "fadd rf6, rf6, r0 ; nop ; ldunif",      // mv34
+    "nop ; fmul r0, rf3, r5",
+    "fadd rf6, rf6, r0 ; nop ; ldunif",      // it11
+    "nop ; fmul rf7, rf14, r5 ; ldunif",      // it12
+    "nop ; fmul r0, rf15, r5",
+    "fadd rf7, rf7, r0 ; nop ; ldunif",      // it13
+    "nop ; fmul r0, rf16, r5",
+    "fadd rf7, rf7, r0 ; nop ; ldunif",      // it21
+    "nop ; fmul rf8, rf14, r5 ; ldunif",      // it22
+    "nop ; fmul r0, rf15, r5",
+    "fadd rf8, rf8, r0 ; nop ; ldunif",      // it23
+    "nop ; fmul r0, rf16, r5",
+    "fadd rf8, rf8, r0 ; nop ; ldunif",      // it31
+    "nop ; fmul rf9, rf14, r5 ; ldunif",      // it32
+    "nop ; fmul r0, rf15, r5",
+    "fadd rf9, rf9, r0 ; nop ; ldunif",      // it33
+    "nop ; fmul r0, rf16, r5",
+    "fadd rf9, rf9, r0 ; nop",
+    /* |N_eye| is what object space got wrong: it divided by |n|. */
+    "nop ; fmul r0, rf7, rf7",
+    "nop ; fmul r1, rf8, rf8",
+    "fadd r0, r0, r1 ; fmul r2, rf9, rf9",
+    "fadd r0, r0, r2 ; nop",
+    "or rsqrt, r0, r0 ; nop",
+    "nop ; nop",
+    "nop ; fmul rf7, rf7, r4",
+    "nop ; fmul rf8, rf8, r4",
+    "nop ; fmul rf9, rf9, r4",
+
+    /* ---------------------------------------------------------------- LIGHTING
+     * Eye space, one light, ambient + diffuse + specular.
+     *
+     * r4 IS FREE HERE. It carried 1/w from "or recip, rf7, rf7" up to the
+     * "stvpmv 3, r4" above, and nothing reads that value again, so the SFU
+     * lookups from there on -- the rsqrt that renormalised N above, and the
+     * rsqrt and log/exp lookups below -- can use it without disturbing the
+     * matrix core. The block
+     * sits between the position stores and the colour stores for exactly that
+     * reason.
+     *
+     * THE UNIFORM TAIL IS POSITIONAL -- ldunif carries no address. It is read
+     * in this order and the CPU writes it in this order (draw.c's lit tail,
+     * words 21..34): light position (3), shininess (1), diffuse product (3),
+     * specular product (3), base colour (3), alpha (1) -- FOURTEEN words, and
+     * fourteen instructions minimum: one signal field per instruction is a
+     * hardware floor.
+     *
+     * Words 0..20 of the tail (modelview 12, normal matrix 9) are read in the
+     * eye-space block above, right after z_scale/z_offset; nothing else may
+     * read the stream in between, or every later word arrives one place off.
+     *
+     * Every operand pair keeps to at most TWO register-file reads, which is the
+     * port limit; partial products live in the accumulators r0-r2.
+     */
+
+    /* Zero, made by subtracting rf3 from itself -- the idiom the screen-space
+     * conversion above already uses. rf3 holds w_m (1.0, or the real w in the real-w
+     * shapes), finite, so rf3 - rf3 is an exact zero and needs no constant. */
+    "fsub rf22, rf3, rf3 ; nop",
+
+    /* L = light_position_eye - vertex_position_eye. The light position is in
+     * eye space already: GL transforms it by the modelview in force at
+     * glLightfv(GL_POSITION) time, and light.c stores it so. */
+    "nop ; nop ; ldunif",
+    "fsub rf23, r5, rf4 ; nop ; ldunif",
+    "fsub rf24, r5, rf5 ; nop ; ldunif",
+    "fsub rf25, r5, rf6 ; fmul r0, rf23, rf23",
+
+    /* |L|^2, then r4 = 1/|L|. THE NORMALIZE IS REQUIRED, not an option: the
+     * light is positional (w != 0), so GL defines the direction per vertex as
+     * normalize(P_light - P_vertex). A constant direction would flatten the
+     * specular highlight to one value across a whole surface. */
+    "nop ; fmul r1, rf24, rf24",
+    "fadd r0, r0, r1 ; fmul r2, rf25, rf25",
+    "fadd r0, r0, r2 ; nop",
+    /* Magic-waddr SFU, never the ALU-op rsqrt spelling: the validator's
+     * sfu_writes counter only inspects magic writes, so the ALU-op form's r4
+     * latency is unchecked and a violation would assemble clean and fail on
+     * hardware. This form ships in four fragment shaders. */
+    "or rsqrt, r0, r0 ; nop",
+    /* Exactly ONE instruction between the SFU write and the r4 read; it earns
+     * its keep by starting the view-direction reads. */
+    /* V is eye-space (0,0,1), a constant now, so H = L + z needs no
+     * uniform and the three view-direction words leave the tail. The
+     * instruction STAYS as a nop: it also fills the mandatory gap after
+     * the rsqrt above, and r4 cannot be read in the next instruction. */
+    "nop ; nop",
+    "nop ; fmul rf23, rf23, r4",
+    "nop ; fmul rf24, rf24, r4",
+    "nop ; fmul rf25, rf25, r4",
+
+    /* H = Lhat + V, the half vector. V is the eye-space view direction
+     * (0,0,1), constant: GL_LIGHT_MODEL_LOCAL_VIEWER is not implemented, so
+     * the viewer is at infinity. */
+    "or rf26, rf23, rf23 ; nop",
+    "or rf27, rf24, rf24 ; nop",
+    "fadd rf28, rf25, rf3 ; nop",
+
+    "nop ; fmul r0, rf26, rf26",
+    "nop ; fmul r1, rf27, rf27",
+    "fadd r0, r0, r1 ; fmul r2, rf28, rf28",
+    "fadd r0, r0, r2 ; nop",
+    "or rsqrt, r0, r0 ; nop",
+    "nop ; nop ; ldunif",                  // latency slot; r5 = shininess
+    "nop ; fmul rf26, rf26, r4",
+    "nop ; fmul rf27, rf27, r4",
+    "nop ; fmul rf28, rf28, r4",
+
+    /* N . Lhat, clamped at zero. N is the eye-space normal, renormalised
+     * after the inverse-transpose multiply above -- always, so GL_NORMALIZE
+     * is in effect whatever glEnable says (context.h, Normalize_State). */
+    "nop ; fmul r0, rf7, rf23",
+    "nop ; fmul r1, rf8, rf24",
+    "fadd r0, r0, r1 ; fmul r2, rf9, rf25",
+    "fadd r0, r0, r2 ; nop",
+    "fmax rf29, r0, rf22 ; nop",
+
+    /* N . Hhat, clamped at zero. fmax and not a predicated write: the only
+     * conditional register writes in this whole tree are a fragment-stage
+     * setmsf, and there are zero examples of predication to copy. */
+    "nop ; fmul r0, rf7, rf26",
+    "nop ; fmul r1, rf8, rf27",
+    "fadd r0, r0, r1 ; fmul r2, rf9, rf28",
+    "fadd r0, r0, r2 ; nop",
+    /* Clamped to 2^-8 and NOT to zero, which the log below requires: log2(0) is
+     * -inf, and shininess 0 would then give 0 * -inf = NaN where GL wants 1. At
+     * 2^-8 the smallest representable result is 2^-8 raised to the shininess,
+     * which is zero in eight bits for any exponent above 3, so nothing visible
+     * changes and the NaN cannot arise. */
+    "fmax rf30, r0, 0x3b800000 ; nop",
+
+    /* (N.Hhat) ^ shininess = exp2(shininess * log2(N.Hhat)), for ANY shininess in
+     * GL's [0,128] rather than the fixed exponent repeated squaring would give.
+     * Both SFU forms are the magic-waddr spelling; `exp` ships in 50 fog shaders,
+     * `log` is the first use of that waddr in this tree.
+     *
+     * The result STAYS IN r4 and is used from there by the specular multiplies
+     * below -- no SFU lookup follows, so nothing disturbs it, and skipping the
+     * move back to a register is what pays for the log and exp. */
+    "or log, rf30, rf30 ; nop",
+    "nop ; fmul r1, rf29, 0x43000000",   /* specular gate: N.L x 2^7 (log latency slot) */
+    "nop ; fmul r0, r4, r5",
+    "nop ; fmul r1, r1, 0x43000000",
+    "nop ; fmul r1, r1, 0x43000000",
+    "fmin r1, r1, 0x3f800000 ; nop",    /* step = min(N.L x 2^21, 1): 1 where N.L >= 2^-21, 0 where N.L <= 0 */
+    "fsub r1, r1, 0x3f800000 ; nop",
+    "nop ; fmul r1, r1, 0x43000000",    /* (step - 1) x 128 */
+    "fadd r0, r0, r1 ; nop",            /* no highlight where N.L <= 0 (GL 1.1 2.13.1) */
+    "or exp, r0, r0 ; nop",
+    "nop ; nop",
+
+    /* SEPARATE SPECULAR (GL_EXT_separate_specular_color). The primary colour
+     * is base + diffuse_product * (N.L), the secondary specular_product *
+     * (N.H)^s: GL 1.2 2.13.1 clamps each to [0,1] on its own, and the
+     * fragment shader adds the secondary after the texture (3.9, the colour
+     * sum). The tail is read in lit_textured's order, word for word, so the
+     * CPU side writes the same uniforms.
+     *
+     * The secondary is kept in rf0-rf2, the object position, dead since the
+     * eye-space multiply above, and goes out at 10-12, after the alpha. */
+    "nop ; nop ; ldunif",
+    "nop ; fmul rf31, r5, rf29 ; ldunif",
+    "nop ; fmul rf3, r5, rf29 ; ldunif",
+    "nop ; fmul rf4, r5, rf29 ; ldunif",
+    "nop ; fmul rf0, r5, r4 ; ldunif",
+    "nop ; fmul rf1, r5, r4 ; ldunif",
+    "nop ; fmul rf2, r5, r4 ; ldunif",
+    "fadd rf31, rf31, r5 ; nop ; ldunif",
+    "fadd rf3, rf3, r5 ; nop ; ldunif",
+    "fadd rf4, rf4, r5 ; nop ; ldunif",
+    "or rf17, r5, r5 ; nop",
+
+    /* Both clamped against 1.0 in rf30, as in lit_textured (rf3 is the
+     * green accumulator here). */
+    "or rf30, 0x3f800000, 0x3f800000 ; nop",
+    "fmin rf14, rf31, rf30 ; nop",
+    "fmin rf15, rf3,  rf30 ; nop",
+    "fmin rf16, rf4,  rf30 ; nop",
+    "fmin rf0, rf0, rf30 ; nop",
+    "fmin rf1, rf1, rf30 ; nop",
+    "fmin rf2, rf2, rf30 ; nop",
+
+    "stvpmv 4, rf11 ; nop", // s
+    "stvpmv 5, rf12 ; nop", // t
+    "stvpmv 6, rf14 ; nop", // primary r
+    "stvpmv 7, rf15 ; nop", // primary g
+    "stvpmv 8, rf16 ; nop", // primary b
+    "stvpmv 9, rf17 ; nop", // a
+    "stvpmv 10, rf0 ; nop", // secondary r
+    "stvpmv 11, rf1 ; nop", // secondary g
+    "stvpmv 12, rf2 ; nop", // secondary b
+
+    "vpmwt -              ; nop",
+    "nop                  ; nop ; thrsw",
+    "nop                  ; nop",
+    "nop                  ; nop",
+};
+
+/*
  * LIT, TEXTURED, with GL_COLOR_MATERIAL. lit_textured
  * plus the K1 half of light.c's fold: the vertex colour arrives as a fourth
  * attribute at VPM inputs 8..11 and each channel gains
@@ -11903,6 +12301,18 @@ static int v3d_assemble_all(V3DDevice* device)
     if (!v3d_assemble_one_shader(&device->deviceInfo, "vertex_shader_lit_colormaterial",
                                   g_vertex_shader_lit_colormaterial_assembly, V3D_ARRAY_SIZE(g_vertex_shader_lit_colormaterial_assembly),
                                   &v3d_shader_variants[V3D_SHADER_VARIANT_VERTEX_LIT_COLORMATERIAL]))
+        return FALSE;
+
+    if (!v3d_assemble_one_shader(&device->deviceInfo, "vertex_lit_textured_sepspec",
+                                  g_vertex_shader_lit_textured_sepspec_assembly,
+                                  V3D_ARRAY_SIZE(g_vertex_shader_lit_textured_sepspec_assembly),
+                                  &v3d_shader_variants[V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_SEPSPEC]))
+        return FALSE;
+
+    if (!v3d_assemble_one_shader(&device->deviceInfo, "fragment_textured_smooth_sepspec",
+                                  g_fragment_shader_textured_smooth_sepspec_assembly,
+                                  V3D_ARRAY_SIZE(g_fragment_shader_textured_smooth_sepspec_assembly),
+                                  &v3d_shader_variants[V3D_SHADER_VARIANT_FRAGMENT_TEXTURED_SMOOTH_SEPSPEC]))
         return FALSE;
 
     if (!v3d_assemble_one_shader(&device->deviceInfo, "vertex_lit_textured",

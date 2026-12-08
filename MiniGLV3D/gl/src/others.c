@@ -596,6 +596,10 @@ static int mgl_QueryState(GLcontext context, GLenum pname, GLfloat *v)
 			v[0] = (GLfloat)context->SharedTexturePalette_State;
 			return 1;
 		case GL_NORMALIZE:           v[0] = (GLfloat)context->Normalize_State;           return 1;
+		case GL_RESCALE_NORMAL:      v[0] = (GLfloat)context->RescaleNormal_State;       return 1;
+		case GL_LIGHT_MODEL_COLOR_CONTROL:
+			v[0] = (GLfloat)(context->LightModelSeparateSpecular ? GL_SEPARATE_SPECULAR_COLOR : GL_SINGLE_COLOR);
+			return 1;
 		case GL_LINE_SMOOTH:         v[0] = (GLfloat)context->LineSmooth_State;          return 1;
 		/* Display lists (dlist.c). GL 1.1 lists all four as glGet names, and
 		 * a client asking set GL_INVALID_ENUM. GL_LIST_BASE is 0: there is no
@@ -904,7 +908,7 @@ const GLubyte * GLGetString(GLcontext context, GLenum name)
 			 * (multitexture, with and without fog). Clients look for the
 			 * name before they use GL_ADD at all (Zod drew its hit flash
 			 * plain on PiStorm3D for want of it). */
-			return (const GLubyte*)"GL_MGL_ARB_multitexture GL_EXT_compiled_vertex_array GL_MGL_packed_pixels GL_EXT_color_table GL_EXT_paletted_texture GL_EXT_shared_texture_palette GL_ARB_vertex_buffer_object GL_EXT_framebuffer_object GL_EXT_texture_env_add GL_SGIS_texture_edge_clamp GL_EXT_texture_edge_clamp";
+			return (const GLubyte*)"GL_MGL_ARB_multitexture GL_EXT_compiled_vertex_array GL_MGL_packed_pixels GL_EXT_color_table GL_EXT_paletted_texture GL_EXT_shared_texture_palette GL_ARB_vertex_buffer_object GL_EXT_framebuffer_object GL_EXT_texture_env_add GL_SGIS_texture_edge_clamp GL_EXT_texture_edge_clamp GL_EXT_bgra GL_EXT_rescale_normal GL_SGIS_texture_lod GL_EXT_separate_specular_color";
 
 		/*
 		 * GL says an unrecognised name is GL_INVALID_ENUM and the return is 0.
@@ -1090,6 +1094,7 @@ GLboolean GLIsEnabled(GLcontext context, GLenum cap)
 		case GL_POLYGON_OFFSET_POINT:
 		case GL_SHARED_TEXTURE_PALETTE_EXT:
 		case GL_NORMALIZE:
+		case GL_RESCALE_NORMAL:
 		case GL_LINE_SMOOTH:
 		case GL_TEXTURE_GEN_S:
 		case GL_TEXTURE_GEN_T:
@@ -1381,8 +1386,10 @@ static int mgl_ReadFormatComponents(GLenum format)
 		case GL_ALPHA:
 		case GL_LUMINANCE:       return 1;
 		case GL_LUMINANCE_ALPHA: return 2;
-		case GL_RGB:             return 3;
-		case GL_RGBA:            return 4;
+		case GL_RGB:
+		case GL_BGR:             return 3;
+		case GL_RGBA:
+		case GL_BGRA:            return 4;
 	}
 	return 0;
 }
@@ -1584,6 +1591,12 @@ static void mgl_ReadColor(GLcontext context, GLint x, GLint y, GLsizei width, GL
 					break;
 				case GL_RGB:
 					c[0] = r; c[1] = g; c[2] = b;
+					break;
+				case GL_BGR:
+					c[0] = b; c[1] = g; c[2] = r;
+					break;
+				case GL_BGRA:
+					c[0] = b; c[1] = g; c[2] = r; c[3] = al;
 					break;
 				default: /* GL_RGBA */
 					c[0] = r; c[1] = g; c[2] = b; c[3] = al;

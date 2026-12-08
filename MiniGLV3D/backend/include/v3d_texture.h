@@ -86,7 +86,12 @@ enum {
     V3D_SRCFMT_RGB565,
     V3D_SRCFMT_LA8,
     V3D_SRCFMT_L8,          /* one byte per texel: L -> (L,L,L,1), GL_LUMINANCE */
-    V3D_SRCFMT_A8           /* one byte per texel: A -> (1,1,1,A), GL_ALPHA     */
+    V3D_SRCFMT_A8,          /* one byte per texel: A -> (1,1,1,A), GL_ALPHA     */
+    /* GL_EXT_bgra and the GL 1.2 packed 32-bit types (texture.c maps them):
+     * the bytes as they lie in memory on the big-endian 68k. */
+    V3D_SRCFMT_BGRA8,       /* B,G,R,A: GL_BGRA bytes, or GL_UNSIGNED_INT_8_8_8_8 */
+    V3D_SRCFMT_ABGR8,       /* A,B,G,R: GL_RGBA as GL_UNSIGNED_INT_8_8_8_8_REV */
+    V3D_SRCFMT_BGR8         /* B,G,R: GL_BGR bytes, alpha 255 */
 };
 
 /* Enough for a 4096x4096 base (13 levels: 4096 down to 1). V3D 4.2's own
@@ -94,6 +99,9 @@ enum {
  * texture; v3d_texture_alloc_mipchain clamps to it regardless rather than
  * trusting that. */
 #define V3D_MAX_MIP_LEVELS 13
+
+#define V3D_TEX_LOD_KEY(t) (((v3d_u32)(t)->base_level << 24) | ((v3d_u32)(t)->max_level_gl << 16) | \
+                            ((v3d_u32)(v3d_u8)(t)->min_lod << 8) | (v3d_u32)(v3d_u8)(t)->max_lod)
 
 typedef struct V3DTexture {
     struct V3DTexture* next;    /* meant as the link for V3DContext.texture_list, replacing rpiv3d.library's AddTail(&context->restex,...) -- nothing links or walks that list */
@@ -184,6 +192,17 @@ typedef struct V3DTexture {
      * THIS, so the TMU is not told about levels above the highest one
      * uploaded -- otherwise a minified surface would sample garbage. */
     v3d_u8  max_level_uploaded;
+
+    /* GL_SGIS_texture_lod: GL_TEXTURE_BASE_LEVEL and MAX_LEVEL (255 standing
+     * for GL's 1000), and GL_TEXTURE_MIN_LOD and MAX_LOD in whole levels
+     * (-128 and 127 for GL's -1000 and 1000; glTexParameterf reaches
+     * glTexParameteri as an integer). Set where the texture object is made
+     * (texture.c), kept across a reallocation like the filters. */
+    v3d_u8      base_level, max_level_gl;
+    signed char min_lod, max_lod;
+    /* The four packed (V3D_TEX_LOD_KEY), refreshed wherever they change: the
+     * draw path's texture-state cache compares this one word, not four. */
+    v3d_u32     lod_key;
 
     struct {
         v3d_u32 offset;           /* byte offset of this level within texture_mem */

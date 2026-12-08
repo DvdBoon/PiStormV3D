@@ -268,6 +268,7 @@ void light_SetDefaults(GLcontext context)
 	context->LightModelAmbient[3] = 1.0f;
 	context->LightModelTwoSide    = GL_FALSE;
 	context->LightModelLocalViewer = GL_FALSE;
+	context->LightModelSeparateSpecular = GL_FALSE;
 
 	/* GL 1.1's own defaults: off, GL_FRONT_AND_BACK, GL_AMBIENT_AND_DIFFUSE.
 	 * The mode matters even while disabled, because an application may call
@@ -562,6 +563,7 @@ void GLLightModelfv(GLcontext context, GLenum pname, const GLfloat *params)
 
 		case GL_LIGHT_MODEL_TWO_SIDE:
 		case GL_LIGHT_MODEL_LOCAL_VIEWER:
+		case GL_LIGHT_MODEL_COLOR_CONTROL:
 			GLLightModelf(context, pname, params[0]);
 			break;
 
@@ -584,6 +586,17 @@ void GLLightModelf(GLcontext context, GLenum pname, GLfloat param)
 			break;
 		case GL_LIGHT_MODEL_LOCAL_VIEWER:
 			context->LightModelLocalViewer = (param != 0.0f) ? GL_TRUE : GL_FALSE;
+			break;
+		/* GL_EXT_separate_specular_color: draw.c picks the SEPSPEC pair from
+		 * it. Anything but the two names is GL_INVALID_ENUM and changes
+		 * nothing. */
+		case GL_LIGHT_MODEL_COLOR_CONTROL:
+			if ((GLenum)param == GL_SEPARATE_SPECULAR_COLOR)
+				context->LightModelSeparateSpecular = GL_TRUE;
+			else if ((GLenum)param == GL_SINGLE_COLOR)
+				context->LightModelSeparateSpecular = GL_FALSE;
+			else
+				GLFlagError(context, 1, GL_INVALID_ENUM);
 			break;
 
 		default:

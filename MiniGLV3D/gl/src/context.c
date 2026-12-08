@@ -5726,6 +5726,9 @@ void MGLSetState(GLcontext context, const GLenum cap, const GLboolean flag)
 		case GL_NORMALIZE:
 			context->Normalize_State = flag;
 			break;
+		case GL_RESCALE_NORMAL:
+			context->RescaleNormal_State = flag;
+			break;
 		case GL_LINE_SMOOTH:
 			context->LineSmooth_State = flag;
 			break;
