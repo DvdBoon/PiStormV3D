@@ -177,9 +177,10 @@ extern const MGLDispatchTable MiniGLDispatchTable;
  * Before a second context is made the maker waits until the first context's
  * task has come through a wrapper -- half a second at most, since a program
  * making no GL call is in none; a direct call still running after that would
- * overlap. The two that can run long, glCallList and mglResizeContext, take
- * the lock in direct mode too (Shell_GLCallList, Shell_MGLResizeContext), and
- * the maker waits for them on it.
+ * overlap. The two that can run long are waited for: mglResizeContext takes
+ * the lock in direct mode too (Shell_MGLResizeContext); glCallList, called
+ * far more often, takes none in direct mode but counts itself
+ * (s_direct_lists), and whoever takes the lock waits for it (LockBounded).
  */
 static struct SignalSemaphore ctx_lock;       /* the library lock */
 
@@ -203,6 +204,9 @@ static BOOL s_multi = FALSE;                  /* two or more live contexts: all 
 static BOOL s_single_due = FALSE;             /* back to direct at the next locked call */
 static BOOL s_retable_due = FALSE;            /* a subtask's create: retable at the next locked call */
 static struct Task * volatile s_wait_task = 0; /* BeforeMake waits for this task's entry */
+static volatile WORD s_direct_lists = 0;      /* direct glCallLists running (Shell_GLCallList) */
+static struct Task * volatile s_list_waiter = 0; /* a plain task waiting for them (WaitDirectList) */
+static ULONG s_list_sigmask = 0;              /* its signal */
 
 /* The context of each task's last call, for calls without a context argument
  * from a task that has no table of its own (a program's drawing subtask). */
@@ -453,12 +457,11 @@ void Sh_Leave(void)
 extern GLboolean MGLResizeContext(GLcontext context, GLsizei width, GLsizei height);
 extern void GLCallList(GLcontext context, GLuint list);
 
-/* The two direct calls that can run long take the lock in direct mode too
- * (dispatch_table_pistorm3d.c): mglResizeContext closes and opens the screen,
- * and glCallList can replay a large list. A second program's create waits
- * only half a second for a direct call to end (BeforeMake); it waits on the
- * lock for these. In the wrapped table the wrapper takes the lock first (it
- * nests). */
+/* The two direct calls that can run long are waited for by a second
+ * program's create, which waits only half a second for any other direct call
+ * to end (BeforeMake). mglResizeContext closes and opens the screen and takes
+ * the lock in direct mode too. In the wrapped table the wrapper takes the
+ * lock first (it nests). */
 GLboolean Shell_MGLResizeContext(GLcontext context, GLsizei width, GLsizei height)
 {
     GLboolean r = (GLboolean)0;
@@ -468,8 +471,56 @@ GLboolean Shell_MGLResizeContext(GLcontext context, GLsizei width, GLsizei heigh
     return r;
 }
 
+/* The count of direct glCallLists, changed by ONE read-modify-write
+ * instruction: on one 68k CPU an addq/subq to memory cannot be split by a
+ * task switch, so the hot path needs no Forbid (two Forbid/Permit pairs cost
+ * 0.4 us a call, as much as the lock they replace). Inline assembly, so the
+ * compiler cannot make a move/add/move of it; other compilers use Forbid. */
+#if defined(__GNUC__) && defined(__mc68000__)
+#define DIRECT_LISTS_INC() __asm__ __volatile__ ("addq.w #1,%0" : "+m" (s_direct_lists) : : "memory", "cc")
+#define DIRECT_LISTS_DEC() __asm__ __volatile__ ("subq.w #1,%0" : "+m" (s_direct_lists) : : "memory", "cc")
+#else
+#define DIRECT_LISTS_INC() do { Forbid(); s_direct_lists++; Permit(); } while (0)
+#define DIRECT_LISTS_DEC() do { Forbid(); s_direct_lists--; Permit(); } while (0)
+#endif
+
+/* A direct glCallList is over; the last one wakes a plain task waiting for
+ * them (WaitDirectList). The waiter is tested again under Forbid, where it
+ * registers and leaves, so no Signal reaches one that has gone. */
+static void DirectListDone(void)
+{
+    DIRECT_LISTS_DEC();
+    if (s_direct_lists == 0 && s_list_waiter != 0) {
+        Forbid();
+        if (s_direct_lists == 0 && s_list_waiter != 0)
+            Signal(s_list_waiter, s_list_sigmask);
+        Permit();
+    }
+}
+
+/* glCallList can replay a large list, but is also called thousands of times
+ * a frame for small ones, where the lock and its bookkeeping cost six times
+ * the call. In direct mode -- the one context, its own program's table, no
+ * table change due -- it takes no lock: it counts itself and then looks
+ * whether anyone holds the lock. A maker (or a delete, or the last
+ * close's clean-up) takes the lock first and then waits for the count to
+ * reach 0 (WaitDirectList). Count-then-look against lock-then-look: one of
+ * the two always sees the other, so a list either runs to its end before the
+ * maker goes on or sees the lock taken and goes the locked way, behind it.
+ * A count, not a flag: another task's glCallList ending must not clear a long
+ * list's mark. Anything else (several contexts, a table change due, the lock
+ * held) goes the locked way, as before. */
 void Shell_GLCallList(GLcontext context, GLuint list)
 {
+    DIRECT_LISTS_INC();
+    if (*(volatile WORD *)&ctx_lock.ss_NestCount == 0 &&
+        !*(volatile BOOL *)&s_multi && !*(volatile BOOL *)&s_single_due &&
+        !*(volatile BOOL *)&s_retable_due) {
+        GLCallList(context, list);
+        DirectListDone();
+        return;
+    }
+    DirectListDone();
     if (Sh_Enter(context))
         GLCallList(context, list);
     Sh_Leave();
@@ -485,8 +536,53 @@ static int Sh_LoopGuard(GLcontext context, int enter)
     return 0;
 }
 
+/* Under the lock just taken: direct glCallLists that started before are
+ * still running (Shell_GLCallList) -- wait for them. A process polls, five
+ * seconds at most as for the lock itself, then is refused. A plain task
+ * cannot Delay: it sleeps on a signal the last list sends (DirectListDone),
+ * without a bound, as it waited on the lock before; never under Forbid. FALSE:
+ * refused, the lock released again. */
+static BOOL WaitDirectList(BOOL process)
+{
+    int n;
+    BYTE sig;
+
+    if (s_direct_lists == 0)
+        return TRUE;
+    if (process) {
+        for (n = 0; s_direct_lists != 0; n++) {
+            if (n >= 250) {
+                dbg_puts("[minigl.library] a direct glCallList still runs after five seconds -- refused");
+                dbg_newline();
+                ReleaseSemaphore(&ctx_lock);
+                return FALSE;
+            }
+            Delay(1);
+        }
+        return TRUE;
+    }
+    sig = AllocSignal(-1);
+    if (sig < 0) {
+        ReleaseSemaphore(&ctx_lock);
+        return FALSE;
+    }
+    s_list_sigmask = 1UL << sig;
+    SetSignal(0, s_list_sigmask);
+    Forbid();
+    s_list_waiter = FindTask(NULL);      /* the lock is ours: the only waiter */
+    Permit();
+    while (s_direct_lists != 0)
+        Wait(s_list_sigmask);
+    Forbid();
+    s_list_waiter = 0;
+    Permit();
+    FreeSignal(sig);
+    return TRUE;
+}
+
 /* The makers' and the delete's lock: five seconds at most, then refuse. A
- * plain task (Delay needs a process) waits as any wrapper does. */
+ * plain task (Delay needs a process) waits as any wrapper does. Either way
+ * direct glCallLists still running are waited for (WaitDirectList). */
 static BOOL LockBounded(void)
 {
     struct Task *me = FindTask(NULL);
@@ -494,11 +590,11 @@ static BOOL LockBounded(void)
 
     if (me->tc_Node.ln_Type != NT_PROCESS) {
         ObtainSemaphore(&ctx_lock);
-        return TRUE;
+        return WaitDirectList(FALSE);
     }
     for (n = 0; n < 250; n++) {
         if (AttemptSemaphore(&ctx_lock))
-            return TRUE;
+            return WaitDirectList(TRUE);
         Delay(1);
     }
     dbg_puts("[minigl.library] the library lock is held for good (a program crashed in it?) -- refused");
@@ -738,7 +834,9 @@ void Shell_MGLDeleteContext(GLcontext context)
  * of Workbench with a blank pointer, until a reboot. They leak, as before,
  * while a GLUT context lives (its teardown runs outside the lock) or when the
  * lock cannot be had (a program crashed in it; a plain task, which cannot
- * wait for it, only tries once). A maker that still draws after its program
+ * wait for it, only tries once -- and gives up as well while a direct
+ * glCallList runs, which a crashed list would make for ever). A process
+ * waits five seconds for either (LockBounded). A maker that still draws after its program
  * closed the library is not waited for: its code goes with its program, and a
  * test of the maker's Task pointer cannot tell -- the next process takes a
  * dead one's address at once (measured: the launcher's next command), so it
@@ -757,6 +855,10 @@ static void FreeLeft(void)
 
     if (process ? !LockBounded() : !AttemptSemaphore(&ctx_lock))
         return;
+    if (!process && s_direct_lists != 0) {
+        ReleaseSemaphore(&ctx_lock);
+        return;
+    }
     if (s_glut_ctx == (GLcontext)0) {
         for (k = 0; k < CONTEXTS; k++)
             if (s_left[k] != (GLcontext)0 && rec_ctx[k] == s_left[k] && rec_owner[k] != me)
