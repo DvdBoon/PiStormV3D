@@ -12440,7 +12440,12 @@ static int v3d_assemble_all(V3DDevice* device)
  *      lookups (Mesa: ntq_tmu_fifo_overflow, 16 / threads). The multitexture
  *      shaders' two lookups are exactly one batch. A batch ends in a thread
  *      switch -- the doubled last-thrsw pair on the last batch, a single
- *      thrsw before -- and its results are read in issue order (ldtmu);
+ *      thrsw before -- and its results are read in issue order (ldtmu).
+ *      A cube map's unit (stage C) reads three varyings, s,t,r, and writes
+ *      TMUT, TMUR and then TMUSCM, the cube map's trigger, with s; its three
+ *      writes count against the thread's four in the input FIFO, so a cube
+ *      lookup is a batch of its own (MESA lets the input FIFO overflow and
+ *      stall; this stays inside it, as the 2D batches do);
  *   2. the primary colour: four varyings (smooth or lit) or four uniforms
  *      (flat), into rf12-rf15;
  *   3. each enabled unit's combine, per channel, from the previous unit's
@@ -12581,6 +12586,24 @@ static int gen_nargs(int func)
         case V3D_GEN_COMB_INTERPOLATE: return 3;
         default:                       return 2;
     }
+}
+
+/* A unit's coordinate varyings and vertex words: s,t for a 2D texture, s,t,r
+ * for a cube map (stage C). Its lookup writes as many TMU registers. */
+static int gen_ncomp(const V3DGenUnit* U)
+{
+    return (U->target == V3D_GEN_TARGET_CUBE) ? 3 : 2;
+}
+
+/* Every enabled unit's coordinate words, in unit order. */
+static int gen_coord_words(const V3DGenKey* k)
+{
+    int u, n = 0;
+
+    for (u = 0; u < V3D_GEN_UNITS; u++)
+        if (k->unit[u].env != V3D_GEN_ENV_OFF)
+            n += gen_ncomp(&k->unit[u]);
+    return n;
 }
 
 /*
@@ -12814,27 +12837,43 @@ static void gen_fragment(v3d_gen* g, const V3DGenKey* k)
         return;
     }
 
-    /* 1. The lookups, two to a batch. */
+    /* 1. The lookups, two to a batch -- and at most four TMU writes a batch,
+     * the thread's share of the input FIFO, which two cube lookups (three
+     * writes each) would pass: those go one to a batch. */
     i = 0;
     while (i < nu)
     {
-        int start = i, words = 0;
+        int start = i, words = 0, writes = 0;
 
-        while (i < nu && words + 2 <= 4)
+        while (i < nu && words + 2 <= 4 && writes + gen_ncomp(&k->unit[units[i]]) <= 4)
         {
             words += 2;
+            writes += gen_ncomp(&k->unit[units[i]]);
             i++;
         }
         for (j = start; j < i; j++)
         {
+            int cube;
+
             u = units[j];
+            cube = (k->unit[u].target == V3D_GEN_TARGET_CUBE);
             gen_line(g, "nop ; nop ; ldvary.r0 ; wrtmuc");
             gen_uniform(g, V3D_GEN_U_TMU_P0 + u);
             gen_line(g, "nop ; fmul r1, r0, rf0 ; wrtmuc");
             gen_uniform(g, V3D_GEN_U_TMU_P1 + u);
             gen_line(g, "fadd rf3, r1, r5 ; nop ; ldvary.r0");
             gen_line(g, "nop ; fmul r1, r0, rf0");
-            gen_line(g, "fadd tmut, r1, r5 ; nop");
+            if (cube)
+            {
+                /* A cube map: t, then r (its third varying), then s to
+                 * TMUSCM, the cube map's trigger, below (MESA's v3d_tex.c:
+                 * TMUT, TMUR, then the retiring write). */
+                gen_line(g, "fadd tmut, r1, r5 ; nop ; ldvary.r0");
+                gen_line(g, "nop ; fmul r1, r0, rf0");
+                gen_line(g, "fadd tmur, r1, r5 ; nop");
+            }
+            else
+                gen_line(g, "fadd tmut, r1, r5 ; nop");
             gen_line(g, "nop ; nop");
             if (j == i - 1)
             {
@@ -12844,7 +12883,7 @@ static void gen_fragment(v3d_gen* g, const V3DGenKey* k)
                 gen_line(g, "nop ; nop ; thrsw");
                 gen_line(g, (i == nu) ? "nop ; nop ; thrsw" : "nop ; nop");
             }
-            gen_line(g, "or tmus, rf3, rf3 ; nop");
+            gen_line(g, cube ? "or tmuscm, rf3, rf3 ; nop" : "or tmus, rf3, rf3 ; nop");
         }
         for (j = start; j < i; j++)
         {
@@ -12941,8 +12980,15 @@ static void gen_vertex_unlit(v3d_gen* g, const V3DGenKey* k, int nunits)
 {
     const char** mt = g_vertex_shader_multitexture_assembly;
     int nmt = (int)V3D_ARRAY_SIZE(g_vertex_shader_multitexture_assembly);
-    int pos = k->real_w ? 4 : 3, n2 = 2 * nunits, colour = (k->colour == V3D_GEN_COLOUR_VARYING);
+    /* n2: every unit's coordinate words (two, three for a cube map). The
+     * colour waits in rf25-rf28 -- or, past eight coordinate words, which
+     * then reach rf28, in rf4-rf7, which the core below writes only after
+     * everything here has been stored. */
+    int pos = k->real_w ? 4 : 3, n2 = gen_coord_words(k), colour = (k->colour == V3D_GEN_COLOUR_VARYING);
+    int cr = (n2 <= 8) ? 25 : 4;
     int i, from, to;
+
+    (void)nunits;
 
     for (from = 0; from < nmt && !v3d_same_line(mt[from], "nop ; nop ; ldunif"); from++)
         ;
@@ -12964,12 +13010,12 @@ static void gen_vertex_unlit(v3d_gen* g, const V3DGenKey* k, int nunits)
         gen_line(g, gen_fmt(g, "ldvpmv_in rf%d, %d ; nop", 17 + i, pos + i));
     if (colour)
         for (i = 0; i < 4; i++)
-            gen_line(g, gen_fmt(g, "ldvpmv_in rf%d, %d ; nop", 25 + i, pos + n2 + i));
+            gen_line(g, gen_fmt(g, "ldvpmv_in rf%d, %d ; nop", cr + i, pos + n2 + i));
     for (i = 0; i < n2; i++)
         gen_line(g, gen_fmt(g, "stvpmv %d, rf%d ; nop", 4 + i, 17 + i));
     if (colour)
         for (i = 0; i < 4; i++)
-            gen_line(g, gen_fmt(g, "stvpmv %d, rf%d ; nop", 4 + n2 + i, 25 + i));
+            gen_line(g, gen_fmt(g, "stvpmv %d, rf%d ; nop", 4 + n2 + i, cr + i));
     for (i = from; i <= to; i++)
         gen_line(g, mt[i]);
     gen_line(g, "vpmwt -              ; nop");
@@ -12982,7 +13028,12 @@ static void gen_vertex_unlit(v3d_gen* g, const V3DGenKey* k, int nunits)
  * pair a unit: the pair's reads become n2 reads into rf21.., written out
  * after the normal's (the last input), and the outputs after s,t move up.
  * *found counts the eleven lines this rewrites, so a changed base shader
- * fails here rather than drawing wrong. */
+ * fails here rather than drawing wrong. n2 counts three words for a cube
+ * map's unit; past eight, which would run past rf28, the words start at rf19
+ * (rf18 holds scale_p_y; nothing between the reads and the stores writes
+ * rf19-rf30). */
+#define GEN_LIT_CR(n2) (((n2) <= 8) ? 21 : 19)
+
 static void gen_lit_line(v3d_gen* g, const char* s, int n2, int* found)
 {
     int i;
@@ -12990,7 +13041,7 @@ static void gen_lit_line(v3d_gen* g, const char* s, int n2, int* found)
     if (v3d_same_line(s, "ldvpmv_in rf11,  3 ; nop"))
     {
         for (i = 0; i < n2; i++)
-            gen_line(g, gen_fmt(g, "ldvpmv_in rf%d, %d ; nop", 21 + i, 3 + i));
+            gen_line(g, gen_fmt(g, "ldvpmv_in rf%d, %d ; nop", GEN_LIT_CR(n2) + i, 3 + i));
     }
     else if (v3d_same_line(s, "ldvpmv_in rf12,  4 ; nop") ||
              v3d_same_line(s, "stvpmv 4, rf11 ; nop") ||
@@ -13004,7 +13055,7 @@ static void gen_lit_line(v3d_gen* g, const char* s, int n2, int* found)
     {
         gen_line(g, gen_fmt(g, "ldvpmv_in rf16, %d ; nop", 5 + n2));
         for (i = 0; i < n2; i++)
-            gen_line(g, gen_fmt(g, "stvpmv %d, rf%d ; nop", 4 + i, 21 + i));
+            gen_line(g, gen_fmt(g, "stvpmv %d, rf%d ; nop", 4 + i, GEN_LIT_CR(n2) + i));
     }
     else if (v3d_same_line(s, "stvpmv 6, rf14 ; nop"))
         gen_line(g, gen_fmt(g, "stvpmv %d, rf14 ; nop", 4 + n2));
@@ -13029,7 +13080,9 @@ static void gen_vertex_lit(v3d_gen* g, const V3DGenKey* k, int nunits)
 {
     const char** base = g_vertex_shader_lit_textured_assembly;
     int nbase = (int)V3D_ARRAY_SIZE(g_vertex_shader_lit_textured_assembly);
-    int n2 = 2 * nunits, stop = nbase, found = 0, i, l;
+    int n2 = gen_coord_words(k), stop = nbase, found = 0, i, l;
+
+    (void)nunits;
 
     if (k->real_w || (k->lit != 1 && k->lit != 2 && k->lit != 4 && k->lit != 8))
     {
@@ -13140,9 +13193,10 @@ int v3d_gen_program(V3DDevice* device, const V3DGenKey* key, V3DGenProgram* out,
         goto done;
     }
 
-    out->nvary       = (v3d_u8)(2 * nu + ((key->lit || key->colour == V3D_GEN_COLOUR_VARYING) ? 4 : 0));
-    out->colour_vary = (v3d_u8)((key->lit || key->colour == V3D_GEN_COLOUR_VARYING) ? 2 * nu : 0xFF);
-    out->in_words    = (v3d_u8)((key->real_w ? 4 : 3) + 2 * nu +
+    /* Two coordinate words a 2D unit, three a cube map's (gen_coord_words). */
+    out->nvary       = (v3d_u8)(gen_coord_words(key) + ((key->lit || key->colour == V3D_GEN_COLOUR_VARYING) ? 4 : 0));
+    out->colour_vary = (v3d_u8)((key->lit || key->colour == V3D_GEN_COLOUR_VARYING) ? gen_coord_words(key) : 0xFF);
+    out->in_words    = (v3d_u8)((key->real_w ? 4 : 3) + gen_coord_words(key) +
                                 (key->lit ? 3 : ((key->colour == V3D_GEN_COLOUR_VARYING) ? 4 : 0)));
     out->out_words   = (v3d_u8)(4 + out->nvary);
     ok = TRUE;

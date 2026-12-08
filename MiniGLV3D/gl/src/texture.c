@@ -143,11 +143,15 @@ GLfloat *tex_UnitEnvColor(GLcontext context, int u)
 
 /*
  * ExtTexDraw (context.h): a draw needs the generated shaders when unit 2 or 3
- * is enabled, or an enabled unit is in GL_COMBINE. Called by everything that
- * changes an enable or an environment mode, so the draw path tests one flag.
- * A unit enabled without a complete texture still counts; the draw finds it
- * has nothing to sample and draws the old way.
+ * is enabled, or an enabled unit is in GL_COMBINE -- or (stage C, texcube.c's
+ * tex_UnitNeedsExt) has a cube map enabled or generates a coordinate the
+ * variant path does not. Called by everything that changes an enable, an
+ * environment mode or a texgen mode, so the draw path tests one flag. A unit
+ * enabled without a complete texture still counts; the draw finds it has
+ * nothing to sample and draws the old way.
  */
+extern GLboolean tex_UnitNeedsExt(GLcontext context, int u);     /* texcube.c */
+
 void tex_UpdateExtended(GLcontext context)
 {
 	GLboolean ext = GL_FALSE;
@@ -155,9 +159,10 @@ void tex_UpdateExtended(GLcontext context)
 
 	for (u = 0; u < MGL_TEXUNITS; u++)
 	{
-		if (!*tex_UnitEnable(context, u))
+		/* A cube map enables the unit as GL_TEXTURE_2D does (stage C). */
+		if (!*tex_UnitEnable(context, u) && !context->TexUnit[u].EnabledCube)
 			continue;
-		if (u >= MAX_TEXUNIT || *tex_UnitEnv(context, u) == GL_COMBINE)
+		if (u >= MAX_TEXUNIT || *tex_UnitEnv(context, u) == GL_COMBINE || tex_UnitNeedsExt(context, u))
 		{
 			ext = GL_TRUE;
 			break;

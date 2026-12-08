@@ -39,6 +39,17 @@
  * (immediate mode, vb_ExtTexFill) or, for an array draw, the current
  * coordinate. A lit extended draw ignores GL_COLOR_MATERIAL and a real w
  * (the lit shaders' plain shape).
+ *
+ * CUBE MAPS AND TEXGEN (stage C, texcube.c). A unit with GL_TEXTURE_CUBE_MAP
+ * enabled samples its cube map, complete or not at all (tex_ExtUnitTexture),
+ * with three coordinates, s,t,r, where a 2D unit has two: the key's target
+ * says so, and the generator reads three varyings and looks up through
+ * TMUSCM. r comes from the side array glTexCoord3f/4f fills (vb_ExtRFill) or,
+ * for an array draw, the current r. Coordinates the variant path does not
+ * generate -- GL_REFLECTION_MAP, GL_NORMAL_MAP, r, and every mode on units
+ * 1-3 -- are generated here on the CPU, per vertex (tex_ExtGenVertex), then
+ * unit 0's texture matrix applies: s,t,r rows for a cube map (q 1), the s,t
+ * plane for a 2D texture as before.
  */
 
 #include "sysinc.h"
@@ -421,6 +432,14 @@ extern GLfloat   *tex_UnitEnvColor(GLcontext context, int u);
 static int s_ext_said = 0;
 
 extern void vb_ExtTexFill(GLcontext context, int upto);    /* vertexbuffer_min.c */
+extern void vb_ExtRFill(GLcontext context, int upto);
+
+/* Stage C: cube maps and texgen per unit (texcube.c). */
+extern V3DTexture *tex_ExtUnitTexture(GLcontext context, int u, int *cube);
+extern int         tex_ExtGenMask(GLcontext context, int u, int cube);
+extern void        tex_ExtGenBegin(GLcontext context);
+extern void        tex_ExtGenVertex(GLcontext context, int u, int mask, const MGLVertex *v, GLfloat *str);
+extern int         tex_ExtTexMatrix3(GLcontext context, GLfloat *m);
 extern void mglv3d_ShaderSem(struct ExecBase* SysBase, int obtain);   /* draw.c */
 extern void mglv3d_ExtForget(void);                                   /* draw.c */
 
@@ -926,6 +945,7 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 {
 	V3DContext* backend = &context->backend;
 	V3DTexture* tex[V3D_GEN_UNITS];
+	int cube[V3D_GEN_UNITS], gen[V3D_GEN_UNITS];       /* stage C: a cube map; the coordinates generated */
 	ULONG ts_addr[V3D_GEN_UNITS], ss_addr[V3D_GEN_UNITS];
 	V3DGenKey key;
 	d_ext_prog* e;
@@ -942,29 +962,33 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 	ULONG staterecordAddress, nrec, nwords;
 	int unif_frag_pre_capacity;
 	int u, i, nunits, lit, lit_n, smooth, colour, real_w, pw, aw, texmat_on;
-	int imm23;
+	int imm23, immr, tcw, anycube, anygen;
 	float fogw[11];
 	float tm[6];
+	float tm3[12];
 
 	if (backend->frame_corrupted)
 		return GL_TRUE;
 
 	/* The units that sample: enabled, with a complete texture (an object can
-	 * exist without level 0, GL 1.1 3.8.8). */
+	 * exist without level 0, GL 1.1 3.8.8) -- a cube map before the 2D
+	 * texture, all six faces or nothing (texcube.c). tcw: the coordinate
+	 * words a vertex, two a 2D unit and three a cube map's. */
 	nunits = 0;
+	tcw = 0;
+	anycube = 0;
+	anygen = 0;
 	for (u = 0; u < V3D_GEN_UNITS; u++)
 	{
-		tex[u] = NULL;
-		if (*tex_UnitEnable(context, u) == GL_TRUE)
-		{
-			V3DTexture* t = context->textureObjects[*tex_UnitBinding(context, u)];
-
-			if (t != NULL && t->width != 0)
-			{
-				tex[u] = t;
-				nunits++;
-			}
-		}
+		tex[u] = tex_ExtUnitTexture(context, u, &cube[u]);
+		gen[u] = 0;
+		if (tex[u] == NULL)
+			continue;
+		nunits++;
+		tcw += cube[u] ? 3 : 2;
+		anycube |= cube[u];
+		gen[u] = tex_ExtGenMask(context, u, cube[u]);
+		anygen |= gen[u];
 	}
 	if (nunits == 0)
 		return GL_FALSE;
@@ -1050,6 +1074,8 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 			                (m == GL_ADD)     ? V3D_GEN_CLASSIC_ADD : V3D_GEN_CLASSIC_MODULATE,
 			                base);
 		}
+		if (cube[u])
+			key.unit[u].target = V3D_GEN_TARGET_CUBE;
 	}
 	key.colour     = (UBYTE)(colour ? V3D_GEN_COLOUR_VARYING : V3D_GEN_COLOUR_UNIFORM);
 	key.fog        = (UBYTE)(backend->fog_enable ? 1 : 0);
@@ -1103,14 +1129,16 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 	 * enabled units' s,t and the colour (r,g,b,a) or, lit, the normal. A
 	 * second claim that grew state_buf would strand the first. */
 	pw = real_w ? 4 : 3;
-	aw = 2 * nunits + (lit ? 3 : (colour ? 4 : 0));
+	aw = tcw + (lit ? 3 : (colour ? 4 : 0));
 	posbuf = (FLOAT*)v3d_cl_claim_fast(&context->device, sm, sb,
 	                                    (ULONG)count * (ULONG)(pw + aw) * sizeof(float), &backend->frame);
 	if (posbuf == NULL)
 		return GL_TRUE;
 	attr = posbuf + count * pw;
 
-	texmat_on = d_ExtTexMatrix(tm, context);
+	/* Unit 0's texture matrix: the s,t plane for a 2D texture, the s,t,r rows
+	 * for a cube map (texcube.c). */
+	texmat_on = cube[0] ? tex_ExtTexMatrix3(context, tm3) : d_ExtTexMatrix(tm, context);
 	/* Units 2 and 3: an immediate-mode block's own pairs, the side array
 	 * filled up to the last vertex; an array draw (or no memory) takes the
 	 * current pair for every vertex. */
@@ -1129,6 +1157,26 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 		vb_ExtTexFill(context, maxv);
 		imm23 = (context->ExtTexCoords != NULL && context->ExtTexFilled >= maxv);
 	}
+	/* A cube map's r: the block's own (ExtTexR, filled like units 2 and 3's
+	 * pairs), or the current r for an array draw. And the texgen's per-draw
+	 * set-up (the inverse rotation for the normals). */
+	immr = 0;
+	if (anycube && g_mglv3d_vb_gather == 0)
+	{
+		int maxv = 0;
+
+		for (i = 0; i < count; i++)
+		{
+			int vi = seq ? i : indices[i];
+
+			if (vi + 1 > maxv)
+				maxv = vi + 1;
+		}
+		vb_ExtRFill(context, maxv);
+		immr = (context->ExtTexR != NULL && context->ExtTexRFilled >= maxv);
+	}
+	if (anygen)
+		tex_ExtGenBegin(context);
 
 	for (i = 0; i < count; i++)
 	{
@@ -1162,6 +1210,63 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 		{
 			if (tex[u] == NULL)
 				continue;
+			if (cube[u] || gen[u])
+			{
+				/* Stage C: s,t,r -- the vertex's, the generated ones over
+				 * them, unit 0's texture matrix -- and three words for a cube
+				 * map, two for a 2D texture. */
+				GLfloat str[3];
+
+				if (u == 0)
+				{
+					str[0] = v->v.u0;
+					str[1] = v->v.v0;
+				}
+				else if (u == 1)
+				{
+					str[0] = v->v.u1;
+					str[1] = v->v.v1;
+				}
+				else if (imm23)
+				{
+					str[0] = context->ExtTexCoords[vi * 4 + (u - 2) * 2];
+					str[1] = context->ExtTexCoords[vi * 4 + (u - 2) * 2 + 1];
+				}
+				else
+				{
+					str[0] = context->CurTexST23[u - 2][0];
+					str[1] = context->CurTexST23[u - 2][1];
+				}
+				str[2] = immr ? context->ExtTexR[vi * 4 + u] : context->CurTexR[u];
+				if (gen[u])
+					tex_ExtGenVertex(context, u, gen[u], v, str);
+				if (u == 0 && texmat_on)
+				{
+					GLfloat s0 = str[0], t0 = str[1], r0 = str[2];
+
+					if (cube[0])
+					{
+						str[0] = tm3[0] * s0 + tm3[1] * t0 + tm3[2]  * r0 + tm3[3];
+						str[1] = tm3[4] * s0 + tm3[5] * t0 + tm3[6]  * r0 + tm3[7];
+						str[2] = tm3[8] * s0 + tm3[9] * t0 + tm3[10] * r0 + tm3[11];
+					}
+					else
+					{
+						str[0] = tm[0] * s0 + tm[1] * t0 + tm[2];
+						str[1] = tm[3] * s0 + tm[4] * t0 + tm[5];
+					}
+				}
+				swap_float32_into(&a[0], str[0]);
+				swap_float32_into(&a[1], str[1]);
+				if (cube[u])
+				{
+					swap_float32_into(&a[2], str[2]);
+					a += 3;
+				}
+				else
+					a += 2;
+				continue;
+			}
 			if (u == 0)
 			{
 				swap_float32_into(&a[0], texmat_on ? tm[0] * v->v.u0 + tm[1] * v->v.v0 + tm[2] : v->v.u0);
@@ -1298,8 +1403,9 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 	*cu = *vu;
 
 	/* The shader record and its attribute records: position, the texture
-	 * coordinates four to a record, the colour or normal. */
-	nrec = 2 + (ULONG)((2 * nunits > 4) ? 1 : 0) + (ULONG)((lit || colour) ? 1 : 0);
+	 * coordinates four to a record (up to twelve words, four cube maps), the
+	 * colour or normal. */
+	nrec = 1 + (ULONG)((tcw + 3) / 4) + (ULONG)((lit || colour) ? 1 : 0);
 	nwords = (sizeof(v3d_gl_shader_state_record) + nrec * sizeof(v3d_gl_shader_state_attribute_record)) / 4;
 	sb->used = (sb->used + 31) & ~31;   /* the record 32-aligned (draw.c, d_AlignBuffer) */
 	{
@@ -1309,7 +1415,7 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 		ULONG* swivel;
 		ULONG code = (ULONG)e->code.hostptr;
 		ULONG stride = (ULONG)aw * sizeof(float);
-		int tcw = 2 * nunits;
+		int w;
 
 		staterecordAddress = (ULONG)shader;
 		memset(shader, 0, nwords * 4);
@@ -1353,16 +1459,14 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 
 		attrs.start      = (v3d_u8*)shader + sizeof(v3d_gl_shader_state_record);
 		attrs.used       = 0;
-		attrs.capacity   = 4 * sizeof(v3d_gl_shader_state_attribute_record);
+		attrs.capacity   = nrec * sizeof(v3d_gl_shader_state_attribute_record);
 		attrs.overflowed = 0;
 		backend->current_buf = &attrs;
 		glShaderStateAttributeRecord(backend, posbuf, FALSE, FALSE, FALSE, real_w ? v3d_VEC_4 : v3d_VEC_3,
 		                              v3d_ATTRIBUTE_FLOAT, (UBYTE)pw, (UBYTE)pw, 0, (ULONG)pw * sizeof(float), 0xFFFFFF);
-		glShaderStateAttributeRecord(backend, attr, FALSE, FALSE, FALSE, v3d_VEC_4,
-		                              v3d_ATTRIBUTE_FLOAT, (UBYTE)((tcw > 4) ? 4 : tcw), 0, 0, stride, 0xFFFFFF);
-		if (tcw > 4)
-			glShaderStateAttributeRecord(backend, attr + 4, FALSE, FALSE, FALSE, v3d_VEC_4,
-			                              v3d_ATTRIBUTE_FLOAT, (UBYTE)(tcw - 4), 0, 0, stride, 0xFFFFFF);
+		for (w = 0; w < tcw; w += 4)
+			glShaderStateAttributeRecord(backend, attr + w, FALSE, FALSE, FALSE, v3d_VEC_4,
+			                              v3d_ATTRIBUTE_FLOAT, (UBYTE)((tcw - w > 4) ? 4 : tcw - w), 0, 0, stride, 0xFFFFFF);
 		if (lit)
 			glShaderStateAttributeRecord(backend, attr + tcw, FALSE, FALSE, FALSE, v3d_VEC_3,
 			                              v3d_ATTRIBUTE_FLOAT, 3, 0, 0, stride, 0xFFFFFF);
@@ -1407,6 +1511,13 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 		if (tex[u] != NULL)
 			tex[u]->last_draw_frame = (v3d_u32)g_mglv3d_frame_number;
 
+	/* More than sixteen output words (three VPM sectors a vertex, cube maps'
+	 * three-word coordinates): the VCM cache at two batches for this draw,
+	 * MESA's lower bound, so the larger segments fit wherever four did not;
+	 * the pass's four (gl_EnsureDrawState) again after it. */
+	if (prog->out_words > 16)
+		VCMCacheSize(backend, 2, 2);
+
 	glShaderState(backend, staterecordAddress, nrec);
 
 	if (ix != NULL)
@@ -1419,6 +1530,9 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 		for (i = 0; i < count; i += chunk_size)
 			VertexArrayPrims(backend, primType, (ULONG)chunk_size, (ULONG)i);
 	}
+
+	if (prog->out_words > 16)
+		VCMCacheSize(backend, 4, 4);
 
 	/* draw.c's dedup cache does not know what this draw sent: its next draw
 	 * sends everything again. */

@@ -943,8 +943,11 @@ const GLubyte * GLGetString(GLcontext context, GLenum name)
 			 * plain on PiStorm3D for want of it). */
 			/* GL_ARB_texture_env_combine, _dot3 and _crossbar: GL_COMBINE on
 			 * any of the four units, drawn through shaders generated for the
-			 * texture state (drawext.c, mglv3d_ExtEmit). */
-			return (const GLubyte*)"GL_MGL_ARB_multitexture GL_EXT_compiled_vertex_array GL_MGL_packed_pixels GL_EXT_color_table GL_EXT_paletted_texture GL_EXT_shared_texture_palette GL_ARB_vertex_buffer_object GL_EXT_framebuffer_object GL_EXT_texture_env_add GL_SGIS_texture_edge_clamp GL_EXT_texture_edge_clamp GL_EXT_bgra GL_EXT_rescale_normal GL_SGIS_texture_lod GL_EXT_separate_specular_color GL_ARB_texture_env_combine GL_ARB_texture_env_dot3 GL_ARB_texture_env_crossbar";
+			 * texture state (drawext.c, mglv3d_ExtEmit). GL_ARB_texture_cube_map
+			 * and its EXT twin (the same values): cube maps on any unit and
+			 * GL_REFLECTION_MAP/GL_NORMAL_MAP texgen, the same way
+			 * (texcube.c). */
+			return (const GLubyte*)"GL_MGL_ARB_multitexture GL_EXT_compiled_vertex_array GL_MGL_packed_pixels GL_EXT_color_table GL_EXT_paletted_texture GL_EXT_shared_texture_palette GL_ARB_vertex_buffer_object GL_EXT_framebuffer_object GL_EXT_texture_env_add GL_SGIS_texture_edge_clamp GL_EXT_texture_edge_clamp GL_EXT_bgra GL_EXT_rescale_normal GL_SGIS_texture_lod GL_EXT_separate_specular_color GL_ARB_texture_env_combine GL_ARB_texture_env_dot3 GL_ARB_texture_env_crossbar GL_ARB_texture_cube_map GL_EXT_texture_cube_map";
 
 		/*
 		 * GL says an unrecognised name is GL_INVALID_ENUM and the return is 0.
