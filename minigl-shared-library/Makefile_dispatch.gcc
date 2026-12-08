@@ -17,7 +17,7 @@ VER_DATE := $(shell date +%-d.%-m.%Y)
 
 LIB_CFLAGS = -DMINIGL_VER_DATE=\"$(VER_DATE)\" $(COMMON_CFLAGS) -I$(PISTORM3D_INC) -Iinclude -Ilibrary -D__M68K__ -DPISTORM3D -DMINIGL_BACKEND_PISTORM3D -DMINIGL_LIBRARY_BUILD -fno-baserel -fno-builtin -Wall -Wextra
 EX_CFLAGS = $(COMMON_CFLAGS) -Iinclude
-LIB_OBJS = $(OBJDIR)/minigl_library.o $(OBJDIR)/dispatch_table_pistorm3d.o $(OBJDIR)/debug_output.o $(OBJDIR)/runtime_shim.o $(OBJDIR)/math_shim.o $(OBJDIR)/pistorm3d_stubs.o $(OBJDIR)/memcmp_shim.o
+LIB_OBJS = $(OBJDIR)/minigl_library.o $(OBJDIR)/dispatch_table_pistorm3d.o $(OBJDIR)/debug_output.o $(OBJDIR)/runtime_shim.o $(OBJDIR)/math_shim.o $(OBJDIR)/memcmp_shim.o
 CLIENT_OBJS = $(EXOBJDIR)/minigl_base.o $(EXOBJDIR)/minigl_open.o $(EXOBJDIR)/minigl_dispatch_stub_gcc.o
 IMPORTLIB = lib/libminigl_dispatch.a
 .PHONY: all clean importlib testprograms check-dispatch-abi
