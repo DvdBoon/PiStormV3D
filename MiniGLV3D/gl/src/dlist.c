@@ -105,6 +105,7 @@ typedef struct
     GLboolean   direct_ok;
     GLboolean   gpu_failed;
     v3d_mem     gpu;
+    GLuint      gpu_nverts;     /* vertices in the GPU copy: nverts, or 6 a quad */
 } dl_batch;
 
 typedef struct
@@ -508,17 +509,24 @@ GLboolean dl_CaptureBatch(GLcontext context)
         }
     }
 
-    /* Direct replay: a primitive the direct path draws (quads keep their own
-     * per-quad flat colours) and no real w or q, which the direct path does
-     * not carry. */
+    /* Direct replay: a primitive the direct path draws and no real w or q,
+     * which the direct path does not carry. Quads keep their own per-quad flat
+     * colours (d_DrawQuads splits a GL_FLAT block by each quad's provoking
+     * vertex), which the direct path's one fixed colour cannot -- unless the
+     * batch is colour-agnostic: then every vertex takes the colour current at
+     * replay, so every quad's flat colour IS the fixed colour. Such a quad
+     * batch goes direct as triangles (dl_GpuCopy). GLExcess scene 3 is one:
+     * 64,516 vertices of GL_QUADS, drawn under GL_FLAT, coloured outside. */
     {
         GLuint i;
         GLenum p = b->primitive;
+        GLboolean quads = (p == GL_QUADS || p == GL_QUAD_STRIP) ? GL_TRUE : GL_FALSE;
 
         b->direct_ok = (b->draw != NULL && b->elems == NULL && nv > 0 && !b->realw &&
                         (p == GL_TRIANGLES || p == GL_TRIANGLE_STRIP || p == GL_TRIANGLE_FAN ||
                          p == GL_POLYGON || p == GL_POINTS || p == GL_LINES ||
-                         p == GL_LINE_STRIP || p == GL_LINE_LOOP)) ? GL_TRUE : GL_FALSE;
+                         p == GL_LINE_STRIP || p == GL_LINE_LOOP ||
+                         (quads && b->colour_agnostic && nv >= 4))) ? GL_TRUE : GL_FALSE;
         for (i = 0; b->direct_ok && i < nv; i++)
             if (b->verts[i].v.w != 1.0f || b->verts[i].q != 1.0f)
                 b->direct_ok = GL_FALSE;
@@ -538,6 +546,43 @@ static ULONG dl_Swap(GLfloat f)
 }
 
 /*
+ * A quad batch's copy is written as triangles: GL_QUADS and GL_QUAD_STRIP have
+ * no direct V3D primitive. d_DrawQuads draws each quad as a 4-vertex fan in
+ * perimeter order, i.e. triangles (v0,v1,v2) and (v0,v2,v3); GL_QUAD_STRIP quad
+ * k's perimeter is (2k, 2k+1, 2k+3, 2k+2), as d_DrawQuadStrip swaps it under
+ * GL_FLAT. The copy takes the same two triangles, same winding, same diagonal,
+ * so it draws what the gather path draws. (Under GL_SMOOTH d_DrawQuadStrip
+ * draws one triangle strip, split along the other diagonal: dl_ReplayBatch sends
+ * that case through the gathers.) A trailing incomplete quad draws nothing, as
+ * there.
+ * Returns the copy's vertex count; order[] (NULL: just count) gets the batch
+ * vertex for each copy vertex.
+ */
+static ULONG dl_QuadOrder(const dl_batch *b, GLuint *order)
+{
+    ULONG nq, q, n = 0;
+    GLuint p[4];
+
+    nq = (b->primitive == GL_QUADS) ? b->nverts / 4 : (b->nverts >= 4 ? (b->nverts - 2) / 2 : 0);
+    if (order == NULL)
+        return nq * 6;
+    for (q = 0; q < nq; q++)
+    {
+        if (b->primitive == GL_QUADS)
+        {
+            p[0] = q * 4; p[1] = q * 4 + 1; p[2] = q * 4 + 2; p[3] = q * 4 + 3;
+        }
+        else
+        {
+            p[0] = q * 2; p[1] = q * 2 + 1; p[2] = q * 2 + 3; p[3] = q * 2 + 2;
+        }
+        order[n++] = p[0]; order[n++] = p[1]; order[n++] = p[2];
+        order[n++] = p[0]; order[n++] = p[2]; order[n++] = p[3];
+    }
+    return n;
+}
+
+/*
  * The batch's GPU copy: x,y,z, the normal, s,t per vertex, as the GPU reads
  * floats. The normal is the one d_PackNormal3 (draw.c) packs for the same
  * vertex in the replay's own state: its index when the batch carries normals
@@ -546,8 +591,11 @@ static ULONG dl_Swap(GLfloat f)
  */
 static const GLubyte *dl_GpuCopy(GLcontext context, dl_batch *b)
 {
-    ULONG len = b->nverts * 32, i, *w;
+    GLboolean quads = (b->primitive == GL_QUADS || b->primitive == GL_QUAD_STRIP) ? GL_TRUE : GL_FALSE;
+    ULONG count = quads ? dl_QuadOrder(b, NULL) : b->nverts;
+    ULONG len = count * 32, i, *w;
     GLboolean indexed = (b->nnorms > 1) ? GL_TRUE : GL_FALSE;
+    GLuint *order = NULL;
 
     if (b->gpu.hostptr)
         return (const GLubyte *)b->gpu.hostptr;
@@ -555,17 +603,34 @@ static const GLubyte *dl_GpuCopy(GLcontext context, dl_batch *b)
         return NULL;
     if (s_gpu_context && s_gpu_context != context)
         return NULL;   /* made for another context: draw through the gathers */
+    if (count == 0)
+    {
+        b->gpu_failed = GL_TRUE;
+        return NULL;
+    }
+    if (quads)
+    {
+        order = (GLuint *)malloc((size_t)count * sizeof(GLuint));
+        if (order == NULL)
+        {
+            b->gpu_failed = GL_TRUE;
+            return NULL;
+        }
+        dl_QuadOrder(b, order);
+    }
     if (v3d_mem_pool_alloc(&context->device, &b->gpu, len) != 0)
     {
+        free(order);
         b->gpu.hostptr = 0;
         b->gpu_failed = GL_TRUE;
         return NULL;
     }
     s_gpu_context = context;
+    b->gpu_nverts = (GLuint)count;
     w = (ULONG *)b->gpu.hostptr;
-    for (i = 0; i < b->nverts; i++, w += 8)
+    for (i = 0; i < count; i++, w += 8)
     {
-        const MGLVertex *v = &b->verts[i];
+        const MGLVertex *v = &b->verts[order ? order[i] : i];
         GLuint ni = indexed ? v->normal : 0;
         const MGLNormal *n;
 
@@ -590,6 +655,7 @@ static const GLubyte *dl_GpuCopy(GLcontext context, dl_batch *b)
         w[6] = dl_Swap(v->v.u0);
         w[7] = dl_Swap(v->v.v0);
     }
+    free(order);
     CachePreDMA(b->gpu.hostptr, &len, 0);
     return (const GLubyte *)b->gpu.hostptr;
 }
@@ -622,12 +688,20 @@ static void dl_ReplayBatch(GLcontext context, dl_batch *b)
      * draw uses is the current one too: flat shapes take the fixed colour,
      * lit ones none. So a GL_FLAT batch with colours of its own goes through
      * the gathers, where each primitive takes its provoking vertex's colour
-     * (draw.c, d_FlatDraw); a lit GL_FLAT one is declined in draw.c. */
-    if (b->direct_ok && (b->colour_agnostic || context->ShadeModel != GL_FLAT))
+     * (draw.c, d_FlatDraw); a lit GL_FLAT one is declined in draw.c.
+     *
+     * A quad strip's copy holds per-quad fans, d_DrawQuadStrip's GL_FLAT
+     * drawing; under GL_SMOOTH it draws one triangle strip instead, whose
+     * quads split along the other diagonal. Such a replay takes the gathers. */
+    if (b->direct_ok && (b->colour_agnostic || context->ShadeModel != GL_FLAT) &&
+        !(b->primitive == GL_QUAD_STRIP && context->ShadeModel == GL_SMOOTH))
     {
         const GLubyte *g = dl_GpuCopy(context, b);
 
-        if (g && d_DrawBatchDirect(context, b->primitive, b->nverts, g))
+        GLboolean quads = (b->primitive == GL_QUADS || b->primitive == GL_QUAD_STRIP) ? GL_TRUE : GL_FALSE;
+
+        if (g && d_DrawBatchDirect(context, quads ? GL_TRIANGLES : b->primitive,
+                                   quads ? b->gpu_nverts : b->nverts, g))
             return;
     }
 
