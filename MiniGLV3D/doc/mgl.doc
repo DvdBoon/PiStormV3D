@@ -5737,10 +5737,21 @@ mgl.lib/glCallList
 		glCallList( GLuint )
 		
 		FUNCTION
-		Replays every vertex batch captured into the named display list. For
-		a batch of glVertex calls the context's vertex and normal buffers are
-		pointed at the captured arrays and the ordinary glEnd draw path is
-		run, then the buffers are restored; nothing is copied per replay. A
+		Replays every vertex batch captured into the named display list.
+		
+		A batch of glVertex calls is drawn straight from a copy in GPU memory,
+		made at its first replay, when the draw is unlit under GL_FLAT or lit
+		under GL_SMOOTH, with no multitexture, colour material, texgen,
+		texture matrix or wireframe, and every w and q 1 -- under GL_FLAT only
+		if the batch set no colour of its own -- and the context is the one
+		whose replay made the first copy. A GL_QUADS or GL_QUAD_STRIP batch
+		qualifies only if it set no colour of its own, and a GL_QUAD_STRIP not
+		under GL_SMOOTH; its copy holds two triangles a quad, split as the
+		ordinary path splits it.
+		
+		Any other glVertex batch is drawn by pointing the context's vertex and
+		normal buffers at the captured arrays and running the ordinary glEnd
+		draw path, then restoring the buffers; nothing is copied per replay. A
 		batch of glArrayElement calls keeps its indices and is drawn through
 		glDrawElements, which gathers from the arrays as they are at replay,
 		into the context's own buffers.

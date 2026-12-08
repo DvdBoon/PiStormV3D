@@ -22,7 +22,7 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
-	1.26 (20261208) - 11 AREAS, one revision for the day.
+	1.26 (20261208) - 12 AREAS, one revision for the day.
 	
 	                  MULTITEXTURE TAKES THE PRIMARY COLOUR, AND THE GL_GREATER ALPHA TEST. With
 	                  GL_MODULATE on both units and no fog a multitextured draw is now colour x texel0 x
@@ -95,6 +95,12 @@ mgl.lib/--changelog--
 	                  light, a local viewer, GL_COLOR_MATERIAL, multitexture or vertices with w other
 	                  than 1 still is. glLightf records GL_INVALID_VALUE for a negative attenuation
 	                  factor.
+	
+	                  A DISPLAY LIST'S QUADS ARE DRAWN FROM THEIR GPU COPY. A GL_QUADS or GL_QUAD_STRIP
+	                  batch that set no colour of its own now replays straight from a copy in GPU memory,
+	                  written as two triangles a quad, as other batches already could; a GL_QUAD_STRIP
+	                  under GL_SMOOTH still takes the ordinary glEnd path. glCallList says which batches
+	                  replay from their copy.
 	
 	1.25 (20261207) - 17 AREAS, one revision for the day.
 	
