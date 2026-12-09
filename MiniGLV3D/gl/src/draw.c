@@ -789,6 +789,24 @@ static const UBYTE g_shader_variant[] =
 	V3D_SHADER_VARIANT_VERTEX_SMOOTH_SKIN,                        /* 132 */
 	V3D_SHADER_VARIANT_VERTEX_SMOOTH_TEXTURED_SKIN,               /* 133 */
 	V3D_SHADER_VARIANT_COORDINATE_SKIN,                           /* 134 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_LOCAL_N2,                       /* 135 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_LOCAL_N4,                       /* 136 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_LOCAL_N8,                       /* 137 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_LOCAL_N2,              /* 138 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_LOCAL_N4,              /* 139 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_LOCAL_N8,              /* 140 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_REALW_SPOT_N2,                  /* 141 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_REALW_SPOT_N4,                  /* 142 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_REALW_SPOT_N8,                  /* 143 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_REALW_LOCAL_N2,                 /* 144 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_REALW_LOCAL_N4,                 /* 145 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_REALW_LOCAL_N8,                 /* 146 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_MULTITEXTURE_SPOT_N2,           /* 147 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_MULTITEXTURE_SPOT_N4,           /* 148 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_MULTITEXTURE_SPOT_N8,           /* 149 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_MULTITEXTURE_LOCAL_N2,          /* 150 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_MULTITEXTURE_LOCAL_N4,          /* 151 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_MULTITEXTURE_LOCAL_N8,          /* 152 */
 };
 
 /* EXACTLY ONE ENTRY PER VARIANT, checked by the compiler: a table one short
@@ -2883,23 +2901,25 @@ static d_vbo_draw *s_vbo = NULL;
  * set when any enabled light is a spot (cutoff other than 180), so the draw
  * takes the spot twins, whose light block also works out GL's spot factor;
  * clear, the plain multi-light shaders, exactly as before there were twins.
+ * *local is set under GL_LIGHT_MODEL_LOCAL_VIEWER, with any light on: the
+ * local-viewer twins, the only shaders that work out the view direction per
+ * vertex; they read the spot twins' words, so *spot is set with it.
  *
- * 0 when at most one light is on, it is not a spot and it has no distance
+ * 0 when at most one light is on, it is not a spot, it has no distance
  * attenuation -- a directional light never has any, GL ignores the factors at
- * w = 0 -- so every such draw renders exactly as before. Also 0, as before,
- * for a local viewer: the multi-light shaders do not do it yet, and neither
- * does the one-light shader, which lights the first enabled light only (and
- * no spot).
+ * w = 0 -- and the viewer is at infinity: the one-light shader, which lights
+ * the first enabled light only. With realw set (the real-w shape), a lone
+ * point light takes the tier too: the one-light real-w shader takes the light
+ * vector from the position before the divide by w.
  */
-static int d_LitTier(GLcontext context, int* spot)
+static int d_LitTier(GLcontext context, int* spot, int* local, int realw)
 {
 	const MGLLight* one = NULL;
 	int n = 0;
 	int k;
 
 	*spot = 0;
-	if (context->LightModelLocalViewer)
-		return 0;
+	*local = 0;
 	for (k = 0; k < MGL_MAX_LIGHTS; k++)
 	{
 		if (context->LightMask & (1U << k))
@@ -2912,9 +2932,14 @@ static int d_LitTier(GLcontext context, int* spot)
 	}
 	if (n == 0)
 		return 0;
-	if (n == 1 && !*spot && (one->Position[3] == 0.0f ||
-	                         (one->ConstantAttenuation == 1.0f && one->LinearAttenuation == 0.0f &&
-	                          one->QuadraticAttenuation == 0.0f)))
+	if (context->LightModelLocalViewer)
+	{
+		*spot = 1;
+		*local = 1;
+	}
+	else if (n == 1 && !*spot && (one->Position[3] == 0.0f ||
+	                              (!realw && one->ConstantAttenuation == 1.0f && one->LinearAttenuation == 0.0f &&
+	                               one->QuadraticAttenuation == 0.0f)))
 		return 0;
 	return (n <= 2) ? 2 : ((n <= 4) ? 4 : 8);
 }
@@ -3222,6 +3247,9 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	GLboolean lit;
 	int lit_n;
 	int lit_spot;
+	int lit_local;
+	int lit_realw;
+	int lit_ofs;
 	GLboolean colormaterial;
 	GLboolean sepspec;          /* the SEPSPEC pair: see where it is decided */
 	GLboolean mt_colour;
@@ -3715,13 +3743,20 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	 * into the plain lit shaders. */
 	colormaterial = (lit && context->ColorMaterial_State) ? GL_TRUE : GL_FALSE;
 
-	/* More than one light, one with distance attenuation, or a spot light,
-	 * takes the multi-light shaders (d_LitTier; with a spot light among them
-	 * their spot twins, lit_spot). They exist for the plain untextured and
-	 * textured shapes; colour material, multitexture and a real w keep the
-	 * one-light shaders, which light the first enabled light, as before. */
+	/* More than one light, one with distance attenuation, a spot light or a
+	 * local viewer takes the multi-light shaders (d_LitTier; with a spot light
+	 * among them their spot twins, lit_spot; under a local viewer their
+	 * local-viewer twins, lit_local). They exist for the plain untextured and
+	 * textured shapes, two-unit multitexture and a real w (lit_realw, which
+	 * lights from the position divided by w). The last two have only spot and
+	 * local-viewer twins, so they take the spot twins' words. Colour material
+	 * keeps the one-light shaders, which light the first enabled light. */
 	lit_spot = 0;
-	lit_n = (lit && !colormaterial && !multitextured && !needs_real_w) ? d_LitTier(context, &lit_spot) : 0;
+	lit_local = 0;
+	lit_realw = (needs_real_w && !multitextured) ? 1 : 0;
+	lit_n = (lit && !colormaterial) ? d_LitTier(context, &lit_spot, &lit_local, lit_realw) : 0;
+	if (lit_n && (multitextured || needs_real_w))
+		lit_spot = 1;
 
 	/* The shapes a direct draw covers: every attribute the shader reads must
 	 * come straight from a buffer as the program laid it out -- positions
@@ -5554,8 +5589,8 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	/* GL_SEPARATE_SPECULAR_COLOR. Only a textured draw can tell: untextured,
 	 * the sum of the two clamped colours is what the single colour gives,
 	 * every term being non-negative. One shape has the pair -- lit by the
-	 * one-light shader (lit_n 0: several lights take the multi-light
-	 * shaders), textured with GL_MODULATE, no colour material, multitexture,
+	 * one-light shader (lit_n 0: several lights, a spot, attenuation or a
+	 * local viewer take the multi-light shaders, d_LitTier), textured with GL_MODULATE, no colour material, multitexture,
 	 * real w, fog, alpha test or smooth point. Any other lit textured draw
 	 * keeps the single colour, the specular modulated by the texel. */
 	sepspec = (lit && lit_n == 0 && textured && context->LightModelSeparateSpecular &&
@@ -5614,14 +5649,20 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	 * below, not a shape of its own, so it has to be tested before the shape
 	 * it twins. 87..90 are the colour-material versions of 64, 65, 84 and 85,
 	 * in that order. */
+	lit_ofs = (lit_n == 4) ? 1 : ((lit_n == 8) ? 2 : 0);   /* N2, N4, N8 are consecutive */
 	vex_code_offset = lit ? (colormaterial
 	                           ? (multitextured ? 90 :
 	                              (needs_real_w ? 89 : (textured ? 88 : 87)))
-	                           : (multitextured ? 85 :
-	                              (needs_real_w ? 84 :
-	                               (lit_n ? ((lit_spot ? (textured ? V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_SPOT_N2 : V3D_SHADER_VARIANT_VERTEX_LIT_SPOT_N2)
-	                                                   : (textured ? V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_N2 : V3D_SHADER_VARIANT_VERTEX_LIT_N2))
-	                                         + (lit_n == 2 ? 0 : (lit_n == 4 ? 1 : 2)))
+	                           : (multitextured ? (lit_n ? (lit_local ? V3D_SHADER_VARIANT_VERTEX_LIT_MULTITEXTURE_LOCAL_N2
+	                                                                  : V3D_SHADER_VARIANT_VERTEX_LIT_MULTITEXTURE_SPOT_N2) + lit_ofs
+	                                                     : 85) :
+	                              (needs_real_w ? (lit_n ? (lit_local ? V3D_SHADER_VARIANT_VERTEX_LIT_REALW_LOCAL_N2
+	                                                                  : V3D_SHADER_VARIANT_VERTEX_LIT_REALW_SPOT_N2) + lit_ofs
+	                                                     : 84) :
+	                               (lit_n ? ((lit_local ? (textured ? V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_LOCAL_N2 : V3D_SHADER_VARIANT_VERTEX_LIT_LOCAL_N2)
+	                                          : lit_spot ? (textured ? V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_SPOT_N2 : V3D_SHADER_VARIANT_VERTEX_LIT_SPOT_N2)
+	                                                     : (textured ? V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_N2 : V3D_SHADER_VARIANT_VERTEX_LIT_N2))
+	                                         + lit_ofs)
 	                                      : (textured ? (sepspec ? V3D_SLOT(V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_SEPSPEC) : 65) : 64))))) :
 	                  ((clipspace_combined || real_w_combined) ? 14 :
 	                   (clipspace_multitextured ? 15 :

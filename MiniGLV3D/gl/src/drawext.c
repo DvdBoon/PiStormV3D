@@ -97,9 +97,10 @@ typedef struct
 } v3d_my_uniforms;
 
 /* The lit tails (draw.c): the one-light tail's 35 words, the multi-light
- * tail's 26 and 15 a light. */
+ * tail's 26 and 15 a light, 20 a light for the local-viewer blocks. */
 #define D_LIT_TAIL_BYTES        (35 * sizeof(float))
 #define D_LIT_N_TAIL_BYTES(n)   ((26 + 15 * (n)) * sizeof(float))
+#define D_LIT_L_TAIL_BYTES(n)   ((26 + 20 * (n)) * sizeof(float))
 
 /* draw.c's lock-aware index list (DrawLockedTriangles), the same layout. */
 typedef struct mglv3d_indexed_draw
@@ -757,12 +758,43 @@ static void d_ExtFogWords(GLcontext context, float* w)
 	w[10] = (float)backend->fog_b / 255.0f;
 }
 
-/* One light's 15 words of the multi-light tail: draw.c's d_LitTailLight. */
-static void d_ExtLitTailLight(GLcontext context, FLOAT* t, const MGLLight* L, int li)
+/* A light's five spot words (axis, exponent, cone) for the local-viewer
+ * blocks, which work out the spot factor too: draw.c's d_LitTailSpot. */
+static void d_ExtLitTailSpot(FLOAT* t, const MGLLight* L)
+{
+	GLfloat dx = 0.0f, dy = 0.0f, dz = 0.0f;
+	GLfloat e = 0.0f, cone = -4194304.0f;
+
+	if (L != NULL && L->SpotCutoff != 180.0f)
+	{
+		GLfloat len2 = L->SpotDirection[0] * L->SpotDirection[0]
+		             + L->SpotDirection[1] * L->SpotDirection[1]
+		             + L->SpotDirection[2] * L->SpotDirection[2];
+
+		if (len2 > 0.0f)
+		{
+			double len = sqrt((double)len2);
+			GLfloat r = (GLfloat)(-1.0 / len);
+			dx = L->SpotDirection[0] * r;
+			dy = L->SpotDirection[1] * r;
+			dz = L->SpotDirection[2] * r;
+		}
+		e = L->SpotExponent;
+		cone = (GLfloat)(cos((double)L->SpotCutoff * 0.017453292519943295) * 2097152.0 - 1.0);
+	}
+	swap_float32_into(&t[3], dx); swap_float32_into(&t[4], dy); swap_float32_into(&t[5], dz);
+	swap_float32_into(&t[9], e); swap_float32_into(&t[10], cone);
+}
+
+/* One light's 15 words of the multi-light tail, 20 with spot set (the
+ * local-viewer blocks): draw.c's d_LitTailLight. */
+static void d_ExtLitTailLight(GLcontext context, FLOAT* t, const MGLLight* L, int li, int spot)
 {
 	const GLfloat K = 100000000.0f;
 	GLfloat px = 0.0f, py = 0.0f, pz = K;
 	GLfloat k0 = 1.0f, k1 = 0.0f, k2 = 0.0f;
+	int ko = spot ? 6 : 3;          /* where k0 k1 k2 go */
+	int po = spot ? 11 : 6;         /* where the three products go */
 	int c;
 
 	if (L != NULL)
@@ -810,14 +842,16 @@ static void d_ExtLitTailLight(GLcontext context, FLOAT* t, const MGLLight* L, in
 		}
 	}
 	swap_float32_into(&t[0], px); swap_float32_into(&t[1], py); swap_float32_into(&t[2], pz);
-	swap_float32_into(&t[3], k0); swap_float32_into(&t[4], k1); swap_float32_into(&t[5], k2);
+	if (spot)
+		d_ExtLitTailSpot(t, L);
+	swap_float32_into(&t[ko], k0); swap_float32_into(&t[ko + 1], k1); swap_float32_into(&t[ko + 2], k2);
 	for (c = 0; c < 3; c++)
 	{
 		/* GL attenuates a light's ambient term, so it is here per light and
 		 * not in the base colour (see the caller). */
-		swap_float32_into(&t[6 + c],  L ? L->Ambient[c] * context->Material.Ambient[c] : 0.0f);
-		swap_float32_into(&t[9 + c],  L ? context->LitDiffuse[li][c] : 0.0f);
-		swap_float32_into(&t[12 + c], L ? context->LitSpecular[li][c] : 0.0f);
+		swap_float32_into(&t[po + c],     L ? L->Ambient[c] * context->Material.Ambient[c] : 0.0f);
+		swap_float32_into(&t[po + 3 + c], L ? context->LitDiffuse[li][c] : 0.0f);
+		swap_float32_into(&t[po + 6 + c], L ? context->LitSpecular[li][c] : 0.0f);
 	}
 }
 
@@ -827,7 +861,7 @@ static void d_ExtLitTailLight(GLcontext context, FLOAT* t, const MGLLight* L, in
  * lit_n), at vu. The same words as gl_EmitPrimitiveV3DExOne writes for those
  * shapes, without colour material.
  */
-static void d_ExtVertexUniforms(GLcontext context, v3d_my_uniforms* vu, int lit, int lit_n)
+static void d_ExtVertexUniforms(GLcontext context, v3d_my_uniforms* vu, int lit, int lit_n, int lit_local)
 {
 	int k;
 
@@ -899,6 +933,7 @@ static void d_ExtVertexUniforms(GLcontext context, v3d_my_uniforms* vu, int lit,
 		if (lit_n)
 		{
 			int slot = 0;
+			int per = lit_local ? 20 : 15;
 
 			swap_float32_into(&tail[21], context->Material.Shininess);
 			for (k = 0; k < 3; k++)
@@ -907,9 +942,9 @@ static void d_ExtVertexUniforms(GLcontext context, v3d_my_uniforms* vu, int lit,
 			swap_float32_into(&tail[25], context->Material.Diffuse[3]);
 			for (k = 0; k < MGL_MAX_LIGHTS && slot < lit_n; k++)
 				if (context->LightMask & (1U << k))
-					d_ExtLitTailLight(context, &tail[26 + 15 * slot++], &context->Light[k], k);
+					d_ExtLitTailLight(context, &tail[26 + per * slot++], &context->Light[k], k, lit_local);
 			while (slot < lit_n)
-				d_ExtLitTailLight(context, &tail[26 + 15 * slot++], NULL, 0);
+				d_ExtLitTailLight(context, &tail[26 + per * slot++], NULL, 0, lit_local);
 		}
 		else
 		{
@@ -961,7 +996,7 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 	ULONG default_attr_values_address, unif_frag_address, unif_vex_address, unif_coord_address;
 	ULONG staterecordAddress, nrec, nwords;
 	int unif_frag_pre_capacity;
-	int u, i, nunits, lit, lit_n, smooth, colour, real_w, pw, aw, texmat_on;
+	int u, i, nunits, lit, lit_n, lit_local, smooth, colour, real_w, pw, aw, texmat_on;
 	int imm23, immr, tcw, anycube, anygen;
 	float fogw[11];
 	float tm[6];
@@ -1002,11 +1037,13 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 	}
 
 	lit    = context->Lighting_State ? 1 : 0;
-	/* draw.c's d_LitTier, written out here: 0, the
-	 * one-light shader, for at most one light without distance attenuation,
-	 * a spot light or a local viewer; else the multi-light tier. */
+	/* draw.c's d_LitTier, written out here: under a local viewer, any light
+	 * on takes the local-viewer blocks (lit_local), which work out spot lights
+	 * too; else 0, the one-light shader, for at most one light without
+	 * distance attenuation, or a spot light; else the multi-light tier. */
 	lit_n  = 0;
-	if (lit && !context->LightModelLocalViewer)
+	lit_local = 0;
+	if (lit)
 	{
 		const MGLLight* one = NULL;
 		int nl = 0, spot = 0, k;
@@ -1019,10 +1056,15 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 				one = &context->Light[k];
 				nl++;
 			}
-		if (!spot && nl > 0 &&
-		    !(nl == 1 && (one->Position[3] == 0.0f ||
-		                  (one->ConstantAttenuation == 1.0f && one->LinearAttenuation == 0.0f &&
-		                   one->QuadraticAttenuation == 0.0f))))
+		if (nl > 0 && context->LightModelLocalViewer)
+		{
+			lit_local = 1;
+			lit_n = (nl <= 2) ? 2 : ((nl <= 4) ? 4 : 8);
+		}
+		else if (!spot && nl > 0 &&
+		         !(nl == 1 && (one->Position[3] == 0.0f ||
+		                       (one->ConstantAttenuation == 1.0f && one->LinearAttenuation == 0.0f &&
+		                        one->QuadraticAttenuation == 0.0f))))
 			lit_n = (nl <= 2) ? 2 : ((nl <= 4) ? 4 : 8);
 	}
 	smooth = (context->ShadeModel == GL_SMOOTH);
@@ -1083,6 +1125,7 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 	                         ? backend->alpha_func + 1 : 0);
 	key.lit        = (UBYTE)(lit ? (lit_n ? lit_n : 1) : 0);
 	key.real_w     = (UBYTE)real_w;
+	key.local      = (UBYTE)lit_local;
 
 	e = d_ExtProgram(context, &key);
 	if (e == NULL)
@@ -1394,10 +1437,11 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 	 * first 18 words of the same block). */
 	vu = (v3d_my_uniforms*)v3d_cl_claim_fast(&context->device, sm, sb,
 	                                          sizeof(v3d_my_uniforms)
-	                                            + (lit ? (lit_n ? D_LIT_N_TAIL_BYTES(lit_n) : D_LIT_TAIL_BYTES) : 0),
+	                                            + (lit ? (lit_n ? (lit_local ? D_LIT_L_TAIL_BYTES(lit_n) : D_LIT_N_TAIL_BYTES(lit_n))
+	                                                            : D_LIT_TAIL_BYTES) : 0),
 	                                          &backend->frame);
 	unif_vex_address = (ULONG)vu;
-	d_ExtVertexUniforms(context, vu, lit, lit_n);
+	d_ExtVertexUniforms(context, vu, lit, lit_n, lit_local);
 	cu = (v3d_my_uniforms*)v3d_cl_claim_fast(&context->device, sm, sb, sizeof(v3d_my_uniforms), &backend->frame);
 	unif_coord_address = (ULONG)cu;
 	*cu = *vu;

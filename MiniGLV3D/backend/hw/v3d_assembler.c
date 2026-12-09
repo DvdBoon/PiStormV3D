@@ -12344,6 +12344,134 @@ static const char* g_lit_n_spot_light_assembly[] = {
     "fadd rf31, rf31, r2 ; nop",
 };
 
+/*
+ * THE LOCAL-VIEWER TWINS (VERTEX_LIT_LOCAL_N2 .. _TEXTURED_LOCAL_N8), taken by
+ * a multi-light draw under GL_LIGHT_MODEL_LOCAL_VIEWER (d_LitTier): the spot
+ * splice with the view direction V = -P_eye / |P_eye| in place of (0,0,1). The
+ * tail keeps U = P_eye / |P_eye| = -V in rf15, rf16 and rf18 (free in both
+ * shapes past the eye-space part), so the zero rf18 held is the small
+ * immediate 0 here. The light block forms H = Lhat - U in rf25-27 and
+ * normalises it in place: 62 instructions, one more than the spot block's.
+ * Uniforms as the spot twins'.
+ */
+static const char* g_lit_n_local_tail_assembly[] = {
+    "nop ; fmul rf10, 0x3b800000, 0x3b800000", /* tiny = 2^-16: the floor for d^2 and |P|^2 */
+    "nop ; fmul r0, rf4, rf4", /* |P|^2 */
+    "nop ; fmul r1, rf5, rf5",
+    "fadd r0, r0, r1 ; fmul r2, rf6, rf6",
+    "fadd r0, r0, r2 ; fmul rf24, 0x43000000, 0x43000000", /* 2^14 */
+    "fmax rsqrt, r0, rf10 ; nop", /* r4 <- 1/|P|: a vertex at the eye gives U = 0, not NaN */
+    "nop ; nop ; ldunif", /* r5 <- shininess */
+    "or rf28, r5, r5 ; fmul rf15, rf4, r4 ; ldunif", /* shininess; Ux; r5 <- base r */
+    "or rf29, r5, r5 ; fmul rf16, rf5, r4 ; ldunif", /* sum r = base r; Uy; r5 <- base g */
+    "or rf30, r5, r5 ; fmul rf18, rf6, r4 ; ldunif", /* Uz; r5 <- base b */
+    "or rf31, r5, r5 ; nop ; ldunif", /* r5 <- alpha */
+    "or rf17, r5, r5 ; fmul rf24, rf24, 0x43000000", /* alpha; 2^21, the cone step's scale */
+};
+
+/* One light: g_lit_n_spot_light_assembly with H = Lhat - U (marked "local"). */
+static const char* g_lit_n_local_light_assembly[] = {
+    /* L = Pos_i - P_eye; d2 = L.L (floored); Lhat = L / |L|; d = |L| */
+    "nop ; nop ; ldunif", /* r5 <- px */
+    "fsub rf19, r5, rf4 ; nop ; ldunif", /* Lx; r5 <- py */
+    "fsub rf20, r5, rf5 ; nop ; ldunif", /* Ly; r5 <- pz */
+    "fsub rf21, r5, rf6 ; fmul r0, rf19, rf19 ; ldunif", /* Lz; Lx^2; r5 <- Dx */
+    "nop ; fmul r1, rf20, rf20",
+    "fadd r0, r0, r1 ; fmul r2, rf21, rf21",
+    "fadd r0, r0, r2 ; fmul r1, r5, rf19 ; ldunif", /* spot: Dx Lx; r5 <- Dy */
+    "fmax r0, r0, rf10 ; fmul r2, r5, rf20 ; ldunif", /* d2 >= 2^-16; spot: Dy Ly; r5 <- Dz */
+    "or rsqrt, r0, r0 ; fmul r3, r5, rf21", /* r4 <- 1/|L|; spot: Dz Lz */
+    "or rf23, r0, r0 ; nop", /* d2 (SFU latency slot) */
+    "fadd r1, r1, r2 ; fmul rf19, rf19, r4", /* spot; Lhat */
+    "fadd rf13, r1, r3 ; fmul rf20, rf20, r4", /* spot: D.L */
+    "nop ; fmul rf21, rf21, r4 ; ldunif", /* r5 <- k0 */
+    "fsub rf25, rf19, rf15 ; nop", /* local: Hx = Lhat x - Ux */
+    "or r2, r5, r5 ; fmul r1, rf23, r4 ; ldunif", /* k0; d = d2/|L|; r5 <- k1 */
+    "fsub rf26, rf20, rf16 ; fmul r0, r5, r1 ; ldunif", /* local: Hy; k1 d; r5 <- k2 */
+    "fadd r2, r2, r0 ; fmul r0, r5, rf23 ; ldunif", /* k0 + k1 d; k2 d2; r5 <- exponent */
+    "fadd r2, r2, r0 ; fmul r1, rf13, r4", /* denominator; spot: s = D.L / |L| */
+    "or recip, r2, r2 ; fmul rf14, r1, rf24", /* r4 <- attenuation; spot: s x 2^21 */
+    "fsub rf27, rf21, rf18 ; nop", /* local: Hz */
+    "or r3, r4, r4 ; fmul r0, rf25, rf25", /* att in r3; Hx^2 */
+    "fmax log, r1, 0x3b800000 ; fmul r1, rf26, rf26", /* spot: r4 <- log2(max(s, 2^-8)) */
+    "fadd r0, r0, r1 ; fmul r2, rf27, rf27",
+    "fadd r0, r0, r2 ; fmul r1, r4, r5 ; ldunif", /* spot: exponent x log2 s; r5 <- c */
+    "fmax r0, r0, rf10 ; nop", /* |H|^2 >= 2^-16: a light straight behind gives H = 0, not NaN */
+    "or rsqrt, r0, r0 ; nop", /* r4 <- 1/|H| */
+    "nop ; fmul r0, rf7, rf19", /* N.Lhat, first product (latency slot) */
+    "fsub r2, rf14, r5 ; fmul rf25, rf25, r4", /* spot: s x 2^21 - c; Hhat */
+    "fmax r2, r2, 0 ; fmul rf26, rf26, r4", /* spot: >= 0 */
+    "fmin rf14, r2, rf3 ; fmul rf27, rf27, r4", /* spot: step, <= 1 */
+    "or exp, r1, r1 ; fmul r1, rf8, rf20", /* spot: r4 <- s^exponent */
+    "fadd r0, r0, r1 ; fmul r2, rf9, rf21",
+    "fadd r0, r0, r2 ; fmul r3, r3, rf14", /* spot: att x step */
+    "fmax rf22, r0, 0 ; fmul r3, r3, r4", /* NL = max(N.Lhat, 0); spot: att x step x s^exponent */
+    "nop ; fmul r0, rf7, rf25", /* N.Hhat */
+    "nop ; fmul r1, rf8, rf26",
+    "fadd r0, r0, r1 ; fmul r2, rf9, rf27",
+    "fadd r0, r0, r2 ; nop",
+    "fmax log, r0, 0x3b800000 ; nop", /* r4 <- log2(max(N.H, 2^-8)) */
+    "nop ; fmul r1, rf22, 0x43000000", /* specular gate (#35): NL x 2^7 */
+    "nop ; fmul r0, r4, rf28", /* shininess x log2(N.H) */
+    "nop ; fmul r1, r1, 0x43000000",
+    "nop ; fmul r1, r1, 0x43000000",
+    "fmin r1, r1, 0x3f800000 ; nop", /* step: 1 where NL >= 2^-21, 0 where NL <= 0 */
+    "fsub r1, r1, 0x3f800000 ; nop",
+    "nop ; fmul r1, r1, 0x43000000", /* (step - 1) x 128 */
+    "fadd r0, r0, r1 ; nop",
+    "or exp, r0, r0 ; nop", /* r4 <- specular factor */
+    "nop ; nop ; ldunif", /* r5 <- ambient r */
+    "or rf0, r5, r5 ; nop ; ldunif", /* r5 <- ambient g */
+    "or rf1, r5, r5 ; nop ; ldunif", /* r5 <- ambient b */
+    "or rf2, r5, r5 ; nop ; ldunif", /* r5 <- diffuse r */
+    "nop ; fmul r0, r5, rf22 ; ldunif", /* r5 <- diffuse g */
+    "fadd rf0, rf0, r0 ; fmul r1, r5, rf22 ; ldunif", /* r5 <- diffuse b */
+    "fadd rf1, rf1, r1 ; fmul r2, r5, rf22 ; ldunif", /* r5 <- specular r */
+    "fadd rf2, rf2, r2 ; fmul r0, r5, r4 ; ldunif", /* r5 <- specular g */
+    "fadd rf0, rf0, r0 ; fmul r1, r5, r4 ; ldunif", /* r5 <- specular b */
+    "fadd rf1, rf1, r1 ; fmul r2, r5, r4",
+    "fadd rf2, rf2, r2 ; fmul r0, rf0, r3", /* att x step x power x (amb + NL d + spec s) */
+    "fadd rf29, rf29, r0 ; fmul r1, rf1, r3",
+    "fadd rf30, rf30, r1 ; fmul r2, rf2, r3",
+    "fadd rf31, rf31, r2 ; nop",
+};
+
+/* VERTEX_LIT_REALW's multi-light twins: between its eye-space part and the
+ * tail, P_eye divided by the real w (GL 1.1 2.13.1 lights from the
+ * dehomogenised position; 1/w held to +-2^21, so a vertex at w = 0 lights as a
+ * far point, not NaN), and rf3 back to the 1.0 the blocks and epilogue take. */
+static const char* g_lit_n_realw_pre_assembly[] = {
+    "nop ; fmul rf13, 0x43000000, 0x43000000", /* 2^14 */
+    "or recip, rf3, rf3 ; nop", /* r4 <- 1/w */
+    "nop ; fmul rf13, rf13, 0x43000000", /* 2^21 */
+    "or rf3, 0x3f800000, 0x3f800000 ; nop", /* rf3 = 1.0 from here */
+    "fmin r0, r4, rf13 ; nop", /* 1/w <= 2^21 */
+    "fsub r1, rf13, rf13 ; nop",
+    "fsub r1, r1, rf13 ; nop", /* -2^21 */
+    "fmax r0, r0, r1 ; nop", /* 1/w >= -2^21 */
+    "nop ; fmul rf4, rf4, r0", /* P / w */
+    "nop ; fmul rf5, rf5, r0",
+    "nop ; fmul rf6, rf6, r0",
+};
+
+/* VERTEX_LIT_MULTITEXTURE's outputs: unit 0's s,t (unit 1's went out before
+ * the lighting), the colour clamped to 1.0 in words 8-10, and alpha. */
+static const char* g_lit_n_multitexture_epilogue_assembly[] = {
+    "fmin rf14, rf29, rf3 ; nop",
+    "fmin rf15, rf30, rf3 ; nop",
+    "fmin rf16, rf31, rf3 ; nop",
+    "stvpmv 4, rf11 ; nop", /* s */
+    "stvpmv 5, rf12 ; nop", /* t */
+    "stvpmv 8, rf14 ; nop", /* lit colour r */
+    "stvpmv 9, rf15 ; nop", /* lit colour g */
+    "stvpmv 10, rf16 ; nop", /* lit colour b */
+    "stvpmv 11, rf17 ; nop", /* alpha */
+    "vpmwt -              ; nop",
+    "nop                  ; nop ; thrsw",
+    "nop                  ; nop",
+    "nop                  ; nop",
+};
+
 /* VERTEX_LIT's outputs: the colour clamped to 1.0, and alpha. */
 static const char* g_lit_n_epilogue_assembly[] = {
     "fmin rf11, rf29, rf3 ; nop",
@@ -12742,7 +12870,9 @@ int v3d_assemble_shader(V3DDevice* device, const char* name,
  * out as one line list and assembled like any other shader. `stop` is looked
  * up rather than counted, so the eye-space part follows the one-light shader
  * it is taken from; if it is not there, the shader fails loudly at init.
- * `spot` takes the spot tail and light block instead of the plain ones.
+ * `kind` picks the tail and light block: 0 the plain ones, 1 the spot ones, 2
+ * the local-viewer ones. v3d_assemble_multilight_pre puts `pre` between the
+ * base's part and the tail.
  */
 static const char* s_splice[V3D_SHADER_MAX_INSTRUCTIONS];
 
@@ -12753,32 +12883,39 @@ static int v3d_same_line(const char* a, const char* b)
     return *a == *b;
 }
 
-static int v3d_assemble_multilight(struct v3d_device_info* devinfo, const char* name,
-                                   const char** base, int nbase, const char* stop,
-                                   const char** epi, int nepi, int lights, int spot,
-                                   V3DAssembledShader* out)
+static int v3d_assemble_multilight_pre(struct v3d_device_info* devinfo, const char* name,
+                                       const char** base, int nbase, const char* stop,
+                                       const char** pre, int npre,
+                                       const char** epi, int nepi, int lights, int kind,
+                                       V3DAssembledShader* out)
 {
-    const char** tail = spot ? g_lit_n_spot_tail_assembly : g_lit_n_tail_assembly;
-    const char** block = spot ? g_lit_n_spot_light_assembly : g_lit_n_light_assembly;
-    int ntail = spot ? (int)V3D_ARRAY_SIZE(g_lit_n_spot_tail_assembly) : (int)V3D_ARRAY_SIZE(g_lit_n_tail_assembly);
-    int nblock = spot ? (int)V3D_ARRAY_SIZE(g_lit_n_spot_light_assembly) : (int)V3D_ARRAY_SIZE(g_lit_n_light_assembly);
-    int pre, n = 0, i, k;
+    const char** tail = (kind == 2) ? g_lit_n_local_tail_assembly
+                                    : (kind ? g_lit_n_spot_tail_assembly : g_lit_n_tail_assembly);
+    const char** block = (kind == 2) ? g_lit_n_local_light_assembly
+                                     : (kind ? g_lit_n_spot_light_assembly : g_lit_n_light_assembly);
+    int ntail = (kind == 2) ? (int)V3D_ARRAY_SIZE(g_lit_n_local_tail_assembly)
+                            : (kind ? (int)V3D_ARRAY_SIZE(g_lit_n_spot_tail_assembly) : (int)V3D_ARRAY_SIZE(g_lit_n_tail_assembly));
+    int nblock = (kind == 2) ? (int)V3D_ARRAY_SIZE(g_lit_n_local_light_assembly)
+                             : (kind ? (int)V3D_ARRAY_SIZE(g_lit_n_spot_light_assembly) : (int)V3D_ARRAY_SIZE(g_lit_n_light_assembly));
+    int at, n = 0, i, k;
 
-    for (pre = 0; pre < nbase; pre++)
-        if (v3d_same_line(base[pre], stop))
+    for (at = 0; at < nbase; at++)
+        if (v3d_same_line(base[at], stop))
             break;
-    if (pre == nbase || pre + ntail + lights * nblock + nepi > V3D_SHADER_MAX_INSTRUCTIONS)
+    if (at == nbase || at + npre + ntail + lights * nblock + nepi > V3D_SHADER_MAX_INSTRUCTIONS)
     {
         D(("v3d_assemble_multilight: %s: no '%s' in its base shader, or too long\n", name, stop));
-        NOTE_FAILURE(name, "the base shader's lighting start was not found, or the shader is too long", stop, pre);
+        NOTE_FAILURE(name, "the base shader's lighting start was not found, or the shader is too long", stop, at);
 #ifdef MGLV3D_ASSEMBLE_REPORT
         return v3d_assemble_note_failure();
 #else
         return FALSE;
 #endif
     }
-    for (i = 0; i < pre; i++)
+    for (i = 0; i < at; i++)
         s_splice[n++] = base[i];
+    for (i = 0; i < npre; i++)
+        s_splice[n++] = pre[i];
     for (i = 0; i < ntail; i++)
         s_splice[n++] = tail[i];
     for (k = 0; k < lights; k++)
@@ -12787,6 +12924,14 @@ static int v3d_assemble_multilight(struct v3d_device_info* devinfo, const char* 
     for (i = 0; i < nepi; i++)
         s_splice[n++] = epi[i];
     return v3d_assemble_one_shader(devinfo, name, s_splice, n, out);
+}
+
+static int v3d_assemble_multilight(struct v3d_device_info* devinfo, const char* name,
+                                   const char** base, int nbase, const char* stop,
+                                   const char** epi, int nepi, int lights, int kind,
+                                   V3DAssembledShader* out)
+{
+    return v3d_assemble_multilight_pre(devinfo, name, base, nbase, stop, NULL, 0, epi, nepi, lights, kind, out);
 }
 
 /* Where each variant's code is in the pool, and how long it is -- see
@@ -13473,6 +13618,71 @@ static int v3d_assemble_all(V3DDevice* device)
                                  &v3d_shader_variants[V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_SPOT_N8]))
         return FALSE;
 
+    /* Their local-viewer twins (VERTEX_LIT_LOCAL_N2 .. _TEXTURED_LOCAL_N8), for a draw under GL_LIGHT_MODEL_LOCAL_VIEWER. */
+    if (!v3d_assemble_multilight(&device->deviceInfo, "vertex_lit_local_n2",
+                                 g_vertex_shader_lit_assembly, V3D_ARRAY_SIZE(g_vertex_shader_lit_assembly), "fsub rf18, rf3, rf3 ; nop",
+                                 g_lit_n_epilogue_assembly, V3D_ARRAY_SIZE(g_lit_n_epilogue_assembly), 2, 2,
+                                 &v3d_shader_variants[V3D_SHADER_VARIANT_VERTEX_LIT_LOCAL_N2]))
+        return FALSE;
+    if (!v3d_assemble_multilight(&device->deviceInfo, "vertex_lit_local_n4",
+                                 g_vertex_shader_lit_assembly, V3D_ARRAY_SIZE(g_vertex_shader_lit_assembly), "fsub rf18, rf3, rf3 ; nop",
+                                 g_lit_n_epilogue_assembly, V3D_ARRAY_SIZE(g_lit_n_epilogue_assembly), 4, 2,
+                                 &v3d_shader_variants[V3D_SHADER_VARIANT_VERTEX_LIT_LOCAL_N4]))
+        return FALSE;
+    if (!v3d_assemble_multilight(&device->deviceInfo, "vertex_lit_local_n8",
+                                 g_vertex_shader_lit_assembly, V3D_ARRAY_SIZE(g_vertex_shader_lit_assembly), "fsub rf18, rf3, rf3 ; nop",
+                                 g_lit_n_epilogue_assembly, V3D_ARRAY_SIZE(g_lit_n_epilogue_assembly), 8, 2,
+                                 &v3d_shader_variants[V3D_SHADER_VARIANT_VERTEX_LIT_LOCAL_N8]))
+        return FALSE;
+    if (!v3d_assemble_multilight(&device->deviceInfo, "vertex_lit_textured_local_n2",
+                                 g_vertex_shader_lit_textured_assembly, V3D_ARRAY_SIZE(g_vertex_shader_lit_textured_assembly), "fsub rf22, rf3, rf3 ; nop",
+                                 g_lit_n_textured_epilogue_assembly, V3D_ARRAY_SIZE(g_lit_n_textured_epilogue_assembly), 2, 2,
+                                 &v3d_shader_variants[V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_LOCAL_N2]))
+        return FALSE;
+    if (!v3d_assemble_multilight(&device->deviceInfo, "vertex_lit_textured_local_n4",
+                                 g_vertex_shader_lit_textured_assembly, V3D_ARRAY_SIZE(g_vertex_shader_lit_textured_assembly), "fsub rf22, rf3, rf3 ; nop",
+                                 g_lit_n_textured_epilogue_assembly, V3D_ARRAY_SIZE(g_lit_n_textured_epilogue_assembly), 4, 2,
+                                 &v3d_shader_variants[V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_LOCAL_N4]))
+        return FALSE;
+    if (!v3d_assemble_multilight(&device->deviceInfo, "vertex_lit_textured_local_n8",
+                                 g_vertex_shader_lit_textured_assembly, V3D_ARRAY_SIZE(g_vertex_shader_lit_textured_assembly), "fsub rf22, rf3, rf3 ; nop",
+                                 g_lit_n_textured_epilogue_assembly, V3D_ARRAY_SIZE(g_lit_n_textured_epilogue_assembly), 8, 2,
+                                 &v3d_shader_variants[V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_LOCAL_N8]))
+        return FALSE;
+
+    /* The real-w and two-unit multitexture shapes' spot and local-viewer twins
+     * (VERTEX_LIT_REALW_SPOT_N2 .. _MULTITEXTURE_LOCAL_N8), in enum order. No
+     * plain twins: the spot block lights a light that is not a spot exactly as
+     * the plain block does, in as many instructions. */
+    {
+        static const char* const names[12] = {
+            "vertex_lit_realw_spot_n2", "vertex_lit_realw_spot_n4", "vertex_lit_realw_spot_n8",
+            "vertex_lit_realw_local_n2", "vertex_lit_realw_local_n4", "vertex_lit_realw_local_n8",
+            "vertex_lit_multitexture_spot_n2", "vertex_lit_multitexture_spot_n4", "vertex_lit_multitexture_spot_n8",
+            "vertex_lit_multitexture_local_n2", "vertex_lit_multitexture_local_n4", "vertex_lit_multitexture_local_n8"
+        };
+        int v;
+
+        for (v = 0; v < 12; v++)
+        {
+            int mt = (v >= 6);
+
+            if (!v3d_assemble_multilight_pre(&device->deviceInfo, names[v],
+                                             mt ? g_vertex_shader_lit_multitexture_assembly : g_vertex_shader_lit_realw_assembly,
+                                             mt ? (int)V3D_ARRAY_SIZE(g_vertex_shader_lit_multitexture_assembly)
+                                                : (int)V3D_ARRAY_SIZE(g_vertex_shader_lit_realw_assembly),
+                                             "fsub rf22, rf3, rf3 ; nop",
+                                             mt ? NULL : g_lit_n_realw_pre_assembly,
+                                             mt ? 0 : (int)V3D_ARRAY_SIZE(g_lit_n_realw_pre_assembly),
+                                             mt ? g_lit_n_multitexture_epilogue_assembly : g_lit_n_textured_epilogue_assembly,
+                                             mt ? (int)V3D_ARRAY_SIZE(g_lit_n_multitexture_epilogue_assembly)
+                                                : (int)V3D_ARRAY_SIZE(g_lit_n_textured_epilogue_assembly),
+                                             2 << (v % 3), ((v % 6) < 3) ? 1 : 2,
+                                             &v3d_shader_variants[V3D_SHADER_VARIANT_VERTEX_LIT_REALW_SPOT_N2 + v]))
+                return FALSE;
+        }
+    }
+
     if (!v3d_assemble_one_shader(&device->deviceInfo, "vertex_smooth_skin",
                                   g_vertex_shader_smooth_skin_assembly,
                                   V3D_ARRAY_SIZE(g_vertex_shader_smooth_skin_assembly),
@@ -14145,17 +14355,22 @@ static void gen_lit_line(v3d_gen* g, const char* s, int n2, int* found)
 }
 
 /* Lit: VERTEX_LIT_TEXTURED whole (one light), or up to its lighting and then
- * the multi-light tail, k->lit light blocks and the textured epilogue -- the
- * splice v3d_assemble_multilight makes -- each line through gen_lit_line. */
+ * the multi-light tail, k->lit light blocks (the local-viewer ones with
+ * k->local) and the textured epilogue -- the splice v3d_assemble_multilight
+ * makes -- each line through gen_lit_line. */
 static void gen_vertex_lit(v3d_gen* g, const V3DGenKey* k, int nunits)
 {
     const char** base = g_vertex_shader_lit_textured_assembly;
     int nbase = (int)V3D_ARRAY_SIZE(g_vertex_shader_lit_textured_assembly);
+    const char** tail = k->local ? g_lit_n_local_tail_assembly : g_lit_n_tail_assembly;
+    const char** block = k->local ? g_lit_n_local_light_assembly : g_lit_n_light_assembly;
+    int ntail = k->local ? (int)V3D_ARRAY_SIZE(g_lit_n_local_tail_assembly) : (int)V3D_ARRAY_SIZE(g_lit_n_tail_assembly);
+    int nblock = k->local ? (int)V3D_ARRAY_SIZE(g_lit_n_local_light_assembly) : (int)V3D_ARRAY_SIZE(g_lit_n_light_assembly);
     int n2 = gen_coord_words(k), stop = nbase, found = 0, i, l;
 
     (void)nunits;
 
-    if (k->real_w || (k->lit != 1 && k->lit != 2 && k->lit != 4 && k->lit != 8))
+    if (k->real_w || (k->lit != 1 && k->lit != 2 && k->lit != 4 && k->lit != 8) || (k->local && k->lit == 1))
     {
         g->fail = 1;
         return;
@@ -14172,11 +14387,11 @@ static void gen_vertex_lit(v3d_gen* g, const V3DGenKey* k, int nunits)
         gen_lit_line(g, base[i], n2, &found);
     if (k->lit > 1)
     {
-        for (i = 0; i < (int)V3D_ARRAY_SIZE(g_lit_n_tail_assembly); i++)
-            gen_line(g, g_lit_n_tail_assembly[i]);
+        for (i = 0; i < ntail; i++)
+            gen_line(g, tail[i]);
         for (l = 0; l < k->lit; l++)
-            for (i = 0; i < (int)V3D_ARRAY_SIZE(g_lit_n_light_assembly); i++)
-                gen_line(g, g_lit_n_light_assembly[i]);
+            for (i = 0; i < nblock; i++)
+                gen_line(g, block[i]);
         for (i = 0; i < (int)V3D_ARRAY_SIZE(g_lit_n_textured_epilogue_assembly); i++)
             gen_lit_line(g, g_lit_n_textured_epilogue_assembly[i], n2, &found);
     }
