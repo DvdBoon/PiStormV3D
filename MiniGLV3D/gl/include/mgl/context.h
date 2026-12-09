@@ -1419,7 +1419,27 @@ struct GLcontext_t
 	GLfloat *               ExtTexR;
 	int                     ExtTexRCapacity;
 	int                     ExtTexRFilled;
+
+	/*
+	 * STENCIL AND ACCUMULATION STATE, APPENDED. The framebuffer has no stencil
+	 * and no accumulation buffer (GL_STENCIL_BITS and GL_ACCUM_*_BITS are 0),
+	 * so this is state only: GL 1.1 4.1.4 makes the stencil test pass when
+	 * there is no stencil buffer, and glAccum refuses (others.c, context.c).
+	 */
+	GLboolean               StencilTest_State;
+	GLenum                  StencilFunc;
+	GLint                   StencilRef;         /* clamped to [0, 2^bits - 1] */
+	GLuint                  StencilValueMask;
+	GLenum                  StencilFail;
+	GLenum                  StencilZFail;
+	GLenum                  StencilZPass;
+	GLuint                  StencilWriteMask;
+	GLint                   ClearStencil;
+	GLfloat                 ClearAccum[4];
 };
+
+/* Stencil bitplanes in the framebuffer: none (see StencilTest_State). */
+#define     MGL_STENCIL_BITS  0
 
 #define     CurrentT  (&(context->Texture[context->TextureNr]))
 #define     SwitchT   context->TextureNr = !(context->TextureNr)

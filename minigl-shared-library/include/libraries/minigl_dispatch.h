@@ -423,6 +423,20 @@ typedef struct MGLDispatchTable {
     void (*GLMatrixIndexusvARB)(GLcontext context, GLint size, const GLushort *indices);
     void (*GLMatrixIndexuivARB)(GLcontext context, GLint size, const GLuint *indices);
     void (*GLMatrixIndexPointerARB)(GLcontext context, GLint size, GLenum type, GLsizei stride, const GLvoid *pointer);
+    /* Slots 252-262: GL 1.1's stencil and accumulation calls (state only: no
+     * stencil and no accumulation buffer), GL 1.2's glDrawRangeElements, and
+     * GL_EXT_paletted_texture's glColorSubTable and colour-table queries. */
+    void (*GLStencilFunc)(GLcontext context, GLenum func, GLint ref, GLuint mask);
+    void (*GLStencilOp)(GLcontext context, GLenum fail, GLenum zfail, GLenum zpass);
+    void (*GLStencilMask)(GLcontext context, GLuint mask);
+    void (*GLClearStencil)(GLcontext context, GLint s);
+    void (*GLAccum)(GLcontext context, GLenum op, GLfloat value);
+    void (*GLClearAccum)(GLcontext context, GLfloat red, GLfloat green, GLfloat blue, GLfloat alpha);
+    void (*GLDrawRangeElements)(GLcontext context, GLenum mode, GLuint start, GLuint end, GLsizei count, GLenum type, const GLvoid *indices);
+    void (*GLColorSubTable)(GLcontext context, GLenum target, GLsizei start, GLsizei count, GLenum format, GLenum type, const GLvoid *data);
+    void (*GLGetColorTable)(GLcontext context, GLenum target, GLenum format, GLenum type, GLvoid *table);
+    void (*GLGetColorTableParameteriv)(GLcontext context, GLenum target, GLenum pname, GLint *params);
+    void (*GLGetColorTableParameterfv)(GLcontext context, GLenum target, GLenum pname, GLfloat *params);
 } MGLDispatchTable;
 
 extern const MGLDispatchTable *MiniGLDispatch;
@@ -1168,6 +1182,93 @@ static __inline__ void MGLD_glMatrixIndexPointerARB(GLint size, GLenum type, GLs
 }
 #undef glMatrixIndexPointerARB
 #define glMatrixIndexPointerARB MGLD_glMatrixIndexPointerARB
+
+static __inline__ void MGLD_glStencilFunc(GLenum func, GLint ref, GLuint mask)
+{
+    MiniGLDispatch->GLStencilFunc(MGLD_CTX, func, ref, mask);
+}
+#undef glStencilFunc
+#define glStencilFunc MGLD_glStencilFunc
+
+static __inline__ void MGLD_glStencilOp(GLenum fail, GLenum zfail, GLenum zpass)
+{
+    MiniGLDispatch->GLStencilOp(MGLD_CTX, fail, zfail, zpass);
+}
+#undef glStencilOp
+#define glStencilOp MGLD_glStencilOp
+
+static __inline__ void MGLD_glStencilMask(GLuint mask)
+{
+    MiniGLDispatch->GLStencilMask(MGLD_CTX, mask);
+}
+#undef glStencilMask
+#define glStencilMask MGLD_glStencilMask
+
+static __inline__ void MGLD_glClearStencil(GLint s)
+{
+    MiniGLDispatch->GLClearStencil(MGLD_CTX, s);
+}
+#undef glClearStencil
+#define glClearStencil MGLD_glClearStencil
+
+static __inline__ void MGLD_glAccum(GLenum op, GLfloat value)
+{
+    MiniGLDispatch->GLAccum(MGLD_CTX, op, value);
+}
+#undef glAccum
+#define glAccum MGLD_glAccum
+
+static __inline__ void MGLD_glClearAccum(GLfloat red, GLfloat green, GLfloat blue, GLfloat alpha)
+{
+    MiniGLDispatch->GLClearAccum(MGLD_CTX, red, green, blue, alpha);
+}
+#undef glClearAccum
+#define glClearAccum MGLD_glClearAccum
+
+static __inline__ void MGLD_glDrawRangeElements(GLenum mode, GLuint start, GLuint end, GLsizei count, GLenum type, const GLvoid *indices)
+{
+    MiniGLDispatch->GLDrawRangeElements(MGLD_CTX, mode, start, end, count, type, indices);
+}
+#undef glDrawRangeElements
+#define glDrawRangeElements MGLD_glDrawRangeElements
+#undef glDrawRangeElementsEXT
+#define glDrawRangeElementsEXT MGLD_glDrawRangeElements
+
+static __inline__ void MGLD_glColorSubTable(GLenum target, GLsizei start, GLsizei count, GLenum format, GLenum type, const GLvoid *data)
+{
+    MiniGLDispatch->GLColorSubTable(MGLD_CTX, target, start, count, format, type, data);
+}
+#undef glColorSubTable
+#define glColorSubTable MGLD_glColorSubTable
+#undef glColorSubTableEXT
+#define glColorSubTableEXT MGLD_glColorSubTable
+
+static __inline__ void MGLD_glGetColorTable(GLenum target, GLenum format, GLenum type, GLvoid *table)
+{
+    MiniGLDispatch->GLGetColorTable(MGLD_CTX, target, format, type, table);
+}
+#undef glGetColorTable
+#define glGetColorTable MGLD_glGetColorTable
+#undef glGetColorTableEXT
+#define glGetColorTableEXT MGLD_glGetColorTable
+
+static __inline__ void MGLD_glGetColorTableParameteriv(GLenum target, GLenum pname, GLint *params)
+{
+    MiniGLDispatch->GLGetColorTableParameteriv(MGLD_CTX, target, pname, params);
+}
+#undef glGetColorTableParameteriv
+#define glGetColorTableParameteriv MGLD_glGetColorTableParameteriv
+#undef glGetColorTableParameterivEXT
+#define glGetColorTableParameterivEXT MGLD_glGetColorTableParameteriv
+
+static __inline__ void MGLD_glGetColorTableParameterfv(GLenum target, GLenum pname, GLfloat *params)
+{
+    MiniGLDispatch->GLGetColorTableParameterfv(MGLD_CTX, target, pname, params);
+}
+#undef glGetColorTableParameterfv
+#define glGetColorTableParameterfv MGLD_glGetColorTableParameterfv
+#undef glGetColorTableParameterfvEXT
+#define glGetColorTableParameterfvEXT MGLD_glGetColorTableParameterfv
 
 
 static __inline__ void MGLD_glOrtho(GLdouble left, GLdouble right, GLdouble bottom, GLdouble top, GLdouble zNear, GLdouble zFar)

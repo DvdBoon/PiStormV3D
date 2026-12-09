@@ -1558,6 +1558,75 @@ void        GLMatrixIndexusvARB(GLcontext context, GLint size, const GLushort *i
 void        GLMatrixIndexuivARB(GLcontext context, GLint size, const GLuint *indices);
 void        GLMatrixIndexPointerARB(GLcontext context, GLint size, GLenum type, GLsizei stride, const GLvoid *pointer);
 
+/*
+ * The stencil and accumulation calls of GL 1.1, glDrawRangeElements (GL 1.2)
+ * and the rest of GL_EXT_paletted_texture's colour-table calls. There is no
+ * stencil and no accumulation buffer: GL_STENCIL_BITS and GL_ACCUM_*_BITS
+ * are 0. Token values are GL's own.
+ */
+#ifndef GL_STENCIL_FUNC
+#define GL_STENCIL_BUFFER_BIT                     0x00000400
+#define GL_ACCUM_BUFFER_BIT                       0x00000200
+#define GL_STENCIL_BITS                           0x0D57
+#define GL_STENCIL_CLEAR_VALUE                    0x0B91
+#define GL_STENCIL_FUNC                           0x0B92
+#define GL_STENCIL_VALUE_MASK                     0x0B93
+#define GL_STENCIL_FAIL                           0x0B94
+#define GL_STENCIL_PASS_DEPTH_FAIL                0x0B95
+#define GL_STENCIL_PASS_DEPTH_PASS                0x0B96
+#define GL_STENCIL_REF                            0x0B97
+#define GL_STENCIL_WRITEMASK                      0x0B98
+#define GL_KEEP                                   0x1E00
+#define GL_INCR                                   0x1E02
+#define GL_DECR                                   0x1E03
+#define GL_INVERT                                 0x150A
+#define GL_ACCUM                                  0x0100
+#define GL_LOAD                                   0x0101
+#define GL_RETURN                                 0x0102
+#define GL_MULT                                   0x0103
+#define GL_ACCUM_CLEAR_VALUE                      0x0B80
+#define GL_ACCUM_RED_BITS                         0x0D58
+#define GL_ACCUM_GREEN_BITS                       0x0D59
+#define GL_ACCUM_BLUE_BITS                        0x0D5A
+#define GL_ACCUM_ALPHA_BITS                       0x0D5B
+#endif
+#ifndef GL_MAX_ELEMENTS_VERTICES
+#define GL_MAX_ELEMENTS_VERTICES                  0x80E8
+#define GL_MAX_ELEMENTS_INDICES                   0x80E9
+#endif
+#ifndef GL_COLOR_TABLE_FORMAT
+#define GL_COLOR_TABLE_FORMAT                     0x80D8
+#define GL_COLOR_TABLE_WIDTH                      0x80D9
+#define GL_COLOR_TABLE_RED_SIZE                   0x80DA
+#define GL_COLOR_TABLE_GREEN_SIZE                 0x80DB
+#define GL_COLOR_TABLE_BLUE_SIZE                  0x80DC
+#define GL_COLOR_TABLE_ALPHA_SIZE                 0x80DD
+#define GL_COLOR_TABLE_LUMINANCE_SIZE             0x80DE
+#define GL_COLOR_TABLE_INTENSITY_SIZE             0x80DF
+#endif
+#ifndef GL_COLOR_TABLE_FORMAT_EXT
+#define GL_COLOR_TABLE_FORMAT_EXT                 GL_COLOR_TABLE_FORMAT
+#define GL_COLOR_TABLE_WIDTH_EXT                  GL_COLOR_TABLE_WIDTH
+#define GL_COLOR_TABLE_RED_SIZE_EXT               GL_COLOR_TABLE_RED_SIZE
+#define GL_COLOR_TABLE_GREEN_SIZE_EXT             GL_COLOR_TABLE_GREEN_SIZE
+#define GL_COLOR_TABLE_BLUE_SIZE_EXT              GL_COLOR_TABLE_BLUE_SIZE
+#define GL_COLOR_TABLE_ALPHA_SIZE_EXT             GL_COLOR_TABLE_ALPHA_SIZE
+#define GL_COLOR_TABLE_LUMINANCE_SIZE_EXT         GL_COLOR_TABLE_LUMINANCE_SIZE
+#define GL_COLOR_TABLE_INTENSITY_SIZE_EXT         GL_COLOR_TABLE_INTENSITY_SIZE
+#endif
+
+void        GLStencilFunc(GLcontext context, GLenum func, GLint ref, GLuint mask);
+void        GLStencilOp(GLcontext context, GLenum fail, GLenum zfail, GLenum zpass);
+void        GLStencilMask(GLcontext context, GLuint mask);
+void        GLClearStencil(GLcontext context, GLint s);
+void        GLAccum(GLcontext context, GLenum op, GLfloat value);
+void        GLClearAccum(GLcontext context, GLfloat red, GLfloat green, GLfloat blue, GLfloat alpha);
+void        GLDrawRangeElements(GLcontext context, GLenum mode, GLuint start, GLuint end, GLsizei count, GLenum type, const GLvoid *indices);
+void        GLColorSubTable(GLcontext context, GLenum target, GLsizei start, GLsizei count, GLenum format, GLenum type, const GLvoid *data);
+void        GLGetColorTable(GLcontext context, GLenum target, GLenum format, GLenum type, GLvoid *table);
+void        GLGetColorTableParameteriv(GLcontext context, GLenum target, GLenum pname, GLint *params);
+void        GLGetColorTableParameterfv(GLcontext context, GLenum target, GLenum pname, GLfloat *params);
+
 #ifndef USE_MGLAPI
 
 #define glActiveTextureARB(unit)                GLActiveTextureARB(mini_CurrentContext, unit)
@@ -2097,6 +2166,24 @@ void        GLMatrixIndexPointerARB(GLcontext context, GLint size, GLenum type, 
 #define glMatrixIndexusvARB(s, i)              GLMatrixIndexusvARB(mini_CurrentContext, s, i)
 #define glMatrixIndexuivARB(s, i)              GLMatrixIndexuivARB(mini_CurrentContext, s, i)
 #define glMatrixIndexPointerARB(s, t, st, p)   GLMatrixIndexPointerARB(mini_CurrentContext, s, t, st, p)
+
+/* Stencil, accumulation, glDrawRangeElements, the colour-table queries. */
+#define glStencilFunc(f, r, m)                 GLStencilFunc(mini_CurrentContext, f, r, m)
+#define glStencilOp(f, zf, zp)                 GLStencilOp(mini_CurrentContext, f, zf, zp)
+#define glStencilMask(m)                       GLStencilMask(mini_CurrentContext, m)
+#define glClearStencil(s)                      GLClearStencil(mini_CurrentContext, s)
+#define glAccum(op, v)                         GLAccum(mini_CurrentContext, op, v)
+#define glClearAccum(r, g, b, a)               GLClearAccum(mini_CurrentContext, r, g, b, a)
+#define glDrawRangeElements(m, s, e, c, t, i)  GLDrawRangeElements(mini_CurrentContext, m, s, e, c, t, i)
+#define glDrawRangeElementsEXT(m, s, e, c, t, i) GLDrawRangeElements(mini_CurrentContext, m, s, e, c, t, i)
+#define glColorSubTable(t, s, c, f, ty, d)     GLColorSubTable(mini_CurrentContext, t, s, c, f, ty, d)
+#define glColorSubTableEXT(t, s, c, f, ty, d)  GLColorSubTable(mini_CurrentContext, t, s, c, f, ty, d)
+#define glGetColorTable(t, f, ty, d)           GLGetColorTable(mini_CurrentContext, t, f, ty, d)
+#define glGetColorTableEXT(t, f, ty, d)        GLGetColorTable(mini_CurrentContext, t, f, ty, d)
+#define glGetColorTableParameteriv(t, p, v)    GLGetColorTableParameteriv(mini_CurrentContext, t, p, v)
+#define glGetColorTableParameterivEXT(t, p, v) GLGetColorTableParameteriv(mini_CurrentContext, t, p, v)
+#define glGetColorTableParameterfv(t, p, v)    GLGetColorTableParameterfv(mini_CurrentContext, t, p, v)
+#define glGetColorTableParameterfvEXT(t, p, v) GLGetColorTableParameterfv(mini_CurrentContext, t, p, v)
 
 #endif /* USE_MGLAPI not defined -- a library client gets its gl*, glu* and
         * mgl* macros from <libraries/minigl_dispatch.h> instead, the same way

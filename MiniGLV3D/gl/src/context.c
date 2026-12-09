@@ -2157,6 +2157,76 @@ void GLClearDepth(GLcontext context, GLclampd depth)
 }
 
 /*
+ * STENCIL AND ACCUMULATION. There is no stencil buffer and no accumulation
+ * buffer (MGL_STENCIL_BITS, GL_ACCUM_*_BITS 0), so these record GL's state
+ * for glGet and change no fragment: with no stencil buffer the test passes
+ * (GL 1.1 4.1.4), and glClear ignores both buffers' bits.
+ */
+static int mgl_StencilOpValid(GLenum op)
+{
+	return op == GL_KEEP || op == GL_ZERO || op == GL_REPLACE ||
+	       op == GL_INCR || op == GL_DECR || op == GL_INVERT;
+}
+
+void GLStencilFunc(GLcontext context, GLenum func, GLint ref, GLuint mask)
+{
+	if (func < GL_NEVER || func > GL_ALWAYS) { GLFlagError(context, 1, GL_INVALID_ENUM); return; }
+	if (ref < 0) ref = 0;
+	if (ref > (1 << MGL_STENCIL_BITS) - 1) ref = (1 << MGL_STENCIL_BITS) - 1;
+	context->StencilFunc      = func;
+	context->StencilRef       = ref;
+	context->StencilValueMask = mask;
+}
+
+void GLStencilOp(GLcontext context, GLenum fail, GLenum zfail, GLenum zpass)
+{
+	if (!mgl_StencilOpValid(fail) || !mgl_StencilOpValid(zfail) || !mgl_StencilOpValid(zpass))
+	{
+		GLFlagError(context, 1, GL_INVALID_ENUM);
+		return;
+	}
+	context->StencilFail  = fail;
+	context->StencilZFail = zfail;
+	context->StencilZPass = zpass;
+}
+
+void GLStencilMask(GLcontext context, GLuint mask)
+{
+	context->StencilWriteMask = mask;
+}
+
+void GLClearStencil(GLcontext context, GLint s)
+{
+	context->ClearStencil = s;
+}
+
+/* A valid operation still fails: GL 1.1 4.2.4 makes glAccum GL_INVALID_OPERATION
+ * when there is no accumulation buffer. */
+void GLAccum(GLcontext context, GLenum op, GLfloat value)
+{
+	(void)value;
+	if (op != GL_ACCUM && op != GL_LOAD && op != GL_RETURN && op != GL_MULT && op != GL_ADD)
+	{
+		GLFlagError(context, 1, GL_INVALID_ENUM);
+		return;
+	}
+	GLFlagError(context, 1, GL_INVALID_OPERATION);
+}
+
+static GLfloat mgl_ClampAccum(GLfloat v)
+{
+	return (v < -1.0f) ? -1.0f : (v > 1.0f) ? 1.0f : v;
+}
+
+void GLClearAccum(GLcontext context, GLfloat red, GLfloat green, GLfloat blue, GLfloat alpha)
+{
+	context->ClearAccum[0] = mgl_ClampAccum(red);
+	context->ClearAccum[1] = mgl_ClampAccum(green);
+	context->ClearAccum[2] = mgl_ClampAccum(blue);
+	context->ClearAccum[3] = mgl_ClampAccum(alpha);
+}
+
+/*
  * Frame accumulation. V3D bins across a whole frame and then renders once;
  * there is no per-call immediate-mode rasterization the way Warp3D had, so
  * a frame is built in two pieces:
@@ -5079,6 +5149,19 @@ GLboolean MGLInitContext(GLcontext context)
 
 	context->ClearDepth         = 1.0;
 
+	/* GL's initial stencil and accumulation state (glGet answers it). */
+	context->StencilTest_State  = GL_FALSE;
+	context->StencilFunc        = GL_ALWAYS;
+	context->StencilRef         = 0;
+	context->StencilValueMask   = ~(GLuint)0;
+	context->StencilFail        = GL_KEEP;
+	context->StencilZFail       = GL_KEEP;
+	context->StencilZPass       = GL_KEEP;
+	context->StencilWriteMask   = ~(GLuint)0;
+	context->ClearStencil       = 0;
+	context->ClearAccum[0] = context->ClearAccum[1] = 0.0f;
+	context->ClearAccum[2] = context->ClearAccum[3] = 0.0f;
+
 #ifdef AUTOMATIC_LOCKING_ENABLE
 	context->LockMode = MGL_LOCK_MANUAL;
 #endif
@@ -5852,7 +5935,6 @@ void MGLSetState(GLcontext context, const GLenum cap, const GLboolean flag)
 		 * glGetError -- GLBench's T&L set-up disables GL_TEXTURE_GEN_R, and
 		 * every T&L check then counted as not offered. Enabling one stays
 		 * GL_INVALID_ENUM: it cannot be honoured. */
-		case GL_STENCIL_TEST:
 		case GL_LINE_STIPPLE:
 		case GL_POLYGON_SMOOTH: case GL_POLYGON_STIPPLE:
 		case GL_COLOR_LOGIC_OP: case GL_INDEX_LOGIC_OP:
@@ -5870,6 +5952,12 @@ void MGLSetState(GLcontext context, const GLenum cap, const GLboolean flag)
 		case GL_MAP2_VERTEX_3: case GL_MAP2_VERTEX_4:
 			if (flag)
 				GLFlagError(context, 1, GL_INVALID_ENUM);
+			break;
+
+		/* Honoured as GL defines it for a framebuffer with no stencil buffer:
+		 * the test passes, so enabling it changes no fragment. */
+		case GL_STENCIL_TEST:
+			context->StencilTest_State = ED;
 			break;
 
 		case GL_VERTEX_BLEND_ARB:

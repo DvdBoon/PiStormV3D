@@ -1181,3 +1181,16 @@ void GLUnlockArrays(GLcontext context)
 	context->ArrayPointer.locksize  = 0;
 	g_mglv3d_lock_epoch++;
 }
+
+/* GL 1.2: start and end only promise the range the indices lie in, so the
+ * draw is glDrawElements' own. A negative count or end below start is
+ * GL_INVALID_VALUE, and nothing is drawn. */
+void GLDrawRangeElements(GLcontext context, GLenum mode, GLuint start, GLuint end, GLsizei count, GLenum type, const GLvoid *indices)
+{
+	if (count < 0 || end < start)
+	{
+		GLFlagError(context, 1, GL_INVALID_VALUE);
+		return;
+	}
+	GLDrawElements(context, mode, count, type, indices);
+}

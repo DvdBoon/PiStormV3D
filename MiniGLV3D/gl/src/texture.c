@@ -3535,6 +3535,61 @@ static GLubyte tex_PaletteComponent(const GLvoid *data, GLenum type, int n)
 	return 0;
 }
 
+/* Converts `count` source entries into the stored layout at `where`, for
+ * glColorTable and glColorSubTable -- the layout and the GL_RGBA order are
+ * described at GLColorTable below. */
+static void tex_PaletteStore(GLubyte *where, int count, const GLvoid *data, GLenum format,
+                             GLenum type, GLenum base)
+{
+	int i, ncomp = tex_PaletteSourceComponents(format);
+
+	for (i = 0; i < count; i++)
+	{
+		int k = i * ncomp;
+		GLubyte r = 0, g = 0, b = 0, a = 255;
+
+		switch (format)
+		{
+			case GL_RED:   r = tex_PaletteComponent(data, type, k); break;
+			case GL_GREEN: g = tex_PaletteComponent(data, type, k); break;
+			case GL_BLUE:  b = tex_PaletteComponent(data, type, k); break;
+			case GL_ALPHA: a = tex_PaletteComponent(data, type, k); break;
+			case GL_LUMINANCE:
+				r = g = b = tex_PaletteComponent(data, type, k);
+				break;
+			case GL_LUMINANCE_ALPHA:
+				r = g = b = tex_PaletteComponent(data, type, k);
+				a = tex_PaletteComponent(data, type, k + 1);
+				break;
+			case GL_RGB:
+				r = tex_PaletteComponent(data, type, k);
+				g = tex_PaletteComponent(data, type, k + 1);
+				b = tex_PaletteComponent(data, type, k + 2);
+				break;
+			case GL_RGBA:   /* A,R,G,B -- see the deviation note at GLColorTable */
+				a = tex_PaletteComponent(data, type, k);
+				r = tex_PaletteComponent(data, type, k + 1);
+				g = tex_PaletteComponent(data, type, k + 2);
+				b = tex_PaletteComponent(data, type, k + 3);
+				break;
+		}
+
+		switch (base)
+		{
+			case GL_ALPHA:           r = g = b = 255;    break;
+			case GL_LUMINANCE:       g = b = r; a = 255; break;
+			case GL_LUMINANCE_ALPHA: g = b = r;          break;
+			case GL_INTENSITY:       g = b = a = r;      break;
+			case GL_RGB:             a = 255;            break;
+		}
+
+		*where++ = r;
+		*where++ = g;
+		*where++ = b;
+		*where++ = a;
+	}
+}
+
 /* Builds context->PaletteData, the palette GL_COLOR_INDEX uploads expand
  * through (see tex_BuildPaletteLUT).
  *
@@ -3567,7 +3622,7 @@ void GLColorTable(GLcontext context, GLenum target, GLenum internalformat, GLint
 {
 	GLubyte *where;
 	GLenum base;
-	int ncomp, i;
+	int ncomp;
 
 	/* The width, target and storage checks return explicitly, because a bare
 	 * GLFlagError compiles to nothing under GL_NOERRORCHECK and would let a
@@ -3605,53 +3660,159 @@ void GLColorTable(GLcontext context, GLenum target, GLenum internalformat, GLint
 	where = (GLubyte *)context->PaletteData;
 	if (where == NULL) { GLFlagError(context, 1, GL_INVALID_OPERATION); return; }
 
-	for (i = 0; i < width; i++)
+	tex_PaletteStore(where, width, data, format, type, base);
+	context->PaletteFormat = base;
+	context->PaletteSize   = width;
+}
+
+/* The colour-table targets the getters and glColorSubTable take: the same
+ * three as glColorTable, all naming the one context palette. */
+static int tex_PaletteTarget(GLenum target)
+{
+	return target == GL_COLOR_TABLE || target == GL_SHARED_TEXTURE_PALETTE_EXT ||
+	       target == GL_TEXTURE_2D;
+}
+
+/* Replaces entries start .. start+count-1, converted as glColorTable converts
+ * them, to the table's own base format. Like glColorTable it reaches only
+ * textures uploaded afterwards (the indices are expanded at upload). */
+void GLColorSubTable(GLcontext context, GLenum target, GLsizei start, GLsizei count, GLenum format, GLenum type, const GLvoid *data)
+{
+	if (!tex_PaletteTarget(target) || tex_PaletteSourceComponents(format) == 0 ||
+	    !tex_PaletteTypeAccepted(type))
 	{
+		GLFlagError(context, 1, GL_INVALID_ENUM);
+		return;
+	}
+	if (start < 0 || count < 0 || start + count > context->PaletteSize)
+	{
+		GLFlagError(context, 1, GL_INVALID_VALUE);
+		return;
+	}
+	if (context->PaletteData == NULL) { GLFlagError(context, 1, GL_INVALID_OPERATION); return; }
+
+	tex_PaletteStore((GLubyte *)context->PaletteData + 4 * start, count, data, format, type,
+	                 context->PaletteFormat);
+}
+
+/* One component, 0..255, written as `type` at element n, by GL's conversions:
+ * unsigned c * (2^b - 1) / 255, signed rounded from ((2^b - 1) f - 1) / 2. */
+static void tex_PalettePut(GLvoid *dst, GLenum type, int n, GLubyte c)
+{
+	switch (type)
+	{
+		case GL_UNSIGNED_BYTE:  ((GLubyte *)dst)[n]  = c;                                      break;
+		case GL_BYTE:           ((GLubyte *)dst)[n]  = (GLubyte)(c >> 1);                      break;
+		case GL_UNSIGNED_SHORT: ((GLushort *)dst)[n] = (GLushort)(c * 257u);                   break;
+		case GL_SHORT:          ((GLshort *)dst)[n]  = (GLshort)((c * 257u) >> 1);             break;
+		case GL_UNSIGNED_INT:   ((GLuint *)dst)[n]   = c * 16843009u;                          break;
+		case GL_INT:            ((GLint *)dst)[n]    = (GLint)((c * 16843009u) >> 1);          break;
+		case GL_FLOAT:          ((GLfloat *)dst)[n]  = (GLfloat)c / 255.0f;                    break;
+	}
+}
+
+/* Reads the table back in `format`/`type`. Each entry is taken as GL's RGBA
+ * for its base format, as glGetTexImage takes a texel: luminance and
+ * intensity (L,0,0,1), luminance-alpha (L,0,0,A), alpha (0,0,0,A). A
+ * GL_RGBA destination is written A,R,G,B, the order glColorTable reads. */
+void GLGetColorTable(GLcontext context, GLenum target, GLenum format, GLenum type, GLvoid *table)
+{
+	const GLubyte *e = (const GLubyte *)context->PaletteData;
+	int ncomp = tex_PaletteSourceComponents(format);
+	int i;
+
+	if (!tex_PaletteTarget(target) || ncomp == 0 || !tex_PaletteTypeAccepted(type))
+	{
+		GLFlagError(context, 1, GL_INVALID_ENUM);
+		return;
+	}
+	if (e == NULL || table == NULL)
+		return;
+
+	for (i = 0; i < context->PaletteSize; i++, e += 4)
+	{
+		GLubyte r = e[0], g = e[1], b = e[2], a = e[3];
 		int k = i * ncomp;
-		GLubyte r = 0, g = 0, b = 0, a = 255;
+
+		switch (context->PaletteFormat)
+		{
+			case GL_ALPHA:           r = g = b = 0;      break;
+			case GL_LUMINANCE:
+			case GL_INTENSITY:       g = b = 0; a = 255; break;
+			case GL_LUMINANCE_ALPHA: g = b = 0;          break;
+		}
 
 		switch (format)
 		{
-			case GL_RED:   r = tex_PaletteComponent(data, type, k); break;
-			case GL_GREEN: g = tex_PaletteComponent(data, type, k); break;
-			case GL_BLUE:  b = tex_PaletteComponent(data, type, k); break;
-			case GL_ALPHA: a = tex_PaletteComponent(data, type, k); break;
-			case GL_LUMINANCE:
-				r = g = b = tex_PaletteComponent(data, type, k);
-				break;
+			case GL_RED:   case GL_LUMINANCE: tex_PalettePut(table, type, k, r); break;
+			case GL_GREEN: tex_PalettePut(table, type, k, g); break;
+			case GL_BLUE:  tex_PalettePut(table, type, k, b); break;
+			case GL_ALPHA: tex_PalettePut(table, type, k, a); break;
 			case GL_LUMINANCE_ALPHA:
-				r = g = b = tex_PaletteComponent(data, type, k);
-				a = tex_PaletteComponent(data, type, k + 1);
+				tex_PalettePut(table, type, k, r);
+				tex_PalettePut(table, type, k + 1, a);
 				break;
 			case GL_RGB:
-				r = tex_PaletteComponent(data, type, k);
-				g = tex_PaletteComponent(data, type, k + 1);
-				b = tex_PaletteComponent(data, type, k + 2);
+				tex_PalettePut(table, type, k, r);
+				tex_PalettePut(table, type, k + 1, g);
+				tex_PalettePut(table, type, k + 2, b);
 				break;
-			case GL_RGBA:   /* A,R,G,B -- see the deviation note above */
-				a = tex_PaletteComponent(data, type, k);
-				r = tex_PaletteComponent(data, type, k + 1);
-				g = tex_PaletteComponent(data, type, k + 2);
-				b = tex_PaletteComponent(data, type, k + 3);
+			case GL_RGBA:
+				tex_PalettePut(table, type, k, a);
+				tex_PalettePut(table, type, k + 1, r);
+				tex_PalettePut(table, type, k + 2, g);
+				tex_PalettePut(table, type, k + 3, b);
 				break;
 		}
+	}
+}
 
+/* GL_COLOR_TABLE_FORMAT, _WIDTH and the per-component sizes (8 bits each
+ * component the base format has). With no table yet: GL_RGBA, 0 wide. */
+static int tex_ColorTableParameter(GLcontext context, GLenum target, GLenum pname, GLint *params)
+{
+	GLenum base = context->PaletteSize ? (GLenum)context->PaletteFormat : GL_RGBA;
+	int rgb = 0, alpha = 0, lum = 0, inten = 0;
+
+	if (!tex_PaletteTarget(target)) { GLFlagError(context, 1, GL_INVALID_ENUM); return 0; }
+
+	if (context->PaletteSize)
 		switch (base)
 		{
-			case GL_ALPHA:           r = g = b = 255;    break;
-			case GL_LUMINANCE:       g = b = r; a = 255; break;
-			case GL_LUMINANCE_ALPHA: g = b = r;          break;
-			case GL_INTENSITY:       g = b = a = r;      break;
-			case GL_RGB:             a = 255;            break;
+			case GL_ALPHA:           alpha = 8;          break;
+			case GL_LUMINANCE:       lum = 8;            break;
+			case GL_LUMINANCE_ALPHA: lum = 8; alpha = 8; break;
+			case GL_INTENSITY:       inten = 8;          break;
+			case GL_RGB:             rgb = 8;            break;
+			default:                 rgb = 8; alpha = 8; break;
 		}
 
-		*where++ = r;
-		*where++ = g;
-		*where++ = b;
-		*where++ = a;
+	switch (pname)
+	{
+		case GL_COLOR_TABLE_FORMAT:         *params = (GLint)base;              return 1;
+		case GL_COLOR_TABLE_WIDTH:          *params = context->PaletteSize;     return 1;
+		case GL_COLOR_TABLE_RED_SIZE:
+		case GL_COLOR_TABLE_GREEN_SIZE:
+		case GL_COLOR_TABLE_BLUE_SIZE:      *params = rgb;                      return 1;
+		case GL_COLOR_TABLE_ALPHA_SIZE:     *params = alpha;                    return 1;
+		case GL_COLOR_TABLE_LUMINANCE_SIZE: *params = lum;                      return 1;
+		case GL_COLOR_TABLE_INTENSITY_SIZE: *params = inten;                    return 1;
 	}
-	context->PaletteFormat = base;
-	context->PaletteSize   = width;
+	GLFlagError(context, 1, GL_INVALID_ENUM);
+	return 0;
+}
+
+void GLGetColorTableParameteriv(GLcontext context, GLenum target, GLenum pname, GLint *params)
+{
+	(void)tex_ColorTableParameter(context, target, pname, params);
+}
+
+void GLGetColorTableParameterfv(GLcontext context, GLenum target, GLenum pname, GLfloat *params)
+{
+	GLint v;
+
+	if (tex_ColorTableParameter(context, target, pname, &v))
+		*params = (GLfloat)v;
 }
 
 /*

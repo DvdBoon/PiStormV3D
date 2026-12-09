@@ -836,6 +836,33 @@ static int mgl_QueryState(GLcontext context, GLenum pname, GLfloat *v)
 			return 1;
 		case GL_NORMAL_ARRAY_TYPE:      v[0] = (GLfloat)context->NormalArrayType;   return 1;
 		case GL_NORMAL_ARRAY_STRIDE:    v[0] = (GLfloat)context->NormalArrayStride; return 1;
+
+		/* ---- stencil and accumulation: state only, no buffer behind it.
+		 * The two masks are 32-bit, so glGetIntegerv answers them (and the
+		 * other integers here) through mgl_QueryStateInt instead. ---- */
+		case GL_STENCIL_TEST:            v[0] = (GLfloat)context->StencilTest_State; return 1;
+		case GL_STENCIL_BITS:            v[0] = (GLfloat)MGL_STENCIL_BITS;          return 1;
+		case GL_STENCIL_FUNC:            v[0] = (GLfloat)context->StencilFunc;      return 1;
+		case GL_STENCIL_REF:             v[0] = (GLfloat)context->StencilRef;       return 1;
+		case GL_STENCIL_VALUE_MASK:      v[0] = (GLfloat)(GLint)context->StencilValueMask; return 1;
+		case GL_STENCIL_WRITEMASK:       v[0] = (GLfloat)(GLint)context->StencilWriteMask; return 1;
+		case GL_STENCIL_FAIL:            v[0] = (GLfloat)context->StencilFail;      return 1;
+		case GL_STENCIL_PASS_DEPTH_FAIL: v[0] = (GLfloat)context->StencilZFail;     return 1;
+		case GL_STENCIL_PASS_DEPTH_PASS: v[0] = (GLfloat)context->StencilZPass;     return 1;
+		case GL_STENCIL_CLEAR_VALUE:     v[0] = (GLfloat)context->ClearStencil;     return 1;
+		case GL_ACCUM_RED_BITS:   case GL_ACCUM_GREEN_BITS:
+		case GL_ACCUM_BLUE_BITS:  case GL_ACCUM_ALPHA_BITS:
+			v[0] = 0.0f;
+			return 1;
+		case GL_ACCUM_CLEAR_VALUE:
+			for (i = 0; i < 4; i++) v[i] = context->ClearAccum[i];
+			return 4;
+		/* glDrawElements and glDrawRangeElements draw in chunks of the vertex
+		 * buffer's size (vertexelements.c), so that is the size to stay under. */
+		case GL_MAX_ELEMENTS_VERTICES:
+		case GL_MAX_ELEMENTS_INDICES:
+			v[0] = (GLfloat)context->VertexBufferSize;
+			return 1;
 	}
 
 	/* Vertex blending and matrix palettes (palette.c), 0 for any other name. */
@@ -887,12 +914,30 @@ static GLint mgl_FloatToInt(GLfloat f)
 	return i;
 }
 
+/* The integer stencil state, read exactly: a 32-bit mask does not survive the
+ * float table. Returns 0 for any other name. */
+static int mgl_QueryStateInt(GLcontext context, GLenum pname, GLint *params)
+{
+	switch (pname)
+	{
+		case GL_STENCIL_REF:         *params = context->StencilRef;                return 1;
+		case GL_STENCIL_VALUE_MASK:  *params = (GLint)context->StencilValueMask;   return 1;
+		case GL_STENCIL_WRITEMASK:   *params = (GLint)context->StencilWriteMask;   return 1;
+		case GL_STENCIL_CLEAR_VALUE: *params = context->ClearStencil;              return 1;
+	}
+	return 0;
+}
+
 void  GLGetIntegerv(GLcontext context, GLenum pname, GLint *params)
 {
 	GLfloat v[MGL_QUERY_MAX];
-	int n = mgl_QueryState(context, pname, v);
+	int n;
 	int i;
 
+	if (mgl_QueryStateInt(context, pname, params))
+		return;
+
+	n = mgl_QueryState(context, pname, v);
 	if (n == 0)
 	{
 		*params = 0;
@@ -932,9 +977,9 @@ const GLubyte * GLGetString(GLcontext context, GLenum name)
 			 * gets a per-texture RESULT, because the indices are expanded
 			 * through whichever palette is current at upload. What is missing
 			 * is a palette changed after a texture is resident -- the index
-			 * image is not retained, so nothing re-expands -- and
-			 * glColorSubTableEXT / glGetColorTableEXT / GL_TEXTURE_INDEX_SIZE_EXT,
-			 * which do not exist here. Both names are listed because Quake2
+			 * image is not retained, so nothing re-expands, glColorSubTableEXT
+			 * included -- and GL_TEXTURE_INDEX_SIZE_EXT, which does not exist
+			 * here. Both names are listed because Quake2
 			 * wants both before it will use the shared path.
 			 *
 			 * NOTE the MGL_ prefixes on two entries are deliberate and must
@@ -1179,6 +1224,8 @@ GLboolean GLIsEnabled(GLcontext context, GLenum cap)
 			break;
 		/* glGet of it is the current palette matrix. */
 		case GL_MATRIX_PALETTE_ARB:     return context->MatrixPalette_State;
+		/* Stored; with no stencil buffer the test passes (context.c). */
+		case GL_STENCIL_TEST:           return context->StencilTest_State;
 
 		/* MiniGL's own capabilities, tracked by the same switch. */
 		case MGL_Z_OFFSET:              return (GLboolean)context->ZOffset_State;
@@ -1197,8 +1244,7 @@ GLboolean GLIsEnabled(GLcontext context, GLenum cap)
 		 * client that asserts on glGetError.
 		 *
 		 * NAMED, from <mgl/gl.h>, so a client can pass one by name too. The
-		 * values are the ones two real GL headers agree on, all 33 of them. */
-		case GL_STENCIL_TEST:
+		 * values are the ones two real GL headers agree on, all 32 of them. */
 		case GL_LINE_STIPPLE:
 		case GL_POLYGON_SMOOTH: case GL_POLYGON_STIPPLE:
 		case GL_COLOR_LOGIC_OP: case GL_INDEX_LOGIC_OP:
