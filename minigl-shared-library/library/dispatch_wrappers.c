@@ -1828,6 +1828,139 @@ static void W_GLMatrixIndexPointerARB(GLcontext context, GLint size, GLenum type
     Sh_Leave();
 }
 
+static void W_GLStencilFunc(GLcontext context, GLenum func, GLint ref, GLuint mask)
+{
+    if (Sh_Enter(context))
+        MiniGLDispatchTable.GLStencilFunc(context, func, ref, mask);
+    Sh_Leave();
+}
+
+static void W_GLStencilOp(GLcontext context, GLenum fail, GLenum zfail, GLenum zpass)
+{
+    if (Sh_Enter(context))
+        MiniGLDispatchTable.GLStencilOp(context, fail, zfail, zpass);
+    Sh_Leave();
+}
+
+static void W_GLStencilMask(GLcontext context, GLuint mask)
+{
+    if (Sh_Enter(context))
+        MiniGLDispatchTable.GLStencilMask(context, mask);
+    Sh_Leave();
+}
+
+static void W_GLClearStencil(GLcontext context, GLint s)
+{
+    if (Sh_Enter(context))
+        MiniGLDispatchTable.GLClearStencil(context, s);
+    Sh_Leave();
+}
+
+static void W_GLAccum(GLcontext context, GLenum op, GLfloat value)
+{
+    if (Sh_Enter(context))
+        MiniGLDispatchTable.GLAccum(context, op, value);
+    Sh_Leave();
+}
+
+static void W_GLClearAccum(GLcontext context, GLfloat red, GLfloat green, GLfloat blue, GLfloat alpha)
+{
+    if (Sh_Enter(context))
+        MiniGLDispatchTable.GLClearAccum(context, red, green, blue, alpha);
+    Sh_Leave();
+}
+
+static void W_GLDrawRangeElements(GLcontext context, GLenum mode, GLuint start, GLuint end, GLsizei count, GLenum type, const GLvoid *indices)
+{
+    if (Sh_Enter(context))
+        MiniGLDispatchTable.GLDrawRangeElements(context, mode, start, end, count, type, indices);
+    Sh_Leave();
+}
+
+static void W_GLColorSubTable(GLcontext context, GLenum target, GLsizei start, GLsizei count, GLenum format, GLenum type, const GLvoid *data)
+{
+    if (Sh_Enter(context))
+        MiniGLDispatchTable.GLColorSubTable(context, target, start, count, format, type, data);
+    Sh_Leave();
+}
+
+static void W_GLGetColorTable(GLcontext context, GLenum target, GLenum format, GLenum type, GLvoid *table)
+{
+    if (Sh_Enter(context))
+        MiniGLDispatchTable.GLGetColorTable(context, target, format, type, table);
+    Sh_Leave();
+}
+
+static void W_GLGetColorTableParameteriv(GLcontext context, GLenum target, GLenum pname, GLint *params)
+{
+    if (Sh_Enter(context))
+        MiniGLDispatchTable.GLGetColorTableParameteriv(context, target, pname, params);
+    Sh_Leave();
+}
+
+static void W_GLGetColorTableParameterfv(GLcontext context, GLenum target, GLenum pname, GLfloat *params)
+{
+    if (Sh_Enter(context))
+        MiniGLDispatchTable.GLGetColorTableParameterfv(context, target, pname, params);
+    Sh_Leave();
+}
+
+static void W_GLRasterPos4f(GLcontext context, GLfloat x, GLfloat y, GLfloat z, GLfloat w)
+{
+    if (Sh_Enter(context))
+        MiniGLDispatchTable.GLRasterPos4f(context, x, y, z, w);
+    Sh_Leave();
+}
+
+static void W_GLDrawPixels(GLcontext context, GLsizei width, GLsizei height, GLenum format, GLenum type, const GLvoid *pixels)
+{
+    if (Sh_Enter(context))
+        MiniGLDispatchTable.GLDrawPixels(context, width, height, format, type, pixels);
+    Sh_Leave();
+}
+
+static void W_GLBitmap(GLcontext context, GLsizei width, GLsizei height, GLfloat xorig, GLfloat yorig, GLfloat xmove, GLfloat ymove, const GLubyte *bitmap)
+{
+    if (Sh_Enter(context))
+        MiniGLDispatchTable.GLBitmap(context, width, height, xorig, yorig, xmove, ymove, bitmap);
+    Sh_Leave();
+}
+
+static void W_GLPixelZoom(GLcontext context, GLfloat xfactor, GLfloat yfactor)
+{
+    if (Sh_Enter(context))
+        MiniGLDispatchTable.GLPixelZoom(context, xfactor, yfactor);
+    Sh_Leave();
+}
+
+static void W_GLCompressedTexImage2D(GLcontext context, GLenum target, GLint level, GLenum internalformat, GLsizei width, GLsizei height, GLint border, GLsizei imageSize, const GLvoid *data)
+{
+    if (Sh_Enter(context))
+        MiniGLDispatchTable.GLCompressedTexImage2D(context, target, level, internalformat, width, height, border, imageSize, data);
+    Sh_Leave();
+}
+
+static void W_GLCompressedTexSubImage2D(GLcontext context, GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width, GLsizei height, GLenum format, GLsizei imageSize, const GLvoid *data)
+{
+    if (Sh_Enter(context))
+        MiniGLDispatchTable.GLCompressedTexSubImage2D(context, target, level, xoffset, yoffset, width, height, format, imageSize, data);
+    Sh_Leave();
+}
+
+static void W_GLTexImage3D(GLcontext context, GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height, GLsizei depth, GLint border, GLenum format, GLenum type, const GLvoid *pixels)
+{
+    if (Sh_Enter(context))
+        MiniGLDispatchTable.GLTexImage3D(context, target, level, internalformat, width, height, depth, border, format, type, pixels);
+    Sh_Leave();
+}
+
+static void W_GLTexSubImage3D(GLcontext context, GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width, GLsizei height, GLsizei depth, GLenum format, GLenum type, const GLvoid *pixels)
+{
+    if (Sh_Enter(context))
+        MiniGLDispatchTable.GLTexSubImage3D(context, target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, pixels);
+    Sh_Leave();
+}
+
 void Sh_FillWrapped(MGLDispatchTable *t)
 {
     t->GLActiveTextureARB = W_GLActiveTextureARB;
@@ -2081,4 +2214,23 @@ void Sh_FillWrapped(MGLDispatchTable *t)
     t->GLMatrixIndexusvARB = W_GLMatrixIndexusvARB;
     t->GLMatrixIndexuivARB = W_GLMatrixIndexuivARB;
     t->GLMatrixIndexPointerARB = W_GLMatrixIndexPointerARB;
+    t->GLStencilFunc = W_GLStencilFunc;
+    t->GLStencilOp = W_GLStencilOp;
+    t->GLStencilMask = W_GLStencilMask;
+    t->GLClearStencil = W_GLClearStencil;
+    t->GLAccum = W_GLAccum;
+    t->GLClearAccum = W_GLClearAccum;
+    t->GLDrawRangeElements = W_GLDrawRangeElements;
+    t->GLColorSubTable = W_GLColorSubTable;
+    t->GLGetColorTable = W_GLGetColorTable;
+    t->GLGetColorTableParameteriv = W_GLGetColorTableParameteriv;
+    t->GLGetColorTableParameterfv = W_GLGetColorTableParameterfv;
+    t->GLRasterPos4f = W_GLRasterPos4f;
+    t->GLDrawPixels = W_GLDrawPixels;
+    t->GLBitmap = W_GLBitmap;
+    t->GLPixelZoom = W_GLPixelZoom;
+    t->GLCompressedTexImage2D = W_GLCompressedTexImage2D;
+    t->GLCompressedTexSubImage2D = W_GLCompressedTexSubImage2D;
+    t->GLTexImage3D = W_GLTexImage3D;
+    t->GLTexSubImage3D = W_GLTexSubImage3D;
 }

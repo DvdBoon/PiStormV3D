@@ -530,6 +530,119 @@ static void Stub_GLGenerateMipmap(GLcontext context, GLenum target)
     stub_call("GLGenerateMipmap");
 }
 
+static void Stub_GLStencilFunc(GLcontext context, GLenum func, GLint ref, GLuint mask)
+{
+    (void)context; (void)func; (void)ref; (void)mask;
+    stub_call("GLStencilFunc");
+}
+
+static void Stub_GLStencilOp(GLcontext context, GLenum fail, GLenum zfail, GLenum zpass)
+{
+    (void)context; (void)fail; (void)zfail; (void)zpass;
+    stub_call("GLStencilOp");
+}
+
+static void Stub_GLStencilMask(GLcontext context, GLuint mask)
+{
+    (void)context; (void)mask;
+    stub_call("GLStencilMask");
+}
+
+static void Stub_GLClearStencil(GLcontext context, GLint s)
+{
+    (void)context; (void)s;
+    stub_call("GLClearStencil");
+}
+
+static void Stub_GLAccum(GLcontext context, GLenum op, GLfloat value)
+{
+    (void)context; (void)op; (void)value;
+    stub_call("GLAccum");
+}
+
+static void Stub_GLClearAccum(GLcontext context, GLfloat red, GLfloat green, GLfloat blue, GLfloat alpha)
+{
+    (void)context; (void)red; (void)green; (void)blue; (void)alpha;
+    stub_call("GLClearAccum");
+}
+
+static void Stub_GLDrawRangeElements(GLcontext context, GLenum mode, GLuint start, GLuint end, GLsizei count, GLenum type, const GLvoid *indices)
+{
+    (void)context; (void)mode; (void)start; (void)end; (void)count; (void)type; (void)indices;
+    stub_call("GLDrawRangeElements");
+}
+
+static void Stub_GLColorSubTable(GLcontext context, GLenum target, GLsizei start, GLsizei count, GLenum format, GLenum type, const GLvoid *data)
+{
+    (void)context; (void)target; (void)start; (void)count; (void)format; (void)type; (void)data;
+    stub_call("GLColorSubTable");
+}
+
+static void Stub_GLGetColorTable(GLcontext context, GLenum target, GLenum format, GLenum type, GLvoid *table)
+{
+    (void)context; (void)target; (void)format; (void)type; (void)table;
+    stub_call("GLGetColorTable");
+}
+
+static void Stub_GLGetColorTableParameteriv(GLcontext context, GLenum target, GLenum pname, GLint *params)
+{
+    (void)context; (void)target; (void)pname; (void)params;
+    stub_call("GLGetColorTableParameteriv");
+}
+
+static void Stub_GLGetColorTableParameterfv(GLcontext context, GLenum target, GLenum pname, GLfloat *params)
+{
+    (void)context; (void)target; (void)pname; (void)params;
+    stub_call("GLGetColorTableParameterfv");
+}
+
+static void Stub_GLRasterPos4f(GLcontext context, GLfloat x, GLfloat y, GLfloat z, GLfloat w)
+{
+    (void)context; (void)x; (void)y; (void)z; (void)w;
+    stub_call("GLRasterPos4f");
+}
+
+static void Stub_GLDrawPixels(GLcontext context, GLsizei width, GLsizei height, GLenum format, GLenum type, const GLvoid *pixels)
+{
+    (void)context; (void)width; (void)height; (void)format; (void)type; (void)pixels;
+    stub_call("GLDrawPixels");
+}
+
+static void Stub_GLBitmap(GLcontext context, GLsizei width, GLsizei height, GLfloat xorig, GLfloat yorig, GLfloat xmove, GLfloat ymove, const GLubyte *bitmap)
+{
+    (void)context; (void)width; (void)height; (void)xorig; (void)yorig; (void)xmove; (void)ymove; (void)bitmap;
+    stub_call("GLBitmap");
+}
+
+static void Stub_GLPixelZoom(GLcontext context, GLfloat xfactor, GLfloat yfactor)
+{
+    (void)context; (void)xfactor; (void)yfactor;
+    stub_call("GLPixelZoom");
+}
+
+static void Stub_GLCompressedTexImage2D(GLcontext context, GLenum target, GLint level, GLenum internalformat, GLsizei width, GLsizei height, GLint border, GLsizei imageSize, const GLvoid *data)
+{
+    (void)context; (void)target; (void)level; (void)internalformat; (void)width; (void)height; (void)border; (void)imageSize; (void)data;
+    stub_call("GLCompressedTexImage2D");
+}
+
+static void Stub_GLCompressedTexSubImage2D(GLcontext context, GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width, GLsizei height, GLenum format, GLsizei imageSize, const GLvoid *data)
+{
+    (void)context; (void)target; (void)level; (void)xoffset; (void)yoffset; (void)width; (void)height; (void)format; (void)imageSize; (void)data;
+    stub_call("GLCompressedTexSubImage2D");
+}
+
+static void Stub_GLTexImage3D(GLcontext context, GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height, GLsizei depth, GLint border, GLenum format, GLenum type, const GLvoid *pixels)
+{
+    (void)context; (void)target; (void)level; (void)internalformat; (void)width; (void)height; (void)depth; (void)border; (void)format; (void)type; (void)pixels;
+    stub_call("GLTexImage3D");
+}
+
+static void Stub_GLTexSubImage3D(GLcontext context, GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width, GLsizei height, GLsizei depth, GLenum format, GLenum type, const GLvoid *pixels)
+{
+    (void)context; (void)target; (void)level; (void)xoffset; (void)yoffset; (void)zoffset; (void)width; (void)height; (void)depth; (void)format; (void)type; (void)pixels;
+    stub_call("GLTexSubImage3D");
+}
 const MGLDispatchTable MiniGLDispatchTable = {
     MINIGL_DISPATCH_ABI_VERSION,
     (ULONG)sizeof(MGLDispatchTable),
@@ -800,4 +913,23 @@ const MGLDispatchTable MiniGLDispatchTable = {
     .GLFramebufferRenderbuffer = Stub_GLFramebufferRenderbuffer,
     .GLGetFramebufferAttachmentParameteriv = Stub_GLGetFramebufferAttachmentParameteriv,
     .GLGenerateMipmap = Stub_GLGenerateMipmap,
+    .GLStencilFunc = Stub_GLStencilFunc,
+    .GLStencilOp = Stub_GLStencilOp,
+    .GLStencilMask = Stub_GLStencilMask,
+    .GLClearStencil = Stub_GLClearStencil,
+    .GLAccum = Stub_GLAccum,
+    .GLClearAccum = Stub_GLClearAccum,
+    .GLDrawRangeElements = Stub_GLDrawRangeElements,
+    .GLColorSubTable = Stub_GLColorSubTable,
+    .GLGetColorTable = Stub_GLGetColorTable,
+    .GLGetColorTableParameteriv = Stub_GLGetColorTableParameteriv,
+    .GLGetColorTableParameterfv = Stub_GLGetColorTableParameterfv,
+    .GLRasterPos4f = Stub_GLRasterPos4f,
+    .GLDrawPixels = Stub_GLDrawPixels,
+    .GLBitmap = Stub_GLBitmap,
+    .GLPixelZoom = Stub_GLPixelZoom,
+    .GLCompressedTexImage2D = Stub_GLCompressedTexImage2D,
+    .GLCompressedTexSubImage2D = Stub_GLCompressedTexSubImage2D,
+    .GLTexImage3D = Stub_GLTexImage3D,
+    .GLTexSubImage3D = Stub_GLTexSubImage3D,
 };

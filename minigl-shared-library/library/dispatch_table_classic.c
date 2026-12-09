@@ -436,6 +436,106 @@ static void ClassicStub_GLGenerateMipmap(GLcontext context, GLenum target)
     (void)context; (void)target;
 }
 
+/* Slots 252-270: stencil and accumulation state, glDrawRangeElements, the
+ * colour sub-table and its queries, the pixel rectangles, compressed and 3D
+ * textures. They do nothing here, except glDrawRangeElements, which is
+ * glDrawElements with a range hint -- a NULL slot would be a jump to address
+ * 0 for a client built against the 270-slot header. */
+static void ClassicStub_GLStencilFunc(GLcontext context, GLenum func, GLint ref, GLuint mask)
+{
+    (void)context; (void)func; (void)ref; (void)mask;
+}
+
+static void ClassicStub_GLStencilOp(GLcontext context, GLenum fail, GLenum zfail, GLenum zpass)
+{
+    (void)context; (void)fail; (void)zfail; (void)zpass;
+}
+
+static void ClassicStub_GLStencilMask(GLcontext context, GLuint mask)
+{
+    (void)context; (void)mask;
+}
+
+static void ClassicStub_GLClearStencil(GLcontext context, GLint s)
+{
+    (void)context; (void)s;
+}
+
+static void ClassicStub_GLAccum(GLcontext context, GLenum op, GLfloat value)
+{
+    (void)context; (void)op; (void)value;
+}
+
+static void ClassicStub_GLClearAccum(GLcontext context, GLfloat red, GLfloat green, GLfloat blue, GLfloat alpha)
+{
+    (void)context; (void)red; (void)green; (void)blue; (void)alpha;
+}
+
+static void ClassicStub_GLDrawRangeElements(GLcontext context, GLenum mode, GLuint start, GLuint end, GLsizei count, GLenum type, const GLvoid *indices)
+{
+    (void)start; (void)end;
+    GLDrawElements(context, mode, count, type, indices);
+}
+
+static void ClassicStub_GLColorSubTable(GLcontext context, GLenum target, GLsizei start, GLsizei count, GLenum format, GLenum type, const GLvoid *data)
+{
+    (void)context; (void)target; (void)start; (void)count; (void)format; (void)type; (void)data;
+}
+
+static void ClassicStub_GLGetColorTable(GLcontext context, GLenum target, GLenum format, GLenum type, GLvoid *table)
+{
+    (void)context; (void)target; (void)format; (void)type; (void)table;
+}
+
+static void ClassicStub_GLGetColorTableParameteriv(GLcontext context, GLenum target, GLenum pname, GLint *params)
+{
+    (void)context; (void)target; (void)pname; (void)params;
+}
+
+static void ClassicStub_GLGetColorTableParameterfv(GLcontext context, GLenum target, GLenum pname, GLfloat *params)
+{
+    (void)context; (void)target; (void)pname; (void)params;
+}
+
+static void ClassicStub_GLRasterPos4f(GLcontext context, GLfloat x, GLfloat y, GLfloat z, GLfloat w)
+{
+    (void)context; (void)x; (void)y; (void)z; (void)w;
+}
+
+static void ClassicStub_GLDrawPixels(GLcontext context, GLsizei width, GLsizei height, GLenum format, GLenum type, const GLvoid *pixels)
+{
+    (void)context; (void)width; (void)height; (void)format; (void)type; (void)pixels;
+}
+
+static void ClassicStub_GLBitmap(GLcontext context, GLsizei width, GLsizei height, GLfloat xorig, GLfloat yorig, GLfloat xmove, GLfloat ymove, const GLubyte *bitmap)
+{
+    (void)context; (void)width; (void)height; (void)xorig; (void)yorig; (void)xmove; (void)ymove; (void)bitmap;
+}
+
+static void ClassicStub_GLPixelZoom(GLcontext context, GLfloat xfactor, GLfloat yfactor)
+{
+    (void)context; (void)xfactor; (void)yfactor;
+}
+
+static void ClassicStub_GLCompressedTexImage2D(GLcontext context, GLenum target, GLint level, GLenum internalformat, GLsizei width, GLsizei height, GLint border, GLsizei imageSize, const GLvoid *data)
+{
+    (void)context; (void)target; (void)level; (void)internalformat; (void)width; (void)height; (void)border; (void)imageSize; (void)data;
+}
+
+static void ClassicStub_GLCompressedTexSubImage2D(GLcontext context, GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width, GLsizei height, GLenum format, GLsizei imageSize, const GLvoid *data)
+{
+    (void)context; (void)target; (void)level; (void)xoffset; (void)yoffset; (void)width; (void)height; (void)format; (void)imageSize; (void)data;
+}
+
+static void ClassicStub_GLTexImage3D(GLcontext context, GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height, GLsizei depth, GLint border, GLenum format, GLenum type, const GLvoid *pixels)
+{
+    (void)context; (void)target; (void)level; (void)internalformat; (void)width; (void)height; (void)depth; (void)border; (void)format; (void)type; (void)pixels;
+}
+
+static void ClassicStub_GLTexSubImage3D(GLcontext context, GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width, GLsizei height, GLsizei depth, GLenum format, GLenum type, const GLvoid *pixels)
+{
+    (void)context; (void)target; (void)level; (void)xoffset; (void)yoffset; (void)zoffset; (void)width; (void)height; (void)depth; (void)format; (void)type; (void)pixels;
+}
 const MGLDispatchTable MiniGLDispatchTable = {
     MINIGL_DISPATCH_ABI_VERSION,
     (ULONG)sizeof(MGLDispatchTable),
@@ -706,4 +806,23 @@ const MGLDispatchTable MiniGLDispatchTable = {
     .GLFramebufferRenderbuffer = ClassicStub_GLFramebufferRenderbuffer,
     .GLGetFramebufferAttachmentParameteriv = ClassicStub_GLGetFramebufferAttachmentParameteriv,
     .GLGenerateMipmap = ClassicStub_GLGenerateMipmap,
+    .GLStencilFunc = ClassicStub_GLStencilFunc,
+    .GLStencilOp = ClassicStub_GLStencilOp,
+    .GLStencilMask = ClassicStub_GLStencilMask,
+    .GLClearStencil = ClassicStub_GLClearStencil,
+    .GLAccum = ClassicStub_GLAccum,
+    .GLClearAccum = ClassicStub_GLClearAccum,
+    .GLDrawRangeElements = ClassicStub_GLDrawRangeElements,
+    .GLColorSubTable = ClassicStub_GLColorSubTable,
+    .GLGetColorTable = ClassicStub_GLGetColorTable,
+    .GLGetColorTableParameteriv = ClassicStub_GLGetColorTableParameteriv,
+    .GLGetColorTableParameterfv = ClassicStub_GLGetColorTableParameterfv,
+    .GLRasterPos4f = ClassicStub_GLRasterPos4f,
+    .GLDrawPixels = ClassicStub_GLDrawPixels,
+    .GLBitmap = ClassicStub_GLBitmap,
+    .GLPixelZoom = ClassicStub_GLPixelZoom,
+    .GLCompressedTexImage2D = ClassicStub_GLCompressedTexImage2D,
+    .GLCompressedTexSubImage2D = ClassicStub_GLCompressedTexSubImage2D,
+    .GLTexImage3D = ClassicStub_GLTexImage3D,
+    .GLTexSubImage3D = ClassicStub_GLTexSubImage3D,
 };
