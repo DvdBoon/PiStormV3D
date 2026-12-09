@@ -1341,7 +1341,8 @@ void GLDrawArrays(GLcontext context, GLenum mode, GLint first, GLsizei count)
 		return;
 	}
 
-	/* Below the mode's own minimum GL draws nothing at all. */
+	/* Below the mode's own minimum GL draws nothing at all; a negative count
+	 * is GL_INVALID_VALUE as well. */
 	{
 		int min_verts = 3;
 
@@ -1351,7 +1352,11 @@ void GLDrawArrays(GLcontext context, GLenum mode, GLint first, GLsizei count)
 			min_verts = 2;
 
 		if (count < min_verts)
+		{
+			if (count < 0)
+				GLFlagError(context, 1, GL_INVALID_VALUE);
 			return;
+		}
 	}
 
 	/* Positions from a buffer object: drawn straight from its GPU copy when

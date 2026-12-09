@@ -746,7 +746,11 @@ void GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLenum type, 
 			min_verts = 2;
 
 		if (count < min_verts)
+		{
+			if (count < 0)
+				GLFlagError(context, 1, GL_INVALID_VALUE);
 			return;
+		}
 	}
 
 	/* Vertices and indices in buffer objects: drawn straight from their GPU

@@ -1651,6 +1651,22 @@ void        GLGetColorTableParameterfv(GLcontext context, GLenum target, GLenum 
 #define GL_COMPRESSED_RGBA_S3TC_DXT3_EXT          0x83F2
 #define GL_COMPRESSED_RGBA_S3TC_DXT5_EXT          0x83F3
 #endif
+#ifndef GL_COMPRESSED_RGB_ARB
+#define GL_COMPRESSED_ALPHA                       0x84E9
+#define GL_COMPRESSED_LUMINANCE                   0x84EA
+#define GL_COMPRESSED_LUMINANCE_ALPHA             0x84EB
+#define GL_COMPRESSED_INTENSITY                   0x84EC
+#define GL_COMPRESSED_RGB                         0x84ED
+#define GL_COMPRESSED_RGBA                        0x84EE
+#define GL_TEXTURE_COMPRESSION_HINT               0x84EF
+#define GL_COMPRESSED_ALPHA_ARB                   0x84E9
+#define GL_COMPRESSED_LUMINANCE_ARB               0x84EA
+#define GL_COMPRESSED_LUMINANCE_ALPHA_ARB         0x84EB
+#define GL_COMPRESSED_INTENSITY_ARB               0x84EC
+#define GL_COMPRESSED_RGB_ARB                     0x84ED
+#define GL_COMPRESSED_RGBA_ARB                    0x84EE
+#define GL_TEXTURE_COMPRESSION_HINT_ARB           0x84EF
+#endif
 #ifndef GL_NUM_COMPRESSED_TEXTURE_FORMATS
 #define GL_NUM_COMPRESSED_TEXTURE_FORMATS         0x86A2
 #define GL_COMPRESSED_TEXTURE_FORMATS             0x86A3

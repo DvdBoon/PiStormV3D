@@ -478,6 +478,7 @@ void GLHint(GLcontext context, GLenum target, GLenum mode)
 		case GL_POINT_SMOOTH_HINT:
 		case GL_LINE_SMOOTH_HINT:
 		case GL_POLYGON_SMOOTH_HINT:
+		case GL_TEXTURE_COMPRESSION_HINT_ARB:
 			/* No V3D-backend equivalent exposed -- purely advisory
 			 * hardware quality hints, safe to accept and drop. GL lets
 			 * an implementation ignore any hint, so accepting beats the
@@ -2075,6 +2076,13 @@ extern void       tex_SetMagFilter(GLcontext context, GLenum mag);
 extern void       tex_SetWrapS(GLcontext context, GLenum wrap_s);
 extern void       tex_SetWrapT(GLcontext context, GLenum wrap_t);
 extern int        g_mglv3d_dl_record;                            /* dlist.c */
+extern GLboolean  dl_RecordRasterPos(GLcontext context, GLfloat x, GLfloat y, GLfloat z, GLfloat w);
+extern GLboolean  dl_RecordPixelZoom(GLcontext context, GLfloat xfactor, GLfloat yfactor);
+extern GLboolean  dl_RecordBitmap(GLcontext context, GLsizei width, GLsizei height, GLfloat xorig,
+                                  GLfloat yorig, GLfloat xmove, GLfloat ymove, const GLubyte *bitmap);
+extern GLboolean  dl_RecordDrawPixels(GLcontext context, GLsizei width, GLsizei height, GLenum format,
+                                      GLenum type, const GLvoid *pixels);
+extern int        tex_PixelBytes(GLenum format, GLenum type, int *elem, GLenum *err);   /* texture.c */
 
 void GLRasterPos4f(GLcontext context, GLfloat x, GLfloat y, GLfloat z, GLfloat w)
 {
@@ -2084,6 +2092,10 @@ void GLRasterPos4f(GLcontext context, GLfloat x, GLfloat y, GLfloat z, GLfloat w
 	int i;
 
 	if (context->CurrentPrimitive != GL_BASE) { GLFlagError(context, 1, GL_INVALID_OPERATION); return; }
+	/* While a list is compiled the four pixel rectangle calls are recorded
+	 * (dlist.c) and, under GL_COMPILE, not executed. */
+	if (g_mglv3d_dl_record && dl_RecordRasterPos(context, x, y, z, w))
+		return;
 	for (i = 0; i < 4; i++)
 		e[i] = m[i] * x + m[4 + i] * y + m[8 + i] * z + m[12 + i] * w;
 	for (i = 0; i < 4; i++)
@@ -2115,6 +2127,8 @@ void GLRasterPos4f(GLcontext context, GLfloat x, GLfloat y, GLfloat z, GLfloat w
 
 void GLPixelZoom(GLcontext context, GLfloat xfactor, GLfloat yfactor)
 {
+	if (g_mglv3d_dl_record && dl_RecordPixelZoom(context, xfactor, yfactor))
+		return;
 	context->PixelZoomX = xfactor;
 	context->PixelZoomY = yfactor;
 }
@@ -2137,7 +2151,8 @@ typedef struct
 /* Window space for the quads: identity matrices, the full drawable as the
  * viewport, depth range 0..1. Lighting, fog, culling and polygon offset are
  * off -- a pixel rectangle is neither lit nor fogged here -- and unit 0 is
- * the only unit, 2D, GL_REPLACE, when `textured`. Not recorded into a list. */
+ * the only unit, 2D, GL_REPLACE, when `textured`. The quads are not captured
+ * into a list: a list records the call itself (dlist.c). */
 static void px_Begin(GLcontext context, px_Save *s, GLboolean textured)
 {
 	int i;
@@ -2244,6 +2259,8 @@ void GLBitmap(GLcontext context, GLsizei width, GLsizei height, GLfloat xorig, G
               GLfloat xmove, GLfloat ymove, const GLubyte *bitmap)
 {
 	if (context->CurrentPrimitive != GL_BASE) { GLFlagError(context, 1, GL_INVALID_OPERATION); return; }
+	if (g_mglv3d_dl_record && dl_RecordBitmap(context, width, height, xorig, yorig, xmove, ymove, bitmap))
+		return;
 	if (width < 0 || height < 0) { GLFlagError(context, 1, GL_INVALID_VALUE); return; }
 	if (!context->RasterPosValid)
 		return;
@@ -2316,14 +2333,21 @@ void GLDrawPixels(GLcontext context, GLsizei width, GLsizei height, GLenum forma
 	GLint rl = context->CurUnpackRowLength, sp = context->CurUnpackSkipPixels, sr = context->CurUnpackSkipRows;
 	GLfloat rx, ry, z, zx = context->PixelZoomX, zy = context->PixelZoomY;
 	GLint x0, y0;
+	int elem;
+	GLenum err;
 	px_Save s;
 
 	if (context->CurrentPrimitive != GL_BASE) { GLFlagError(context, 1, GL_INVALID_OPERATION); return; }
+	if (g_mglv3d_dl_record && dl_RecordDrawPixels(context, width, height, format, type, pixels))
+		return;
 	if (width < 0 || height < 0) { GLFlagError(context, 1, GL_INVALID_VALUE); return; }
 	/* No stencil buffer to write (GL 1.1 4.3.1); no depth writes or pixel
 	 * maps here to draw depth or colour indices with. */
 	if (format == GL_STENCIL_INDEX) { GLFlagError(context, 1, GL_INVALID_OPERATION); return; }
 	if (format == GL_DEPTH_COMPONENT || format == GL_COLOR_INDEX) { GLFlagError(context, 1, GL_INVALID_ENUM); return; }
+	/* glTexImage2D's own refusal, ahead of an image that is not there: a list
+	 * keeps a refused call without one. */
+	if (tex_PixelBytes(format, type, &elem, &err) == 0) { GLFlagError(context, 1, err); return; }
 	if (!context->RasterPosValid || width == 0 || height == 0 || pixels == NULL)
 		return;
 

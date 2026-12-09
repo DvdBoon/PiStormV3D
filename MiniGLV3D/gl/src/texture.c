@@ -2001,7 +2001,9 @@ static int tex_SrcBytesPerPixel(int srcfmt)
  * GL_RGB8 (base fell off its switch for both) and the 5-6-5 internal format
  * base accepted. The literal 3 is safe to test: in this header's positional
  * enum 3 is GL_ALPHA_BITS, not a texture format, and the compiler rejects a
- * duplicate case label should that ever change.
+ * duplicate case label should that ever change. A compressed internalformat
+ * given to glTexImage2D/3D (the ARB generic ones, S3TC) takes its base
+ * format's row; its texels are stored uncompressed.
  *
  * One deliberate simplification: GL would turn a GL_ALPHA source stored as
  * RGB into opaque BLACK (an ALPHA pixel group is (0,0,0,A)); this gives
@@ -2015,12 +2017,15 @@ static int tex_InternalFormatNoAlpha(GLint internalformat)
 		case GL_RGB5:
 		case GL_RGB8:
 		case MGL_UNSIGNED_SHORT_5_6_5:
+		case GL_COMPRESSED_RGB_ARB:
+		case GL_COMPRESSED_RGB_S3TC_DXT1_EXT:
 			return V3D_TEXBASE_NOALPHA;
 		case GL_LUMINANCE:
 		case 0x803F:                 /* GL_LUMINANCE4 */
 		case GL_LUMINANCE8:
 		case 0x8041:                 /* GL_LUMINANCE12 */
 		case 0x8042:                 /* GL_LUMINANCE16 */
+		case GL_COMPRESSED_LUMINANCE_ARB:
 			return V3D_TEXBASE_LUMINANCE;
 		case GL_LUMINANCE_ALPHA:
 		case 0x8043:                 /* GL_LUMINANCE4_ALPHA4 */
@@ -2029,18 +2034,21 @@ static int tex_InternalFormatNoAlpha(GLint internalformat)
 		case 0x8046:                 /* GL_LUMINANCE12_ALPHA4 */
 		case 0x8047:                 /* GL_LUMINANCE12_ALPHA12 */
 		case 0x8048:                 /* GL_LUMINANCE16_ALPHA16 */
+		case GL_COMPRESSED_LUMINANCE_ALPHA_ARB:
 			return V3D_TEXBASE_LUMINANCE_ALPHA;
 		case GL_INTENSITY:
 		case 0x804A:                 /* GL_INTENSITY4 */
 		case GL_INTENSITY8:
 		case 0x804C:                 /* GL_INTENSITY12 */
 		case 0x804D:                 /* GL_INTENSITY16 */
+		case GL_COMPRESSED_INTENSITY_ARB:
 			return V3D_TEXBASE_INTENSITY;
 		case GL_ALPHA:
 		case 0x803B:                 /* GL_ALPHA4 */
 		case GL_ALPHA8:
 		case 0x803D:                 /* GL_ALPHA12 */
 		case 0x803E:                 /* GL_ALPHA16 */
+		case GL_COMPRESSED_ALPHA_ARB:
 			return V3D_TEXBASE_ALPHA;
 	}
 	/* 1 and 2 stay RGBA: this header's history used them for GL_ALPHA and
@@ -2392,6 +2400,38 @@ static GLenum tex_TypeError(GLenum format, GLenum type)
 	if (tex_IsWideType(type) && tex_FormatComponents(format) != 0)
 		return 0;
 	return GL_INVALID_ENUM;
+}
+
+/* The client bytes of one pixel of format/type as glTexImage2D reads them,
+ * and its element size in *elem (the unit GL's row alignment applies to);
+ * 0, with the GL error in *err, for a pair glTexImage2D refuses. For
+ * glDrawPixels (others.c) and its display-list copy (dlist.c). */
+int tex_PixelBytes(GLenum format, GLenum type, int *elem, GLenum *err)
+{
+	int srcfmt;
+
+	*err = tex_TypeError(format, type);
+	if (*err != 0)
+		return 0;
+	if (tex_IsWideType(type))
+	{
+		*elem = tex_WideTypeSize(type);
+		return tex_FormatComponents(format) * *elem;
+	}
+	srcfmt = tex_GLFormatToSrcFmt(format, type);
+	if (srcfmt < 0)
+	{
+		*err = GL_INVALID_ENUM;
+		return 0;
+	}
+	if (type == GL_UNSIGNED_INT_8_8_8_8 || type == GL_UNSIGNED_INT_8_8_8_8_REV)
+		*elem = 4;
+	else if (type == MGL_UNSIGNED_SHORT_5_6_5 || type == MGL_UNSIGNED_SHORT_4_4_4_4 ||
+	         format == MGL_UNSIGNED_SHORT_5_6_5 || format == MGL_UNSIGNED_SHORT_4_4_4_4)
+		*elem = 2;
+	else
+		*elem = 1;
+	return tex_SrcBytesPerPixel(srcfmt);
 }
 
 /* GL_UNPACK_SWAP_BYTES reverses a packed GLuint's four bytes as one element

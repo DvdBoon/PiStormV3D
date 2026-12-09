@@ -90,9 +90,11 @@ extern void fog_Set(GLcontext context);
  * A list entry is a recorded glBegin/glEnd block (DL_OP_BLOCK) or a state call
  * the list recorded, replayed in order: a glColor or glNormal outside a block,
  * a glBindTexture, a glCallList (by name: GL binds it at execution, so a list
- * redefined later is the one called).
+ * redefined later is the one called), and the pixel rectangle calls
+ * glRasterPos, glPixelZoom, glBitmap and glDrawPixels.
  */
-enum { DL_OP_BLOCK = 0, DL_OP_COLOUR, DL_OP_NORMAL, DL_OP_BINDTEXTURE, DL_OP_CALLLIST };
+enum { DL_OP_BLOCK = 0, DL_OP_COLOUR, DL_OP_NORMAL, DL_OP_BINDTEXTURE, DL_OP_CALLLIST,
+       DL_OP_RASTERPOS, DL_OP_PIXELZOOM, DL_OP_BITMAP, DL_OP_DRAWPIXELS };
 
 /* GL_MAX_LIST_NESTING: GL's minimum, and a guard against a list calling itself. */
 #define DL_MAX_NESTING 64
@@ -133,10 +135,18 @@ typedef struct
     GLuint      norm_prefix;
     /* A state call (op != DL_OP_BLOCK): its values. */
     GLubyte     op;
-    GLfloat     v[4];           /* DL_OP_COLOUR r,g,b,a; DL_OP_NORMAL x,y,z */
+    GLfloat     v[4];           /* DL_OP_COLOUR r,g,b,a; DL_OP_NORMAL x,y,z; DL_OP_RASTERPOS
+                                 * x,y,z,w; DL_OP_PIXELZOOM x,y; DL_OP_BITMAP xorig,yorig,xmove,ymove */
     GLuint      name;           /* DL_OP_BINDTEXTURE texture, DL_OP_CALLLIST list */
     GLenum      target;         /* DL_OP_BINDTEXTURE */
     GLubyte     unit;           /* DL_OP_BINDTEXTURE: the unit active when it was compiled */
+    /* DL_OP_BITMAP, DL_OP_DRAWPIXELS: the call's size, format and type, and
+     * its image read with the unpack state of compile time, tightly packed
+     * (a bitmap most significant bit first); NULL for none. */
+    GLsizei     px_w, px_h;
+    GLenum      px_format, px_type;
+    GLboolean   px_swap;        /* GL_UNPACK_SWAP_BYTES at compile time */
+    GLubyte    *pixels;
     /* The normal the GPU copy baked into the prefix vertices (dl_GpuCopy):
      * a lit replay stays direct while the current normal is that one. */
     MGLNormal   gpu_n0;
@@ -166,8 +176,9 @@ static GLint    s_compile_3d[MGL_TEXUNITS];    /* and 3D bindings (TexUnit[].Bin
 static GLuint   s_compile_active;
 
 /* Set while a list is compiled and none is being executed: the state calls
- * (vertexbuffer_min.c's glColor and glNormal, texture.c's glBindTexture, and
- * glCallList below) record themselves. One global, tested before any call. */
+ * (vertexbuffer_min.c's glColor and glNormal, texture.c's glBindTexture,
+ * others.c's pixel rectangle calls, and glCallList below) record themselves.
+ * One global, tested before any call. */
 int g_mglv3d_dl_record = 0;
 
 static void dl_SetRecord(void)
@@ -179,6 +190,12 @@ extern void GLColor4f(GLcontext context, GLfloat red, GLfloat green, GLfloat blu
 extern void GLNormal3f(GLcontext context, GLfloat x, GLfloat y, GLfloat z);
 extern void GLBindTexture(GLcontext context, GLenum target, GLuint texture);
 extern void GLActiveTextureARB(GLcontext context, GLenum unit);
+extern void GLRasterPos4f(GLcontext context, GLfloat x, GLfloat y, GLfloat z, GLfloat w);
+extern void GLPixelZoom(GLcontext context, GLfloat xfactor, GLfloat yfactor);
+extern void GLBitmap(GLcontext context, GLsizei width, GLsizei height, GLfloat xorig, GLfloat yorig,
+                     GLfloat xmove, GLfloat ymove, const GLubyte *bitmap);
+extern void GLDrawPixels(GLcontext context, GLsizei width, GLsizei height, GLenum format, GLenum type,
+                         const GLvoid *pixels);
 extern GLint *tex_UnitBinding(GLcontext context, int u);   /* texture.c */
 extern int  g_mglv3d_first_colour_vertex;   /* vertexbuffer_min.c */
 
@@ -241,6 +258,7 @@ static void dl_FreeBatches(dl_list *L)
         free(L->batch[i].verts);
         free(L->batch[i].norms);
         free(L->batch[i].elems);
+        free(L->batch[i].pixels);
     }
     free(L->batch);
     L->batch = NULL;
@@ -643,6 +661,117 @@ void dl_RecordBindTexture(GLcontext context, GLenum target, GLuint texture)
         e = &s_list[s_compiling].batch[before];
         e->unit = (GLubyte)context->ActiveTexture;
     }
+}
+
+GLboolean dl_RecordRasterPos(GLcontext context, GLfloat x, GLfloat y, GLfloat z, GLfloat w)
+{
+    GLfloat v[4];
+
+    v[0] = x; v[1] = y; v[2] = z; v[3] = w;
+    return dl_RecordOp(context, DL_OP_RASTERPOS, v, 0, 0);
+}
+
+GLboolean dl_RecordPixelZoom(GLcontext context, GLfloat xfactor, GLfloat yfactor)
+{
+    GLfloat v[4];
+
+    v[0] = xfactor; v[1] = yfactor; v[2] = 0.0f; v[3] = 0.0f;
+    return dl_RecordOp(context, DL_OP_PIXELZOOM, v, 0, 0);
+}
+
+extern int tex_PixelBytes(GLenum format, GLenum type, int *elem, GLenum *err);   /* texture.c */
+
+/* GL reads a glBitmap's or glDrawPixels' image when the call is compiled, with
+ * the unpack state of that moment. The copy is made here; arguments the call
+ * refuses are kept without one, so the replay gives the call's own error. */
+static dl_batch *dl_RecordPixels(GLcontext context, GLubyte op, const GLfloat *v,
+                                 GLsizei width, GLsizei height, GLboolean *skip)
+{
+    GLuint before = s_list[s_compiling].count;
+
+    *skip = dl_RecordOp(context, op, v, 0, 0);
+    if (s_list[s_compiling].count == before)
+        return NULL;
+    s_list[s_compiling].batch[before].px_w = width;
+    s_list[s_compiling].batch[before].px_h = height;
+    return &s_list[s_compiling].batch[before];
+}
+
+GLboolean dl_RecordBitmap(GLcontext context, GLsizei width, GLsizei height, GLfloat xorig, GLfloat yorig,
+                          GLfloat xmove, GLfloat ymove, const GLubyte *bitmap)
+{
+    GLfloat   v[4];
+    GLboolean skip;
+    dl_batch *e;
+
+    v[0] = xorig; v[1] = yorig; v[2] = xmove; v[3] = ymove;
+    e = dl_RecordPixels(context, DL_OP_BITMAP, v, width, height, &skip);
+    if (e != NULL && bitmap != NULL && width > 0 && height > 0)
+    {
+        /* Read as GLBitmap reads it (others.c). */
+        GLint l  = (context->CurUnpackRowLength > 0) ? context->CurUnpackRowLength : width;
+        GLint a  = context->UnpackAlign;
+        GLint k  = ((l + 8 * a - 1) / (8 * a)) * a;
+        GLint kk = (width + 7) / 8;
+        GLint i, j;
+
+        e->pixels = (GLubyte *)calloc((size_t)kk * (size_t)height, 1);
+        if (e->pixels == NULL)
+            GLFlagError(context, 1, GL_OUT_OF_MEMORY);
+        else
+            for (j = 0; j < height; j++)
+            {
+                const GLubyte *row = bitmap + (context->CurUnpackSkipRows + j) * k;
+
+                for (i = 0; i < width; i++)
+                {
+                    GLint b = context->CurUnpackSkipPixels + i;
+
+                    if ((row[b >> 3] >> (context->UnpackLsbFirst ? (b & 7) : (7 - (b & 7)))) & 1)
+                        e->pixels[j * kk + (i >> 3)] |= (GLubyte)(0x80 >> (i & 7));
+                }
+            }
+    }
+    return skip;
+}
+
+GLboolean dl_RecordDrawPixels(GLcontext context, GLsizei width, GLsizei height, GLenum format,
+                              GLenum type, const GLvoid *pixels)
+{
+    GLboolean skip;
+    dl_batch *e = dl_RecordPixels(context, DL_OP_DRAWPIXELS, NULL, width, height, &skip);
+    int       g, s;
+    GLenum    err;
+
+    if (e == NULL)
+        return skip;
+    e->px_format = format;
+    e->px_type   = type;
+    e->px_swap   = context->UnpackSwapBytes;
+    g = tex_PixelBytes(format, type, &s, &err);
+    if (pixels != NULL && width > 0 && height > 0 && g > 0)
+    {
+        /* GL 1.1 3.6.4: rows of row length pixels, padded to the alignment
+         * when the element is smaller than it. */
+        ULONG rl  = (ULONG)((context->CurUnpackRowLength > 0) ? context->CurUnpackRowLength : width);
+        ULONG a   = (ULONG)context->UnpackAlign;
+        ULONG row = rl * (ULONG)g;
+        ULONG w   = (ULONG)width * (ULONG)g;
+        const GLubyte *src;
+        GLint j;
+
+        if ((ULONG)s < a && (row % a))
+            row += a - (row % a);
+        src = (const GLubyte *)pixels + (ULONG)context->CurUnpackSkipRows * row
+                                      + (ULONG)context->CurUnpackSkipPixels * (ULONG)g;
+        e->pixels = (GLubyte *)malloc((size_t)w * (size_t)height);
+        if (e->pixels == NULL)
+            GLFlagError(context, 1, GL_OUT_OF_MEMORY);
+        else
+            for (j = 0; j < height; j++)
+                memcpy(e->pixels + (ULONG)j * w, src + (ULONG)j * row, (size_t)w);
+    }
+    return skip;
 }
 
 /*
@@ -1139,6 +1268,35 @@ static void dl_ReplayOp(GLcontext context, const dl_batch *e)
             else
                 GLBindTexture(context, e->target, e->name);
             break;
+        case DL_OP_RASTERPOS:   GLRasterPos4f(context, e->v[0], e->v[1], e->v[2], e->v[3]); break;
+        case DL_OP_PIXELZOOM:   GLPixelZoom(context, e->v[0], e->v[1]);                    break;
+        case DL_OP_BITMAP:
+        case DL_OP_DRAWPIXELS:
+        {
+            /* The copy is tight: drawn with a tight unpack state, and the
+             * application's put back. */
+            GLint     rl = context->CurUnpackRowLength, sp = context->CurUnpackSkipPixels;
+            GLint     sr = context->CurUnpackSkipRows,  al = context->UnpackAlign;
+            GLboolean lsb = context->UnpackLsbFirst, swap = context->UnpackSwapBytes;
+
+            context->CurUnpackRowLength = 0;
+            context->CurUnpackSkipPixels = 0;
+            context->CurUnpackSkipRows = 0;
+            context->UnpackAlign = 1;
+            context->UnpackLsbFirst = GL_FALSE;
+            context->UnpackSwapBytes = e->px_swap;
+            if (e->op == DL_OP_BITMAP)
+                GLBitmap(context, e->px_w, e->px_h, e->v[0], e->v[1], e->v[2], e->v[3], e->pixels);
+            else
+                GLDrawPixels(context, e->px_w, e->px_h, e->px_format, e->px_type, e->pixels);
+            context->CurUnpackRowLength = rl;
+            context->CurUnpackSkipPixels = sp;
+            context->CurUnpackSkipRows = sr;
+            context->UnpackAlign = al;
+            context->UnpackLsbFirst = lsb;
+            context->UnpackSwapBytes = swap;
+            break;
+        }
         default:                break;
     }
 }
