@@ -948,8 +948,20 @@ static GLint mgl_FloatToInt(GLfloat f)
 	GLint   i   = (GLint)f;
 	GLfloat rem = f - (GLfloat)i;
 
-	if (rem >= 0.5f)       i += 1;
-	else if (rem <= -0.5f) i -= 1;
+	/* Halves away from zero, whichever way the cast went: a truncating cast
+	 * leaves +-0.5 to step on; a cast that rounds (fmove.l by the FPCR, see
+	 * tex_FloatToward0 in texture.c) leaves -+0.5 for a tie it already took
+	 * the other way, so the step back for that sign is strict. */
+	if (f >= 0.0f)
+	{
+		if (rem >= 0.5f)       i += 1;
+		else if (rem < -0.5f)  i -= 1;
+	}
+	else
+	{
+		if (rem <= -0.5f)      i -= 1;
+		else if (rem > 0.5f)   i += 1;
+	}
 
 	return i;
 }

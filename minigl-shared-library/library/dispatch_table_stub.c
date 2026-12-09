@@ -278,6 +278,258 @@ static void Stub_GLGetTexParameteriv(GLcontext context, GLenum target, GLenum pn
     stub_call("GLGetTexParameteriv");
 }
 
+static void Stub_GLWeightbvARB(GLcontext context, GLint size, const GLbyte *weights)
+{
+    (void)context; (void)size; (void)weights;
+    stub_call("GLWeightbvARB");
+}
+
+static void Stub_GLWeightsvARB(GLcontext context, GLint size, const GLshort *weights)
+{
+    (void)context; (void)size; (void)weights;
+    stub_call("GLWeightsvARB");
+}
+
+static void Stub_GLWeightivARB(GLcontext context, GLint size, const GLint *weights)
+{
+    (void)context; (void)size; (void)weights;
+    stub_call("GLWeightivARB");
+}
+
+static void Stub_GLWeightfvARB(GLcontext context, GLint size, const GLfloat *weights)
+{
+    (void)context; (void)size; (void)weights;
+    stub_call("GLWeightfvARB");
+}
+
+static void Stub_GLWeightdvARB(GLcontext context, GLint size, const GLdouble *weights)
+{
+    (void)context; (void)size; (void)weights;
+    stub_call("GLWeightdvARB");
+}
+
+static void Stub_GLWeightubvARB(GLcontext context, GLint size, const GLubyte *weights)
+{
+    (void)context; (void)size; (void)weights;
+    stub_call("GLWeightubvARB");
+}
+
+static void Stub_GLWeightusvARB(GLcontext context, GLint size, const GLushort *weights)
+{
+    (void)context; (void)size; (void)weights;
+    stub_call("GLWeightusvARB");
+}
+
+static void Stub_GLWeightuivARB(GLcontext context, GLint size, const GLuint *weights)
+{
+    (void)context; (void)size; (void)weights;
+    stub_call("GLWeightuivARB");
+}
+
+static void Stub_GLWeightPointerARB(GLcontext context, GLint size, GLenum type, GLsizei stride, const GLvoid *pointer)
+{
+    (void)context; (void)size; (void)type; (void)stride; (void)pointer;
+    stub_call("GLWeightPointerARB");
+}
+
+static void Stub_GLVertexBlendARB(GLcontext context, GLint count)
+{
+    (void)context; (void)count;
+    stub_call("GLVertexBlendARB");
+}
+
+static void Stub_GLCurrentPaletteMatrixARB(GLcontext context, GLint index)
+{
+    (void)context; (void)index;
+    stub_call("GLCurrentPaletteMatrixARB");
+}
+
+static void Stub_GLMatrixIndexubvARB(GLcontext context, GLint size, const GLubyte *indices)
+{
+    (void)context; (void)size; (void)indices;
+    stub_call("GLMatrixIndexubvARB");
+}
+
+static void Stub_GLMatrixIndexusvARB(GLcontext context, GLint size, const GLushort *indices)
+{
+    (void)context; (void)size; (void)indices;
+    stub_call("GLMatrixIndexusvARB");
+}
+
+static void Stub_GLMatrixIndexuivARB(GLcontext context, GLint size, const GLuint *indices)
+{
+    (void)context; (void)size; (void)indices;
+    stub_call("GLMatrixIndexuivARB");
+}
+
+static void Stub_GLMatrixIndexPointerARB(GLcontext context, GLint size, GLenum type, GLsizei stride, const GLvoid *pointer)
+{
+    (void)context; (void)size; (void)type; (void)stride; (void)pointer;
+    stub_call("GLMatrixIndexPointerARB");
+}
+
+static void Stub_GLGenBuffers(GLcontext context, GLsizei n, GLuint *buffers)
+{
+    (void)context; (void)n; (void)buffers;
+    stub_call("GLGenBuffers");
+}
+
+static void Stub_GLDeleteBuffers(GLcontext context, GLsizei n, const GLuint *buffers)
+{
+    (void)context; (void)n; (void)buffers;
+    stub_call("GLDeleteBuffers");
+}
+
+static GLboolean Stub_GLIsBuffer(GLcontext context, GLuint buffer)
+{
+    (void)context; (void)buffer;
+    stub_call("GLIsBuffer");
+    return GL_FALSE;
+}
+
+static void Stub_GLBindBuffer(GLcontext context, GLenum target, GLuint buffer)
+{
+    (void)context; (void)target; (void)buffer;
+    stub_call("GLBindBuffer");
+}
+
+static void Stub_GLBufferData(GLcontext context, GLenum target, GLsizeiptr size, const GLvoid *data, GLenum usage)
+{
+    (void)context; (void)target; (void)size; (void)data; (void)usage;
+    stub_call("GLBufferData");
+}
+
+static void Stub_GLBufferSubData(GLcontext context, GLenum target, GLintptr offset, GLsizeiptr size, const GLvoid *data)
+{
+    (void)context; (void)target; (void)offset; (void)size; (void)data;
+    stub_call("GLBufferSubData");
+}
+
+static void Stub_GLGetBufferParameteriv(GLcontext context, GLenum target, GLenum pname, GLint *params)
+{
+    (void)context; (void)target; (void)pname; (void)params;
+    stub_call("GLGetBufferParameteriv");
+}
+
+static GLvoid * Stub_GLMapBuffer(GLcontext context, GLenum target, GLenum access)
+{
+    (void)context; (void)target; (void)access;
+    stub_call("GLMapBuffer");
+    return NULL;
+}
+
+static GLboolean Stub_GLUnmapBuffer(GLcontext context, GLenum target)
+{
+    (void)context; (void)target;
+    stub_call("GLUnmapBuffer");
+    return GL_FALSE;
+}
+
+static GLboolean Stub_GLIsRenderbuffer(GLcontext context, GLuint renderbuffer)
+{
+    (void)context; (void)renderbuffer;
+    stub_call("GLIsRenderbuffer");
+    return GL_FALSE;
+}
+
+static void Stub_GLBindRenderbuffer(GLcontext context, GLenum target, GLuint renderbuffer)
+{
+    (void)context; (void)target; (void)renderbuffer;
+    stub_call("GLBindRenderbuffer");
+}
+
+static void Stub_GLDeleteRenderbuffers(GLcontext context, GLsizei n, const GLuint *renderbuffers)
+{
+    (void)context; (void)n; (void)renderbuffers;
+    stub_call("GLDeleteRenderbuffers");
+}
+
+static void Stub_GLGenRenderbuffers(GLcontext context, GLsizei n, GLuint *renderbuffers)
+{
+    (void)context; (void)n; (void)renderbuffers;
+    stub_call("GLGenRenderbuffers");
+}
+
+static void Stub_GLRenderbufferStorage(GLcontext context, GLenum target, GLenum internalformat, GLsizei width, GLsizei height)
+{
+    (void)context; (void)target; (void)internalformat; (void)width; (void)height;
+    stub_call("GLRenderbufferStorage");
+}
+
+static void Stub_GLGetRenderbufferParameteriv(GLcontext context, GLenum target, GLenum pname, GLint *params)
+{
+    (void)context; (void)target; (void)pname; (void)params;
+    stub_call("GLGetRenderbufferParameteriv");
+}
+
+static GLboolean Stub_GLIsFramebuffer(GLcontext context, GLuint framebuffer)
+{
+    (void)context; (void)framebuffer;
+    stub_call("GLIsFramebuffer");
+    return GL_FALSE;
+}
+
+static void Stub_GLBindFramebuffer(GLcontext context, GLenum target, GLuint framebuffer)
+{
+    (void)context; (void)target; (void)framebuffer;
+    stub_call("GLBindFramebuffer");
+}
+
+static void Stub_GLDeleteFramebuffers(GLcontext context, GLsizei n, const GLuint *framebuffers)
+{
+    (void)context; (void)n; (void)framebuffers;
+    stub_call("GLDeleteFramebuffers");
+}
+
+static void Stub_GLGenFramebuffers(GLcontext context, GLsizei n, GLuint *framebuffers)
+{
+    (void)context; (void)n; (void)framebuffers;
+    stub_call("GLGenFramebuffers");
+}
+
+static GLenum Stub_GLCheckFramebufferStatus(GLcontext context, GLenum target)
+{
+    (void)context; (void)target;
+    stub_call("GLCheckFramebufferStatus");
+    return 0;
+}
+
+static void Stub_GLFramebufferTexture1D(GLcontext context, GLenum target, GLenum attachment, GLenum textarget, GLuint texture, GLint level)
+{
+    (void)context; (void)target; (void)attachment; (void)textarget; (void)texture; (void)level;
+    stub_call("GLFramebufferTexture1D");
+}
+
+static void Stub_GLFramebufferTexture2D(GLcontext context, GLenum target, GLenum attachment, GLenum textarget, GLuint texture, GLint level)
+{
+    (void)context; (void)target; (void)attachment; (void)textarget; (void)texture; (void)level;
+    stub_call("GLFramebufferTexture2D");
+}
+
+static void Stub_GLFramebufferTexture3D(GLcontext context, GLenum target, GLenum attachment, GLenum textarget, GLuint texture, GLint level, GLint zoffset)
+{
+    (void)context; (void)target; (void)attachment; (void)textarget; (void)texture; (void)level; (void)zoffset;
+    stub_call("GLFramebufferTexture3D");
+}
+
+static void Stub_GLFramebufferRenderbuffer(GLcontext context, GLenum target, GLenum attachment, GLenum renderbuffertarget, GLuint renderbuffer)
+{
+    (void)context; (void)target; (void)attachment; (void)renderbuffertarget; (void)renderbuffer;
+    stub_call("GLFramebufferRenderbuffer");
+}
+
+static void Stub_GLGetFramebufferAttachmentParameteriv(GLcontext context, GLenum target, GLenum attachment, GLenum pname, GLint *params)
+{
+    (void)context; (void)target; (void)attachment; (void)pname; (void)params;
+    stub_call("GLGetFramebufferAttachmentParameteriv");
+}
+
+static void Stub_GLGenerateMipmap(GLcontext context, GLenum target)
+{
+    (void)context; (void)target;
+    stub_call("GLGenerateMipmap");
+}
+
 const MGLDispatchTable MiniGLDispatchTable = {
     MINIGL_DISPATCH_ABI_VERSION,
     (ULONG)sizeof(MGLDispatchTable),
@@ -507,4 +759,45 @@ const MGLDispatchTable MiniGLDispatchTable = {
     .GLTexParameteriv = Stub_GLTexParameteriv,
     .GLGetTexParameterfv = Stub_GLGetTexParameterfv,
     .GLGetTexParameteriv = Stub_GLGetTexParameteriv,
+    .GLWeightbvARB = Stub_GLWeightbvARB,
+    .GLWeightsvARB = Stub_GLWeightsvARB,
+    .GLWeightivARB = Stub_GLWeightivARB,
+    .GLWeightfvARB = Stub_GLWeightfvARB,
+    .GLWeightdvARB = Stub_GLWeightdvARB,
+    .GLWeightubvARB = Stub_GLWeightubvARB,
+    .GLWeightusvARB = Stub_GLWeightusvARB,
+    .GLWeightuivARB = Stub_GLWeightuivARB,
+    .GLWeightPointerARB = Stub_GLWeightPointerARB,
+    .GLVertexBlendARB = Stub_GLVertexBlendARB,
+    .GLCurrentPaletteMatrixARB = Stub_GLCurrentPaletteMatrixARB,
+    .GLMatrixIndexubvARB = Stub_GLMatrixIndexubvARB,
+    .GLMatrixIndexusvARB = Stub_GLMatrixIndexusvARB,
+    .GLMatrixIndexuivARB = Stub_GLMatrixIndexuivARB,
+    .GLMatrixIndexPointerARB = Stub_GLMatrixIndexPointerARB,
+    .GLGenBuffers = Stub_GLGenBuffers,
+    .GLDeleteBuffers = Stub_GLDeleteBuffers,
+    .GLIsBuffer = Stub_GLIsBuffer,
+    .GLBindBuffer = Stub_GLBindBuffer,
+    .GLBufferData = Stub_GLBufferData,
+    .GLBufferSubData = Stub_GLBufferSubData,
+    .GLGetBufferParameteriv = Stub_GLGetBufferParameteriv,
+    .GLMapBuffer = Stub_GLMapBuffer,
+    .GLUnmapBuffer = Stub_GLUnmapBuffer,
+    .GLIsRenderbuffer = Stub_GLIsRenderbuffer,
+    .GLBindRenderbuffer = Stub_GLBindRenderbuffer,
+    .GLDeleteRenderbuffers = Stub_GLDeleteRenderbuffers,
+    .GLGenRenderbuffers = Stub_GLGenRenderbuffers,
+    .GLRenderbufferStorage = Stub_GLRenderbufferStorage,
+    .GLGetRenderbufferParameteriv = Stub_GLGetRenderbufferParameteriv,
+    .GLIsFramebuffer = Stub_GLIsFramebuffer,
+    .GLBindFramebuffer = Stub_GLBindFramebuffer,
+    .GLDeleteFramebuffers = Stub_GLDeleteFramebuffers,
+    .GLGenFramebuffers = Stub_GLGenFramebuffers,
+    .GLCheckFramebufferStatus = Stub_GLCheckFramebufferStatus,
+    .GLFramebufferTexture1D = Stub_GLFramebufferTexture1D,
+    .GLFramebufferTexture2D = Stub_GLFramebufferTexture2D,
+    .GLFramebufferTexture3D = Stub_GLFramebufferTexture3D,
+    .GLFramebufferRenderbuffer = Stub_GLFramebufferRenderbuffer,
+    .GLGetFramebufferAttachmentParameteriv = Stub_GLGetFramebufferAttachmentParameteriv,
+    .GLGenerateMipmap = Stub_GLGenerateMipmap,
 };

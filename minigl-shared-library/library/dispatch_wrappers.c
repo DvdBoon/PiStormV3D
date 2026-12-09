@@ -1723,6 +1723,111 @@ static void W_GLGetTexParameteriv(GLcontext context, GLenum target, GLenum pname
     Sh_Leave();
 }
 
+static void W_GLWeightbvARB(GLcontext context, GLint size, const GLbyte *weights)
+{
+    if (Sh_Enter(context))
+        MiniGLDispatchTable.GLWeightbvARB(context, size, weights);
+    Sh_Leave();
+}
+
+static void W_GLWeightsvARB(GLcontext context, GLint size, const GLshort *weights)
+{
+    if (Sh_Enter(context))
+        MiniGLDispatchTable.GLWeightsvARB(context, size, weights);
+    Sh_Leave();
+}
+
+static void W_GLWeightivARB(GLcontext context, GLint size, const GLint *weights)
+{
+    if (Sh_Enter(context))
+        MiniGLDispatchTable.GLWeightivARB(context, size, weights);
+    Sh_Leave();
+}
+
+static void W_GLWeightfvARB(GLcontext context, GLint size, const GLfloat *weights)
+{
+    if (Sh_Enter(context))
+        MiniGLDispatchTable.GLWeightfvARB(context, size, weights);
+    Sh_Leave();
+}
+
+static void W_GLWeightdvARB(GLcontext context, GLint size, const GLdouble *weights)
+{
+    if (Sh_Enter(context))
+        MiniGLDispatchTable.GLWeightdvARB(context, size, weights);
+    Sh_Leave();
+}
+
+static void W_GLWeightubvARB(GLcontext context, GLint size, const GLubyte *weights)
+{
+    if (Sh_Enter(context))
+        MiniGLDispatchTable.GLWeightubvARB(context, size, weights);
+    Sh_Leave();
+}
+
+static void W_GLWeightusvARB(GLcontext context, GLint size, const GLushort *weights)
+{
+    if (Sh_Enter(context))
+        MiniGLDispatchTable.GLWeightusvARB(context, size, weights);
+    Sh_Leave();
+}
+
+static void W_GLWeightuivARB(GLcontext context, GLint size, const GLuint *weights)
+{
+    if (Sh_Enter(context))
+        MiniGLDispatchTable.GLWeightuivARB(context, size, weights);
+    Sh_Leave();
+}
+
+static void W_GLWeightPointerARB(GLcontext context, GLint size, GLenum type, GLsizei stride, const GLvoid *pointer)
+{
+    if (Sh_Enter(context))
+        MiniGLDispatchTable.GLWeightPointerARB(context, size, type, stride, pointer);
+    Sh_Leave();
+}
+
+static void W_GLVertexBlendARB(GLcontext context, GLint count)
+{
+    if (Sh_Enter(context))
+        MiniGLDispatchTable.GLVertexBlendARB(context, count);
+    Sh_Leave();
+}
+
+static void W_GLCurrentPaletteMatrixARB(GLcontext context, GLint index)
+{
+    if (Sh_Enter(context))
+        MiniGLDispatchTable.GLCurrentPaletteMatrixARB(context, index);
+    Sh_Leave();
+}
+
+static void W_GLMatrixIndexubvARB(GLcontext context, GLint size, const GLubyte *indices)
+{
+    if (Sh_Enter(context))
+        MiniGLDispatchTable.GLMatrixIndexubvARB(context, size, indices);
+    Sh_Leave();
+}
+
+static void W_GLMatrixIndexusvARB(GLcontext context, GLint size, const GLushort *indices)
+{
+    if (Sh_Enter(context))
+        MiniGLDispatchTable.GLMatrixIndexusvARB(context, size, indices);
+    Sh_Leave();
+}
+
+static void W_GLMatrixIndexuivARB(GLcontext context, GLint size, const GLuint *indices)
+{
+    if (Sh_Enter(context))
+        MiniGLDispatchTable.GLMatrixIndexuivARB(context, size, indices);
+    Sh_Leave();
+}
+
+static void W_GLMatrixIndexPointerARB(GLcontext context, GLint size, GLenum type, GLsizei stride, const GLvoid *pointer)
+{
+    if (Sh_Enter(context))
+        MiniGLDispatchTable.GLMatrixIndexPointerARB(context, size, type, stride, pointer);
+    Sh_Leave();
+}
+
 void Sh_FillWrapped(MGLDispatchTable *t)
 {
     t->GLActiveTextureARB = W_GLActiveTextureARB;
@@ -1961,4 +2066,19 @@ void Sh_FillWrapped(MGLDispatchTable *t)
     t->GLTexParameteriv = W_GLTexParameteriv;
     t->GLGetTexParameterfv = W_GLGetTexParameterfv;
     t->GLGetTexParameteriv = W_GLGetTexParameteriv;
+    t->GLWeightbvARB = W_GLWeightbvARB;
+    t->GLWeightsvARB = W_GLWeightsvARB;
+    t->GLWeightivARB = W_GLWeightivARB;
+    t->GLWeightfvARB = W_GLWeightfvARB;
+    t->GLWeightdvARB = W_GLWeightdvARB;
+    t->GLWeightubvARB = W_GLWeightubvARB;
+    t->GLWeightusvARB = W_GLWeightusvARB;
+    t->GLWeightuivARB = W_GLWeightuivARB;
+    t->GLWeightPointerARB = W_GLWeightPointerARB;
+    t->GLVertexBlendARB = W_GLVertexBlendARB;
+    t->GLCurrentPaletteMatrixARB = W_GLCurrentPaletteMatrixARB;
+    t->GLMatrixIndexubvARB = W_GLMatrixIndexubvARB;
+    t->GLMatrixIndexusvARB = W_GLMatrixIndexusvARB;
+    t->GLMatrixIndexuivARB = W_GLMatrixIndexuivARB;
+    t->GLMatrixIndexPointerARB = W_GLMatrixIndexPointerARB;
 }
