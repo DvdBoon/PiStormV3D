@@ -228,6 +228,17 @@ mgl.lib/glMatrixIndexubvARB
 mgl.lib/glMatrixIndexusvARB
 mgl.lib/glMatrixIndexuivARB
 mgl.lib/glMatrixIndexPointerARB
+mgl.lib/glStencilFunc
+mgl.lib/glStencilOp
+mgl.lib/glStencilMask
+mgl.lib/glClearStencil
+mgl.lib/glAccum
+mgl.lib/glClearAccum
+mgl.lib/glDrawRangeElements
+mgl.lib/glColorSubTable
+mgl.lib/glGetColorTable
+mgl.lib/glGetColorTableParameteriv
+mgl.lib/glGetColorTableParameterfv
 
     GLU and GLUT
 
@@ -339,10 +350,8 @@ mgl.lib/--info--
 
 	These are absent rather than partial, so no entry below mentions them:
 
-	  - The accumulation buffer, the stencil buffer and user clip planes.
-	    glAccum, glClearAccum, glStencil*, glClearStencil, glClipPlane
-	    and glGetClipPlane do not exist. GL_STENCIL_TEST and the six
-	    GL_CLIP_PLANEn ARE tokens, so glEnable can refuse them and
+	  - User clip planes: glClipPlane and glGetClipPlane do not exist.
+	    The six GL_CLIP_PLANEn ARE tokens, so glEnable can refuse them and
 	    glIsEnabled can answer GL_FALSE; see glIsEnabled.
 	  - Logic ops: glLogicOp. GL_COLOR_LOGIC_OP and GL_INDEX_LOGIC_OP
 	    ARE tokens, so glEnable refuses them; see glEnable.
@@ -1625,13 +1634,14 @@ mgl.lib/MGLSetState
 		These three are named explicitly rather than left to fall through
 		to GL_INVALID_ENUM, and glIsEnabled answers them truthfully.
 		
-		REFUSED, against GL 1.1: GL_STENCIL_TEST, GL_CLIP_PLANE0 to
-		GL_CLIP_PLANE5, GL_POLYGON_SMOOTH, GL_TEXTURE_1D and GL_AUTO_NORMAL
-		record GL_INVALID_ENUM. All of them ARE token values in <mgl/gl.h>, so a
-		call can be written and compiled; what is missing is the behaviour.
-		GL_NORMALIZE and GL_LINE_SMOOTH are accepted and stored, and glIsEnabled
-		answers them, but neither changes rendering: the shader renormalises
-		every transformed normal either way, and lines are not smoothed.
+		REFUSED, against GL 1.1: GL_CLIP_PLANE0 to GL_CLIP_PLANE5,
+		GL_POLYGON_SMOOTH, GL_TEXTURE_1D and GL_AUTO_NORMAL record
+		GL_INVALID_ENUM. All of them ARE token values in <mgl/gl.h>, so a call
+		can be written and compiled; what is missing is the behaviour.
+		GL_NORMALIZE, GL_LINE_SMOOTH and GL_STENCIL_TEST are accepted and
+		stored, and glIsEnabled answers them, but none changes rendering: the
+		shader renormalises every transformed normal either way, lines are not
+		smoothed, and with no stencil buffer the stencil test passes.
 		
 		GL_TEXTURE_2D applies to the SERVER active texture unit
 		(glActiveTextureARB), not to both units.
@@ -2245,9 +2255,9 @@ mgl.lib/mglChooseZBufferDepth
 		and sized during context init, so it cannot change while a
 		context lives. A later call affects only the next context.
 		
-		NO STENCIL BUFFER IS ALLOCATED IN EITHER SETTING. Stencil is not
-		implemented -- glEnable(GL_STENCIL_TEST) records GL_INVALID_ENUM
-		-- so there is no Z24S8 option to ask for.
+		NO STENCIL BUFFER IS ALLOCATED IN EITHER SETTING, so there is no
+		Z24S8 option to ask for: GL_STENCIL_BITS answers 0, and the stencil
+		test passes whatever glStencilFunc sets.
 		
 		SEEALSO
 		mglChoosePixelDepth(), MGLCreateContext()
@@ -2647,14 +2657,14 @@ mgl.lib/glClear
 		set by glClearColor and glClearDepth.
 
 		INPUTS
-		mask - the bitwise OR of GL_COLOR_BUFFER_BIT and
-		       GL_DEPTH_BUFFER_BIT
+		mask - the bitwise OR of GL_COLOR_BUFFER_BIT, GL_DEPTH_BUFFER_BIT,
+		       GL_STENCIL_BUFFER_BIT and GL_ACCUM_BUFFER_BIT
 
 		NOTES
-		Only those two bits exist. GL_STENCIL_BUFFER_BIT and
-		GL_ACCUM_BUFFER_BIT are not defined in this header at all, so there
-		is nothing to name. A mask containing neither known bit returns
-		silently instead of recording GL_INVALID_VALUE.
+		There is no stencil and no accumulation buffer, so
+		GL_STENCIL_BUFFER_BIT and GL_ACCUM_BUFFER_BIT clear nothing. A mask
+		with neither the colour nor the depth bit returns without doing
+		anything, and a bit outside the four does not record GL_INVALID_VALUE.
 
 		This is not an immediate operation. V3D bins a whole frame and
 		renders once, so a full-drawable clear is RECORDED as part of the
@@ -2836,11 +2846,13 @@ mgl.lib/glColorTable
 		written, so a rejected call cannot leave the recorded format and size
 		describing bytes that were never stored.
 
-		glColorSubTable, glCopyColorTable and glGetColorTable do not exist.
-		The stored table cannot be read back.
+		glCopyColorTable does not exist. glColorSubTable replaces entries of
+		the stored table, and glGetColorTable and glGetColorTableParameteriv
+		read it back.
 
 		SEEALSO
-		glTexImage2D(), glGetString(), glEnable()
+		glColorSubTable(), glGetColorTable(), glTexImage2D(), glGetString(),
+		glEnable()
 
 mgl.lib/glCopyTexImage2D
 
@@ -3302,16 +3314,17 @@ mgl.lib/glEnable
 		error as fatal. Nothing is logged, so a game may make the call every
 		frame.
 
-		Capabilities GL 1.1 has and this driver does not: GL_STENCIL_TEST,
-		GL_CLIP_PLANEi, GL_POLYGON_SMOOTH, GL_LINE_STIPPLE, GL_POLYGON_STIPPLE,
+		Capabilities GL 1.1 has and this driver does not: GL_CLIP_PLANEi,
+		GL_POLYGON_SMOOTH, GL_LINE_STIPPLE, GL_POLYGON_STIPPLE,
 		GL_TEXTURE_1D, GL_COLOR_LOGIC_OP, GL_INDEX_LOGIC_OP, GL_AUTO_NORMAL,
 		GL_TEXTURE_GEN_Q and the GL_MAP1_ and GL_MAP2_
 		evaluator maps. Enabling one records GL_INVALID_ENUM; disabling one is
 		no error and changes nothing, the capability being off, as glIsEnabled
 		answers. Every one of those IS a token value in <mgl/gl.h>.
-		GL_NORMALIZE, GL_RESCALE_NORMAL and GL_LINE_SMOOTH are accepted and
-		stored but change nothing: normals are renormalised either way (see
-		glLightfv) and lines are not smoothed.
+		GL_NORMALIZE, GL_RESCALE_NORMAL, GL_LINE_SMOOTH and GL_STENCIL_TEST
+		are accepted and stored but change nothing: normals are renormalised
+		either way (see glLightfv), lines are not smoothed, and with no
+		stencil buffer the stencil test passes (see glStencilFunc).
 
 		GL_VERTEX_BLEND_ARB, GL_MATRIX_PALETTE_ARB and GL_WEIGHT_SUM_UNITY_ARB
 		(GL_ARB_vertex_blend, GL_ARB_matrix_palette) are real for the draws
@@ -3633,8 +3646,8 @@ mgl.lib/glGetBooleanv
 		The table is not all of GL 1.1. Notable names it does NOT answer:
 		the fog state, the texture environment and the texgen modes and
 		planes (there is no glGetTexEnv or glGetTexGen; a texture object's
-		parameters read back through glGetTexParameterfv),
-		GL_STENCIL_BITS and anything stencil, and GL_SUBPIXEL_BITS.
+		parameters read back through glGetTexParameterfv), and
+		GL_SUBPIXEL_BITS.
 
 		GL_POLYGON_MODE answers TWO values, front then back, as GL 6.1.1
 		specifies.
@@ -3674,6 +3687,16 @@ mgl.lib/glGetBooleanv
 		GL_MATRIX_PALETTE_ARB answers the current palette matrix and
 		GL_MODELVIEW0_ARB to GL_MODELVIEW3_ARB the units' matrices, sixteen
 		values each; glIsEnabled answers GL_MATRIX_PALETTE_ARB's enable.
+
+		STENCIL AND ACCUMULATION: GL_STENCIL_BITS and GL_ACCUM_RED_BITS to
+		GL_ACCUM_ALPHA_BITS answer 0, there being neither buffer;
+		GL_STENCIL_TEST, GL_STENCIL_FUNC, _REF, _VALUE_MASK, _FAIL,
+		_PASS_DEPTH_FAIL, _PASS_DEPTH_PASS, _WRITEMASK and _CLEAR_VALUE, and
+		GL_ACCUM_CLEAR_VALUE (four values), what their calls set.
+		glGetIntegerv reads the stencil masks, reference and clear value
+		exactly; the other getters go through a float, which rounds a 32-bit
+		mask. GL_MAX_ELEMENTS_VERTICES and GL_MAX_ELEMENTS_INDICES answer the
+		vertex buffer size; see glDrawRangeElements.
 
 		SEEALSO
 		glGetIntegerv(), glGetFloatv(), glGetDoublev(), glGetPointerv(),
@@ -3946,8 +3969,8 @@ mgl.lib/glGetString
 		upload gets a per-texture result, because the indices are expanded
 		through the palette current at upload time. What the advertisement
 		overstates is a palette changed AFTER a texture is resident, which
-		this driver cannot honour, and glColorSubTableEXT,
-		glGetColorTableEXT and GL_TEXTURE_INDEX_SIZE_EXT, which do not exist.
+		this driver cannot honour, glColorSubTableEXT included, and
+		GL_TEXTURE_INDEX_SIZE_EXT, which does not exist.
 
 		GL_EXTENSIONS does not list GL_ARB_vertex_blend or
 		GL_ARB_matrix_palette, whose entry points are there: only some draws
@@ -4023,13 +4046,13 @@ mgl.lib/glIsEnabled
 
 		A LEGAL GL 1.1 CAPABILITY THIS DRIVER DOES NOT IMPLEMENT still
 		answers GL_FALSE with NO error, because GL says querying one of
-		those is valid. The list is explicit: GL_STENCIL_TEST,
-		GL_POLYGON_SMOOTH, GL_LINE_STIPPLE, GL_POLYGON_STIPPLE,
-		GL_COLOR_LOGIC_OP, GL_INDEX_LOGIC_OP, GL_TEXTURE_1D, GL_AUTO_NORMAL,
-		GL_TEXTURE_GEN_Q, the six GL_CLIP_PLANEn and the eighteen
-		GL_MAP1_/GL_MAP2_ evaluator maps -- 33 names. GL_NORMALIZE
-		and GL_LINE_SMOOTH answer what glEnable set. GL_COLOR_MATERIAL is
-		not among them; see glColorMaterial.
+		those is valid. The list is explicit: GL_POLYGON_SMOOTH,
+		GL_LINE_STIPPLE, GL_POLYGON_STIPPLE, GL_COLOR_LOGIC_OP,
+		GL_INDEX_LOGIC_OP, GL_TEXTURE_1D, GL_AUTO_NORMAL, GL_TEXTURE_GEN_Q,
+		the six GL_CLIP_PLANEn and the eighteen GL_MAP1_/GL_MAP2_ evaluator
+		maps -- 32 names. GL_NORMALIZE, GL_LINE_SMOOTH and GL_STENCIL_TEST
+		answer what glEnable set. GL_COLOR_MATERIAL is not among them; see
+		glColorMaterial.
 		
 		ALL OF THOSE TOKENS ARE DEFINED IN mgl/gl.h, each with its real
 		OpenGL value, so a program built against this header can name any
@@ -6485,10 +6508,12 @@ mgl.lib/glDrawElements
 		an unsupported mode flags GL_INVALID_OPERATION; an unsupported index
 		type flags GL_INVALID_ENUM.
 		
-		glDrawRangeElements and glMultiDrawElements do not exist.
+		glMultiDrawElements does not exist. glDrawRangeElements draws
+		through this entry point.
 		
 		SEEALSO
-		glDrawArrays(), glLockArrays(), glArrayElement(), glVertexPointer()
+		glDrawArrays(), glDrawRangeElements(), glLockArrays(),
+		glArrayElement(), glVertexPointer()
 
 mgl.lib/glEdgeFlag
 
@@ -9827,6 +9852,330 @@ mgl.lib/glMatrixIndexPointerARB
 		SEEALSO
 		glMatrixIndexubvARB(), glCurrentPaletteMatrixARB(),
 		glWeightPointerARB(), glVertexBlendARB()
+
+mgl.lib/glStencilFunc
+
+		NAME
+		glStencilFunc
+
+		SYNOPSIS
+		glStencilFunc( func, ref, mask )
+
+		glStencilFunc( GLenum, GLint, GLuint )
+
+		FUNCTION
+		Sets the stencil test's comparison, its reference value and the mask
+		both sides of it are ANDed with.
+
+		INPUTS
+		func - GL_NEVER, GL_LESS, GL_LEQUAL, GL_GREATER, GL_GEQUAL, GL_EQUAL,
+		       GL_NOTEQUAL or GL_ALWAYS; the default is GL_ALWAYS
+		ref - the reference value, clamped to [0, 2^s - 1] for s stencil bits
+		mask - the comparison mask; the default is all ones
+
+		NOTES
+		There is no stencil buffer: GL_STENCIL_BITS answers 0, and the stencil
+		test passes, as GL 1.1 4.1.4 specifies, so nothing is ever compared or
+		written. The three values are stored and answered as GL_STENCIL_FUNC,
+		GL_STENCIL_REF and GL_STENCIL_VALUE_MASK; with s 0, the reference
+		clamps to 0. glEnable(GL_STENCIL_TEST) is accepted and changes no
+		fragment.
+
+		Another func records GL_INVALID_ENUM and changes nothing.
+
+		SEEALSO
+		glStencilOp(), glStencilMask(), glClearStencil(), glEnable()
+
+mgl.lib/glStencilOp
+
+		NAME
+		glStencilOp
+
+		SYNOPSIS
+		glStencilOp( fail, zfail, zpass )
+
+		glStencilOp( GLenum, GLenum, GLenum )
+
+		FUNCTION
+		Sets what the stencil test does to the stored value when it fails,
+		when it passes and the depth test fails, and when both pass.
+
+		INPUTS
+		fail, zfail, zpass - GL_KEEP, GL_ZERO, GL_REPLACE, GL_INCR, GL_DECR or
+		       GL_INVERT; each defaults to GL_KEEP
+
+		NOTES
+		There is no stencil buffer: GL_STENCIL_BITS answers 0, and the stencil
+		test passes, as GL 1.1 4.1.4 specifies, so nothing is ever compared or
+		written. The three are stored and answered as GL_STENCIL_FAIL,
+		GL_STENCIL_PASS_DEPTH_FAIL and GL_STENCIL_PASS_DEPTH_PASS.
+
+		Another value in any of the three records GL_INVALID_ENUM and changes
+		none of them.
+
+		SEEALSO
+		glStencilFunc(), glStencilMask()
+
+mgl.lib/glStencilMask
+
+		NAME
+		glStencilMask
+
+		SYNOPSIS
+		glStencilMask( mask )
+
+		glStencilMask( GLuint )
+
+		FUNCTION
+		Sets which stencil bits the stencil operations may write.
+
+		INPUTS
+		mask - the write mask; the default is all ones
+
+		NOTES
+		There is no stencil buffer: GL_STENCIL_BITS answers 0, and the stencil
+		test passes, as GL 1.1 4.1.4 specifies, so nothing is ever compared or
+		written. The mask is stored and answered as GL_STENCIL_WRITEMASK;
+		glGetIntegerv reads it exactly.
+
+		SEEALSO
+		glStencilOp(), glStencilFunc()
+
+mgl.lib/glClearStencil
+
+		NAME
+		glClearStencil
+
+		SYNOPSIS
+		glClearStencil( s )
+
+		glClearStencil( GLint )
+
+		FUNCTION
+		Sets the value glClear writes into the stencil buffer.
+
+		INPUTS
+		s - the clear value; the default is 0
+
+		NOTES
+		There is no stencil buffer, so glClear(GL_STENCIL_BUFFER_BIT) clears
+		nothing. The value is stored and answered as GL_STENCIL_CLEAR_VALUE.
+
+		SEEALSO
+		glClear(), glStencilFunc()
+
+mgl.lib/glAccum
+
+		NAME
+		glAccum
+
+		SYNOPSIS
+		glAccum( op, value )
+
+		glAccum( GLenum, GLfloat )
+
+		FUNCTION
+		Operates on the accumulation buffer.
+
+		INPUTS
+		op - GL_ACCUM, GL_LOAD, GL_RETURN, GL_MULT or GL_ADD
+		value - the operation's operand
+
+		NOTES
+		THERE IS NO ACCUMULATION BUFFER: GL_ACCUM_RED_BITS to
+		GL_ACCUM_ALPHA_BITS answer 0. Every call with a valid op therefore
+		records GL_INVALID_OPERATION, as GL 1.1 4.2.4 specifies when there is
+		no accumulation buffer, and changes nothing.
+
+		Another op records GL_INVALID_ENUM.
+
+		SEEALSO
+		glClearAccum(), glClear()
+
+mgl.lib/glClearAccum
+
+		NAME
+		glClearAccum
+
+		SYNOPSIS
+		glClearAccum( red, green, blue, alpha )
+
+		glClearAccum( GLfloat, GLfloat, GLfloat, GLfloat )
+
+		FUNCTION
+		Sets the value glClear writes into the accumulation buffer.
+
+		INPUTS
+		red, green, blue, alpha - each clamped to [-1,1]; the default is 0
+
+		NOTES
+		There is no accumulation buffer, so glClear(GL_ACCUM_BUFFER_BIT)
+		clears nothing. The clamped values are stored and answered as
+		GL_ACCUM_CLEAR_VALUE, four values.
+
+		SEEALSO
+		glAccum(), glClear()
+
+mgl.lib/glDrawRangeElements
+
+		NAME
+		glDrawRangeElements
+
+		SYNOPSIS
+		glDrawRangeElements( mode, start, end, count, type, indices )
+
+		glDrawRangeElements( GLenum, GLuint, GLuint, GLsizei, GLenum, const GLvoid * )
+
+		FUNCTION
+		Draws count indexed elements of the bound arrays, as glDrawElements
+		does, with the promise that every index lies in [start, end] (GL 1.2).
+
+		INPUTS
+		mode, count, type, indices - as glDrawElements
+		start - the lowest index the draw uses
+		end - the highest index the draw uses
+
+		NOTES
+		The draw is glDrawElements' own: its modes, index types, chunking and
+		locked arrays. start and end are not used, and an index outside them
+		is not checked.
+
+		A negative count or an end below start records GL_INVALID_VALUE and
+		draws nothing.
+
+		GL_MAX_ELEMENTS_VERTICES and GL_MAX_ELEMENTS_INDICES answer the vertex
+		buffer size, the chunk a draw is cut into (see
+		mglChooseVertexBufferSize). glDrawRangeElementsEXT is the same call.
+
+		SEEALSO
+		glDrawElements(), glDrawArrays(), mglChooseVertexBufferSize()
+
+mgl.lib/glColorSubTable
+
+		NAME
+		glColorSubTable
+
+		SYNOPSIS
+		glColorSubTable( target, start, count, format, type, data )
+
+		glColorSubTable( GLenum, GLsizei, GLsizei, GLenum, GLenum, const GLvoid * )
+
+		FUNCTION
+		Replaces entries start to start + count - 1 of the colour table
+		(GL_EXT_paletted_texture).
+
+		INPUTS
+		target - GL_COLOR_TABLE, GL_SHARED_TEXTURE_PALETTE_EXT or GL_TEXTURE_2D,
+		       each the context's one palette, as for glColorTable
+		start - the first entry to replace
+		count - how many
+		format, type - as glColorTable takes them
+		data - count entries
+
+		NOTES
+		The entries are converted as glColorTable converts them, to the
+		table's own base format, and a GL_RGBA source is read A,R,G,B as
+		there. Like glColorTable it reaches the textures uploaded afterwards:
+		the indices are expanded at upload.
+
+		An unknown target, format or type records GL_INVALID_ENUM; a negative
+		start or count, or an end past the table's width, GL_INVALID_VALUE.
+		Neither changes the table. glColorSubTableEXT is the same call.
+
+		SEEALSO
+		glColorTable(), glGetColorTable()
+
+mgl.lib/glGetColorTable
+
+		NAME
+		glGetColorTable
+
+		SYNOPSIS
+		glGetColorTable( target, format, type, table )
+
+		glGetColorTable( GLenum, GLenum, GLenum, GLvoid * )
+
+		FUNCTION
+		Reads the colour table back.
+
+		INPUTS
+		target - as glColorSubTable
+		format - GL_RED, GL_GREEN, GL_BLUE, GL_ALPHA, GL_LUMINANCE,
+		       GL_LUMINANCE_ALPHA, GL_RGB or GL_RGBA
+		type - GL_UNSIGNED_BYTE, GL_BYTE, GL_UNSIGNED_SHORT, GL_SHORT,
+		       GL_UNSIGNED_INT, GL_INT or GL_FLOAT
+		table - receives GL_COLOR_TABLE_WIDTH entries
+
+		NOTES
+		Each entry is taken as GL's RGBA for the table's base format, as
+		glGetTexImage takes a texel: luminance and intensity (L,0,0,1),
+		luminance-alpha (L,0,0,A), alpha (0,0,0,A); GL_LUMINANCE reads the red
+		component. A GL_RGBA destination is written A,R,G,B, the order
+		glColorTable reads, so a table reads back as it was given. The
+		components are 8 bits, converted to the type by GL's rules.
+
+		An unknown target, format or type records GL_INVALID_ENUM and writes
+		nothing. glGetColorTableEXT is the same call.
+
+		SEEALSO
+		glColorTable(), glColorSubTable(), glGetColorTableParameteriv()
+
+mgl.lib/glGetColorTableParameteriv
+
+		NAME
+		glGetColorTableParameteriv
+
+		SYNOPSIS
+		glGetColorTableParameteriv( target, pname, params )
+
+		glGetColorTableParameteriv( GLenum, GLenum, GLint * )
+
+		FUNCTION
+		Reads a parameter of the colour table.
+
+		INPUTS
+		target - as glColorSubTable
+		pname - GL_COLOR_TABLE_FORMAT, GL_COLOR_TABLE_WIDTH, or
+		       GL_COLOR_TABLE_RED_SIZE, _GREEN_SIZE, _BLUE_SIZE, _ALPHA_SIZE,
+		       _LUMINANCE_SIZE or _INTENSITY_SIZE
+		params - receives the value
+
+		NOTES
+		GL_COLOR_TABLE_FORMAT answers the table's base internal format,
+		GL_COLOR_TABLE_WIDTH its number of entries, and each size 8 for a
+		component the base format has, 0 otherwise. Before any glColorTable:
+		GL_RGBA, 0 entries, every size 0. GL_COLOR_TABLE_SCALE and
+		GL_COLOR_TABLE_BIAS are not answered.
+
+		An unknown target or pname records GL_INVALID_ENUM and writes nothing.
+		The _EXT names are the same call and the same values.
+
+		SEEALSO
+		glGetColorTableParameterfv(), glGetColorTable(), glColorTable()
+
+mgl.lib/glGetColorTableParameterfv
+
+		NAME
+		glGetColorTableParameterfv
+
+		SYNOPSIS
+		glGetColorTableParameterfv( target, pname, params )
+
+		glGetColorTableParameterfv( GLenum, GLenum, GLfloat * )
+
+		FUNCTION
+		Reads a parameter of the colour table as a float.
+
+		INPUTS
+		target, pname - as glGetColorTableParameteriv
+		params - receives the value
+
+		NOTES
+		The values glGetColorTableParameteriv answers, converted to GLfloat,
+		and the same refusals.
+
+		SEEALSO
+		glGetColorTableParameteriv()
 
 mgl.lib/gluLookAt
 

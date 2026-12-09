@@ -22,7 +22,7 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
-	1.27 (20261209) - 3 AREAS, one revision for the day.
+	1.27 (20261209) - 4 AREAS, one revision for the day.
 	
 	                  THE LOCAL VIEWER. GL_LIGHT_MODEL_LOCAL_VIEWER is acted on: with it GL_TRUE, a lit draw
 	                  with any light on takes the view direction at each vertex, towards the eye, through
@@ -42,6 +42,15 @@ mgl.lib/--changelog--
 	                  draw with w other than 1 lights from its position divided by w, GL 1.1 2.13.1, so a
 	                  single point light takes them there too. A multitextured draw lit by them takes the
 	                  material's diffuse alpha.
+	
+	                  STENCIL, ACCUMULATION, GLDRAWRANGEELEMENTS AND THE COLOUR-TABLE QUERIES.
+	                  glStencilFunc, glStencilOp, glStencilMask, glClearStencil, glAccum and glClearAccum
+	                  keep GL's state for glGet. There is no stencil and no accumulation buffer:
+	                  GL_STENCIL_BITS and GL_ACCUM_*_BITS answer 0, GL_STENCIL_TEST enables and the stencil
+	                  test passes, glClear ignores both buffers' bits, and glAccum records
+	                  GL_INVALID_OPERATION. glDrawRangeElements draws through glDrawElements.
+	                  glColorSubTable replaces palette entries, and glGetColorTable,
+	                  glGetColorTableParameteriv and glGetColorTableParameterfv read the palette back.
 	
 	1.26 (20261208) - 25 AREAS, one revision for the day.
 	
