@@ -159,8 +159,9 @@ void tex_UpdateExtended(GLcontext context)
 
 	for (u = 0; u < MGL_TEXUNITS; u++)
 	{
-		/* A cube map enables the unit as GL_TEXTURE_2D does (stage C). */
-		if (!*tex_UnitEnable(context, u) && !context->TexUnit[u].EnabledCube)
+		/* A cube map or a 3D texture enables the unit as GL_TEXTURE_2D does. */
+		if (!*tex_UnitEnable(context, u) && !context->TexUnit[u].EnabledCube &&
+		    !context->TexUnit[u].Enabled3D)
 			continue;
 		if (u >= MAX_TEXUNIT || *tex_UnitEnv(context, u) == GL_COMBINE || tex_UnitNeedsExt(context, u))
 		{
@@ -468,8 +469,12 @@ void GLDeleteTextures(GLcontext context, GLsizei n, const GLuint *textures)
 			int u;
 
 			for (u = 0; u < MGL_TEXUNITS; u++)
+			{
 				if (context->TexUnit[u].CubeBinding == (GLint)name)
 					context->TexUnit[u].CubeBinding = 0;
+				if (context->TexUnit[u].Binding3D == (GLint)name)
+					context->TexUnit[u].Binding3D = 0;
+			}
 		}
 
 		if (context->textureObjects[name])
@@ -589,7 +594,8 @@ void tex_FreeTextures(GLcontext context)
 	 * the frees below and the park drain that follows are both safe. */
 	MGLFlushPendingRender(context);
 
-	for (i=0; i<context->textureObjectCount; i++)
+	/* <= : the last slot is glDrawPixels' own texture (context.c). */
+	for (i=0; i<=context->textureObjectCount; i++)
 	{
 		if (context->textureObjects[i])
 		{
@@ -838,9 +844,10 @@ static V3DTexture *tex_ForTarget(GLcontext context, GLenum target)
 {
 	GLint name;
 
-	if (target != GL_TEXTURE_CUBE_MAP)
+	if (target != GL_TEXTURE_CUBE_MAP && target != GL_TEXTURE_3D)
 		return tex_Bound(context);
-	name = context->TexUnit[context->ActiveTexture].CubeBinding;
+	name = (target == GL_TEXTURE_3D) ? context->TexUnit[context->ActiveTexture].Binding3D
+	                                 : context->TexUnit[context->ActiveTexture].CubeBinding;
 	return (name != 0) ? context->textureObjects[name] : NULL;
 }
 
@@ -1125,10 +1132,10 @@ static void tex_SetAnisotropy(GLcontext context, GLenum target, GLint aniso)
  * component, so the TMU's face pick is what reads it). No cube map bound (name
  * 0, the default cube map, which this driver does not have): nothing to set.
  */
-static void tex_CubeParameteri(GLcontext context, GLenum pname, GLint param)
+static void tex_CubeParameteri(GLcontext context, GLenum target, GLenum pname, GLint param)
 {
-	GLint name = context->TexUnit[context->ActiveTexture].CubeBinding;
-	V3DTexture *tex = (name != 0) ? context->textureObjects[name] : NULL;
+	/* GL_TEXTURE_3D's object the same way, its binding instead. */
+	V3DTexture *tex = tex_ForTarget(context, target);
 	v3d_u8 mode;
 
 	switch (pname)
@@ -1170,7 +1177,7 @@ static void tex_CubeParameteri(GLcontext context, GLenum pname, GLint param)
 			if (param < 1)
 				GLFlagError(context, 1, GL_INVALID_VALUE);
 			else
-				tex_SetAnisotropy(context, GL_TEXTURE_CUBE_MAP, param);
+				tex_SetAnisotropy(context, target, param);
 			break;
 		case GL_TEXTURE_BASE_LEVEL:
 		case GL_TEXTURE_MAX_LEVEL:
@@ -1208,11 +1215,11 @@ static void tex_CubeParameteri(GLcontext context, GLenum pname, GLint param)
  * -finline-functions would give each a copy. */
 __attribute__((noinline)) void GLTexParameteri(GLcontext context, GLenum target, GLenum pname, GLint param)
 {
-	/* The cube map's own (stage C). Every other target keeps reaching the
-	 * 2D binding below, as it always has. */
-	if (target == GL_TEXTURE_CUBE_MAP)
+	/* The cube map's own (stage C), and the 3D texture's. Every other target
+	 * keeps reaching the 2D binding below, as it always has. */
+	if (target == GL_TEXTURE_CUBE_MAP || target == GL_TEXTURE_3D)
 	{
-		tex_CubeParameteri(context, pname, param);
+		tex_CubeParameteri(context, target, pname, param);
 		return;
 	}
 
@@ -1412,7 +1419,7 @@ static V3DTexture *tex_Queried(GLcontext context, GLenum target, V3DTexture *def
 {
 	V3DTexture *tex;
 
-	if (target != GL_TEXTURE_2D && target != GL_TEXTURE_CUBE_MAP)
+	if (target != GL_TEXTURE_2D && target != GL_TEXTURE_CUBE_MAP && target != GL_TEXTURE_3D)
 	{
 		GLFlagError(context, 1, GL_INVALID_ENUM);
 		return NULL;
@@ -1519,9 +1526,9 @@ void GLGetTexParameteriv(GLcontext context, GLenum target, GLenum pname, GLint *
  * alignments accept 1, 2, 4 or 8, and the row length and both skips must not
  * be negative. A rejected value leaves the old one in place.
  *
- * The default arm stays silent on purpose: the pname this driver does not
- * implement (GL_UNPACK_LSB_FIRST) is a LEGAL GL name, so answering
- * GL_INVALID_ENUM would be wrong. GL_UNPACK_SWAP_BYTES is kept for the
+ * Every GL 1.1 and 1.2 name is stored; the default arm records nothing for
+ * a name it does not know. GL_UNPACK_LSB_FIRST is glBitmap's bit order
+ * (others.c), the image height and skip the 3D uploads'. GL_UNPACK_SWAP_BYTES is kept for the
  * multi-byte component types (tex_WideToByte) and the packed 8-8-8-8 ones
  * (tex_UnpackType). The packed 16-bit types do not swap.
  *
@@ -1579,6 +1586,24 @@ void GLPixelStorei(GLcontext context, GLenum pname, GLint param)
 			break;
 		case GL_UNPACK_SWAP_BYTES:
 			context->UnpackSwapBytes = (param != 0) ? GL_TRUE : GL_FALSE;
+			break;
+		case GL_UNPACK_LSB_FIRST:   /* glBitmap's bit order (others.c) */
+			context->UnpackLsbFirst = (param != 0) ? GL_TRUE : GL_FALSE;
+			break;
+		/* GL 1.2: a 3D image's rows per slice and slices skipped. */
+		case GL_UNPACK_IMAGE_HEIGHT:
+		case GL_UNPACK_SKIP_IMAGES:
+		case GL_PACK_IMAGE_HEIGHT:
+		case GL_PACK_SKIP_IMAGES:
+			if (param < 0)
+			{
+				GLFlagError(context, 1, GL_INVALID_VALUE);
+				return;
+			}
+			if      (pname == GL_UNPACK_IMAGE_HEIGHT) context->UnpackImageHeight = param;
+			else if (pname == GL_UNPACK_SKIP_IMAGES)  context->UnpackSkipImages  = param;
+			else if (pname == GL_PACK_IMAGE_HEIGHT)   context->PackImageHeight   = param;
+			else                                      context->PackSkipImages    = param;
 			break;
 
 		default:
@@ -1672,6 +1697,38 @@ static void tex_BindCube(GLcontext context, GLuint texture)
 	context->TexUnit[context->ActiveTexture].CubeBinding = (GLint)texture;
 }
 
+/* glBindTexture(GL_TEXTURE_3D), as tex_BindCube: its own binding per unit,
+ * the first bind of an unused name makes a 3D object (V3DTexture.dim3), a
+ * name made for another target is refused, and name 0 binds nothing. */
+static void tex_Bind3D(GLcontext context, GLuint texture)
+{
+	V3DTexture *tex;
+
+	if (texture != 0 && !tex_NameInRange(context, texture))
+	{
+		GLFlagError(context, 1, GL_INVALID_VALUE);
+		return;
+	}
+	if (context->textureObjects == NULL)
+		return;
+	if (texture != 0)
+	{
+		tex = context->textureObjects[texture];
+		if (tex == NULL)
+		{
+			tex = tex_NewObject(context, texture);
+			if (tex != NULL)
+				tex->dim3 = 1;
+		}
+		else if (!tex->dim3)
+		{
+			GLFlagError(context, 1, GL_INVALID_OPERATION);
+			return;
+		}
+	}
+	context->TexUnit[context->ActiveTexture].Binding3D = (GLint)texture;
+}
+
 void GLBindTexture(GLcontext context, GLenum target, GLuint texture)
 {
    int active;
@@ -1687,9 +1744,14 @@ void GLBindTexture(GLcontext context, GLenum target, GLuint texture)
 		tex_BindCube(context, texture);
 		return;
 	}
+	if (target == GL_TEXTURE_3D)
+	{
+		tex_Bind3D(context, texture);
+		return;
+	}
 
-	/* GL_TEXTURE_2D is the only other target this driver has; any other one
-	 * is refused, and the binding is left alone. */
+	/* GL_TEXTURE_2D is the last target this driver has; any other one is
+	 * refused, and the binding is left alone. */
 	if (target != GL_TEXTURE_2D) { GLFlagError(context, 1, GL_INVALID_ENUM); return; }
 
 	/* A name past the end of the tables is refused, not indexed.
@@ -1720,9 +1782,10 @@ void GLBindTexture(GLcontext context, GLenum target, GLuint texture)
 	if (texture != 0 && context->textureObjects[texture] == NULL)
 		(void)tex_NewObject(context, texture);
 
-	/* A name made for the cube map target is not a 2D texture (GL 1.3
-	 * 3.8.12: GL_INVALID_OPERATION, the binding left alone). */
-	if (texture != 0 && context->textureObjects[texture] != NULL && context->textureObjects[texture]->cube)
+	/* A name made for the cube map or the 3D target is not a 2D texture
+	 * (GL 1.3 3.8.12: GL_INVALID_OPERATION, the binding left alone). */
+	if (texture != 0 && context->textureObjects[texture] != NULL &&
+	    (context->textureObjects[texture]->cube || context->textureObjects[texture]->dim3))
 	{
 		GLFlagError(context, 1, GL_INVALID_OPERATION);
 		return;
@@ -2524,6 +2587,15 @@ void GLTexImage2DNoMIP(GLcontext context, GLenum gltarget, GLint level, GLint in
 		GLFlagError(context, 1, GL_INVALID_OPERATION);
 		return;
 	}
+	/* Never into a 3D texture; and a compressed texture's levels above 0
+	 * are glCompressedTexImage2D's -- level 0 here makes it RGBA8 again. */
+	if (context->textureObjects[current] != NULL &&
+	    (context->textureObjects[current]->dim3 ||
+	     (level > 0 && context->textureObjects[current]->block_bytes)))
+	{
+		GLFlagError(context, 1, GL_INVALID_OPERATION);
+		return;
+	}
 
 	/* Float, short, int ... texels: converted to bytes and uploaded through
 	 * the byte path below (tex_WideToBytes). NULL pixels need no conversion
@@ -2649,7 +2721,8 @@ void GLTexImage2DNoMIP(GLcontext context, GLenum gltarget, GLint level, GLint in
 	 * size is treated the same as a brand-new name: free the old GPU
 	 * allocation first (v3d_texture_alloc's own memset would otherwise leak
 	 * it), then reallocate fresh at the new size. */
-	if (tex == NULL || (v3d_u16)width != tex->width || (v3d_u16)height != tex->height)
+	/* A compressed texture is reallocated as RGBA8 at any size. */
+	if (tex == NULL || (v3d_u16)width != tex->width || (v3d_u16)height != tex->height || tex->block_bytes)
 	{
 		if (tex == NULL)
 		{
@@ -2663,6 +2736,7 @@ void GLTexImage2DNoMIP(GLcontext context, GLenum gltarget, GLint level, GLint in
 		}
 		else
 		{
+			gl_InvalidateTexStateCache(tex);   /* its format may change too */
 			v3d_texture_free(&context->device, tex);
 		}
 
@@ -2903,6 +2977,10 @@ void GLTexSubImage2DNoMIP(GLcontext context, GLenum target, GLint level, GLint x
 		tex = NULL;
 	if (tex != NULL && (tex->cube ? (face < 0) : (face >= 0)))
 		tex = NULL;
+	/* Nor into a 3D texture, nor into compressed blocks, which this driver
+	 * does not compress from texels (glCompressedTexSubImage2D does). */
+	if (tex != NULL && (tex->dim3 || tex->block_bytes))
+		tex = NULL;
 	GLFlagError(context, tex == NULL, GL_INVALID_OPERATION);
 	/* GLFlagError records the error but does not return (gl.h) -- without
 	 * this explicit bail-out, `tex` being NULL here would fall straight
@@ -3011,6 +3089,386 @@ void GLTexSubImage2D(GLcontext context, GLenum target, GLint level, GLint xoffse
 	GLTexSubImage2DNoMIP(context, target, level, xoffset, yoffset, width, height, format, type, (GLvoid *)pixels);
 }
 
+/* ------------------------------------------------------------------------
+ * COMPRESSED TEXTURES (GL_ARB_texture_compression, the four formats of
+ * GL_EXT_texture_compression_s3tc) and 3D TEXTURES (GL 1.2). A compressed
+ * texture keeps its blocks as they are, the TMU's BC1, BC2 or BC3; a 3D
+ * texture is RGBA8 slices. Both lay out as MESA's v3d_setup_slices does
+ * (V3DTexture.block_bytes, depth) and upload through v3d_texture_upload_box.
+ * ------------------------------------------------------------------------ */
+
+/* GL's size of a level: v >> level, never below 1. */
+static GLint tex_Minify(GLint v, GLint level)
+{
+	v >>= level;
+	return v ? v : 1;
+}
+
+/* The object `name` names, made if there is none, reallocated by
+ * v3d_texture_alloc_3d (`depth` > 0) or v3d_texture_alloc_compressed, the
+ * sampler state carried across the allocator's memset as GLTexImage2DNoMIP
+ * carries it. NULL, with GL_OUT_OF_MEMORY and the slot emptied, if the
+ * allocation fails. */
+static V3DTexture *tex_Respecify(GLcontext context, GLint name, int width, int height, int depth,
+                                 v3d_u8 block_bytes, v3d_u8 data_format)
+{
+	V3DTexture *tex = context->textureObjects[name];
+	V3DTexture save;
+	int r;
+
+	if (tex == NULL)
+	{
+		tex = tex_NewObject(context, (GLuint)name);
+		if (tex == NULL) { GLFlagError(context, 1, GL_OUT_OF_MEMORY); return NULL; }
+	}
+	else
+	{
+		fbo_TextureChanging(context, tex);
+		tex_SyncBeforeModify(context, tex);
+		gl_InvalidateTexStateCache(tex);
+		v3d_texture_free(&context->device, tex);
+	}
+	save = *tex;
+	r = depth ? v3d_texture_alloc_3d(&context->device, tex, (v3d_u16)width, (v3d_u16)height, (v3d_u16)depth)
+	          : v3d_texture_alloc_compressed(&context->device, tex, (v3d_u16)width, (v3d_u16)height,
+	                                         block_bytes, data_format);
+	if (r < 0)
+	{
+		GLFlagError(context, 1, GL_OUT_OF_MEMORY);
+		gl_InvalidateTexStateCache(tex);
+		if (context->backend.bound_texture[0] == tex) context->backend.bound_texture[0] = NULL;
+		if (context->backend.bound_texture[1] == tex) context->backend.bound_texture[1] = NULL;
+		free(tex);
+		context->textureObjects[name] = NULL;
+		return NULL;
+	}
+	tex->min_filter         = save.min_filter;
+	tex->mag_filter         = save.mag_filter;
+	tex->mip_filter_nearest = save.mip_filter_nearest;
+	tex->wrap_s             = save.wrap_s;
+	tex->wrap_t             = save.wrap_t;
+	tex->wrap_r             = save.wrap_r;
+	tex->texenv_mode        = save.texenv_mode;
+	tex->base_level         = save.base_level;
+	tex->max_level_gl       = save.max_level_gl;
+	tex->min_lod            = save.min_lod;
+	tex->max_lod            = save.max_lod;
+	tex->lod_key            = V3D_TEX_LOD_KEY(tex);
+	tex->border_r           = save.border_r;
+	tex->border_g           = save.border_g;
+	tex->border_b           = save.border_b;
+	tex->border_a           = save.border_a;
+	tex->border_key         = V3D_TEX_BORDER_KEY(tex);
+	tex->max_aniso          = save.max_aniso;
+	tex->wrap_clamp_gl      = save.wrap_clamp_gl;
+	return tex;
+}
+
+/* The levels a chain from width x height x depth down to 1x1x1 has. */
+static v3d_u8 tex_ChainLevels(v3d_u32 w, v3d_u32 h, v3d_u32 d)
+{
+	v3d_u8 n = 1;
+
+	while (w > 1 || h > 1 || d > 1)
+	{
+		w = (w > 1) ? w >> 1 : 1; h = (h > 1) ? h >> 1 : 1; d = (d > 1) ? d >> 1 : 1;
+		n++;
+	}
+	return n;
+}
+
+/* An S3TC internalformat's block bytes and BC format; 0 if it is none. */
+static int tex_S3TC(GLenum internalformat, v3d_u8 *bytes, v3d_u8 *fmt)
+{
+	switch (internalformat)
+	{
+		case GL_COMPRESSED_RGB_S3TC_DXT1_EXT:
+		case GL_COMPRESSED_RGBA_S3TC_DXT1_EXT: *bytes = 8;  *fmt = V3D_TEXDATA_BC1; return 1;
+		case GL_COMPRESSED_RGBA_S3TC_DXT3_EXT: *bytes = 16; *fmt = V3D_TEXDATA_BC2; return 1;
+		case GL_COMPRESSED_RGBA_S3TC_DXT5_EXT: *bytes = 16; *fmt = V3D_TEXDATA_BC3; return 1;
+	}
+	return 0;
+}
+
+/* Level 0 (re)defines the texture at the new size; a level above it must
+ * have that level's size, and promotes the texture to a chain. The blocks
+ * go in as they are; DXT1 RGB reads alpha 1 (the TMU's BC1 with alpha
+ * swizzled to one, as MESA has it). GL_TEXTURE_2D only. */
+void GLCompressedTexImage2D(GLcontext context, GLenum target, GLint level, GLenum internalformat,
+                            GLsizei width, GLsizei height, GLint border, GLsizei imageSize, const GLvoid *data)
+{
+	GLint name = *tex_UnitBinding(context, (int)context->ActiveTexture);
+	V3DTexture *tex;
+	v3d_u8 bb, fmt;
+	GLint bw = (width + 3) / 4, bh = (height + 3) / 4;
+
+	if (target != GL_TEXTURE_2D || !tex_S3TC(internalformat, &bb, &fmt))
+	{
+		GLFlagError(context, 1, GL_INVALID_ENUM);
+		return;
+	}
+	if (level < 0 || border != 0 || width < 0 || height < 0 ||
+	    width > MGL_MAX_TEXTURE_SIZE || height > MGL_MAX_TEXTURE_SIZE || imageSize != bw * bh * bb)
+	{
+		GLFlagError(context, 1, GL_INVALID_VALUE);
+		return;
+	}
+	tex = context->textureObjects[name];
+	if (tex != NULL && (tex->cube || tex->dim3))
+	{
+		GLFlagError(context, 1, GL_INVALID_OPERATION);
+		return;
+	}
+
+	if (level == 0)
+	{
+		tex = tex_Respecify(context, name, width, height, 0, bb, fmt);
+		if (tex == NULL)
+			return;
+		tex->no_alpha = (v3d_u8)tex_InternalFormatNoAlpha(
+			(internalformat == GL_COMPRESSED_RGB_S3TC_DXT1_EXT) ? GL_RGB : GL_RGBA);
+		tex->color_renderable = 0;
+		tex->alpha_only = 0;
+	}
+	else
+	{
+		v3d_u32 ww = (v3d_u32)tex_Minify(tex ? tex->width : 0, level), wh = (v3d_u32)tex_Minify(tex ? tex->height : 0, level);
+
+		/* Into the chain of a compressed texture of the same format only. */
+		if (tex == NULL || tex->width == 0 || tex->block_bytes != bb || tex->data_format != fmt)
+		{
+			GLFlagError(context, 1, GL_INVALID_OPERATION);
+			return;
+		}
+		if ((v3d_u32)width != ww || (v3d_u32)height != wh)
+		{
+			GLFlagError(context, 1, GL_INVALID_VALUE);
+			return;
+		}
+		fbo_TextureChanging(context, tex);
+		tex_SyncBeforeModify(context, tex);
+		if (tex->num_levels <= level &&
+		    v3d_texture_alloc_mipchain(&context->device, tex, tex_ChainLevels(tex->width, tex->height, 1)) < 0)
+			return;   /* out of memory: stays as it was */
+		gl_InvalidateTexStateCache(tex);
+	}
+	v3d_texture_upload_box(&context->device, tex, (v3d_u8)level, 0, data, (v3d_u32)(bw * bb),
+	                       0, 0, bw, bh, 1);
+}
+
+/* A 4x4-aligned box of whole blocks (or reaching the level's edge) of a
+ * compressed texture of the same format, as GL_EXT_texture_compression_s3tc
+ * requires; anything else is GL_INVALID_OPERATION. */
+void GLCompressedTexSubImage2D(GLcontext context, GLenum target, GLint level, GLint xoffset, GLint yoffset,
+                               GLsizei width, GLsizei height, GLenum format, GLsizei imageSize, const GLvoid *data)
+{
+	V3DTexture *tex = context->textureObjects[*tex_UnitBinding(context, (int)context->ActiveTexture)];
+	v3d_u8 bb, fmt;
+	GLint lw, lh, bw = (width + 3) / 4, bh = (height + 3) / 4;
+
+	if (target != GL_TEXTURE_2D || !tex_S3TC(format, &bb, &fmt))
+	{
+		GLFlagError(context, 1, GL_INVALID_ENUM);
+		return;
+	}
+	if (tex == NULL || tex->width == 0 || tex->block_bytes != bb || tex->data_format != fmt ||
+	    level < 0 || level >= (GLint)tex->num_levels || level > (GLint)tex->max_level_uploaded ||
+	    (tex->no_alpha == V3D_TEXBASE_NOALPHA) != (format == GL_COMPRESSED_RGB_S3TC_DXT1_EXT))
+	{
+		GLFlagError(context, 1, GL_INVALID_OPERATION);
+		return;
+	}
+	lw = tex_Minify(tex->width, level);
+	lh = tex_Minify(tex->height, level);
+	if (xoffset < 0 || yoffset < 0 || width < 0 || height < 0 ||
+	    xoffset + width > lw || yoffset + height > lh || imageSize != bw * bh * bb)
+	{
+		GLFlagError(context, 1, GL_INVALID_VALUE);
+		return;
+	}
+	if ((xoffset & 3) || (yoffset & 3) || ((width & 3) && xoffset + width != lw) ||
+	    ((height & 3) && yoffset + height != lh))
+	{
+		GLFlagError(context, 1, GL_INVALID_OPERATION);
+		return;
+	}
+	if (data == NULL || width == 0 || height == 0)
+		return;
+	fbo_TextureChanging(context, tex);
+	tex_SyncBeforeModify(context, tex);
+	v3d_texture_upload_box(&context->device, tex, (v3d_u8)level, 0, data, (v3d_u32)(bw * bb),
+	                       xoffset / 4, yoffset / 4, bw, bh, 0);
+}
+
+/* Slice z of a 3D image as RGBA8, converted as glTexImage2D converts a 2D
+ * one: GL_UNPACK_IMAGE_HEIGHT rows a slice (the image's height when 0),
+ * GL_UNPACK_SKIP_IMAGES slices skipped, folded into the row skip the 2D
+ * conversion honours. NULL on GL_OUT_OF_MEMORY; free with tex_Free. */
+static void *tex_Slice3D(GLcontext context, const GLvoid *pixels, int width, int height, int z,
+                         GLenum format, GLenum type, int no_alpha)
+{
+	GLint skiprows = context->CurUnpackSkipRows;
+	GLint ih = (context->UnpackImageHeight > 0) ? context->UnpackImageHeight : height;
+	void *rgba = NULL;
+	int srcfmt;
+
+	context->CurUnpackSkipRows = skiprows + (context->UnpackSkipImages + z) * ih;
+	if (tex_IsWideType(type))
+	{
+		GLubyte *bytes = tex_WideToBytes(context, pixels, width, height, format, type);
+
+		if (bytes != NULL)
+		{
+			tex_UnpackSave sv;
+
+			tex_TightUnpack(context, &sv);
+			srcfmt = tex_GLFormatToSrcFmt(format, GL_UNSIGNED_BYTE);
+			rgba = (srcfmt < 0) ? NULL : tex_ConvertToRGBA8(context, bytes, width, height, srcfmt, no_alpha);
+			tex_RestoreUnpack(context, &sv);
+			tex_Free(bytes);
+		}
+	}
+	else
+	{
+		srcfmt = tex_GLFormatToSrcFmt((type == MGL_UNSIGNED_SHORT_5_6_5 || type == MGL_UNSIGNED_SHORT_4_4_4_4)
+		                              ? type : format, type);
+		if (srcfmt >= 0)
+			rgba = tex_ConvertToRGBA8(context, (const GLubyte *)pixels, width, height, srcfmt, no_alpha);
+	}
+	context->CurUnpackSkipRows = skiprows;
+	return rgba;
+}
+
+/* The format and type checks glTexImage2D makes, for the 3D calls: a code
+ * to record, or 0. */
+static GLenum tex_Check3D(GLcontext context, GLenum format, GLenum *type)
+{
+	GLenum err = tex_TypeError(format, *type);
+
+	if (err != 0)
+		return err;
+	*type = tex_UnpackType(context, *type);
+	if (!tex_IsWideType(*type) &&
+	    tex_GLFormatToSrcFmt((*type == MGL_UNSIGNED_SHORT_5_6_5 || *type == MGL_UNSIGNED_SHORT_4_4_4_4)
+	                         ? *type : format, *type) < 0)
+		return GL_INVALID_ENUM;
+	return 0;
+}
+
+/* Into the active unit's GL_TEXTURE_3D binding (name 0, the default 3D
+ * texture, this driver does not have: GL_INVALID_OPERATION). Level 0
+ * (re)defines it; a level above must have that level's size and promotes it
+ * to a chain. Each side 0 to MGL_MAX_3D_TEXTURE_SIZE. */
+void GLTexImage3D(GLcontext context, GLenum target, GLint level, GLint internalformat, GLsizei width,
+                  GLsizei height, GLsizei depth, GLint border, GLenum format, GLenum type, const GLvoid *pixels)
+{
+	GLint name = context->TexUnit[context->ActiveTexture].Binding3D;
+	V3DTexture *tex;
+	GLenum err;
+	int z;
+
+	if (target != GL_TEXTURE_3D) { GLFlagError(context, 1, GL_INVALID_ENUM); return; }
+	err = tex_Check3D(context, format, &type);
+	if (err != 0) { GLFlagError(context, 1, err); return; }
+	if (level < 0 || border != 0 || width < 0 || height < 0 || depth < 0 ||
+	    width > MGL_MAX_3D_TEXTURE_SIZE || height > MGL_MAX_3D_TEXTURE_SIZE || depth > MGL_MAX_3D_TEXTURE_SIZE)
+	{
+		GLFlagError(context, 1, GL_INVALID_VALUE);
+		return;
+	}
+	if (name == 0) { GLFlagError(context, 1, GL_INVALID_OPERATION); return; }
+	tex = context->textureObjects[name];
+
+	if (level == 0)
+	{
+		tex = tex_Respecify(context, name, width, height, depth, 0, 0);
+		if (tex == NULL)
+			return;
+		tex->dim3 = 1;
+		tex->no_alpha = (v3d_u8)tex_InternalFormatNoAlpha(internalformat);
+		tex->color_renderable = 0;
+		tex->alpha_only = (v3d_u8)(tex->no_alpha == V3D_TEXBASE_ALPHA);
+	}
+	else
+	{
+		if (tex == NULL || !tex->dim3 || tex->width == 0)
+		{
+			GLFlagError(context, 1, GL_INVALID_OPERATION);
+			return;
+		}
+		if (width != tex_Minify(tex->width, level) || height != tex_Minify(tex->height, level) ||
+		    depth != tex_Minify(tex->depth, level))
+		{
+			GLFlagError(context, 1, GL_INVALID_VALUE);
+			return;
+		}
+		fbo_TextureChanging(context, tex);
+		tex_SyncBeforeModify(context, tex);
+		if (tex->num_levels <= level &&
+		    v3d_texture_alloc_mipchain(&context->device, tex,
+		                               tex_ChainLevels(tex->width, tex->height, tex->depth)) < 0)
+			return;   /* out of memory: stays as it was */
+		gl_InvalidateTexStateCache(tex);
+	}
+
+	for (z = 0; z < depth; z++)
+	{
+		void *rgba = NULL;
+
+		if (pixels != NULL)
+		{
+			rgba = tex_Slice3D(context, pixels, width, height, z, format, type, tex->no_alpha);
+			if (rgba == NULL) { GLFlagError(context, 1, GL_OUT_OF_MEMORY); return; }
+		}
+		v3d_texture_upload_box(&context->device, tex, (v3d_u8)level, (v3d_u32)z, rgba,
+		                       (v3d_u32)(width * 4), 0, 0, width, height, 1);
+		if (rgba != NULL)
+			tex_Free(rgba);
+	}
+	if (depth == 0)
+		v3d_texture_upload_box(&context->device, tex, (v3d_u8)level, 0, NULL, 0, 0, 0, 0, 0, 1);
+}
+
+void GLTexSubImage3D(GLcontext context, GLenum target, GLint level, GLint xoffset, GLint yoffset,
+                     GLint zoffset, GLsizei width, GLsizei height, GLsizei depth, GLenum format,
+                     GLenum type, const GLvoid *pixels)
+{
+	GLint name = context->TexUnit[context->ActiveTexture].Binding3D;
+	V3DTexture *tex = (name != 0) ? context->textureObjects[name] : NULL;
+	GLenum err;
+	int z;
+
+	if (target != GL_TEXTURE_3D) { GLFlagError(context, 1, GL_INVALID_ENUM); return; }
+	err = tex_Check3D(context, format, &type);
+	if (err != 0) { GLFlagError(context, 1, err); return; }
+	if (tex == NULL || !tex->dim3 || tex->width == 0 || level < 0 ||
+	    level >= (GLint)tex->num_levels || level > (GLint)tex->max_level_uploaded)
+	{
+		GLFlagError(context, 1, GL_INVALID_OPERATION);
+		return;
+	}
+	if (xoffset < 0 || yoffset < 0 || zoffset < 0 || width < 0 || height < 0 || depth < 0 ||
+	    xoffset + width > tex_Minify(tex->width, level) || yoffset + height > tex_Minify(tex->height, level) ||
+	    zoffset + depth > tex_Minify(tex->depth, level))
+	{
+		GLFlagError(context, 1, GL_INVALID_VALUE);
+		return;
+	}
+	if (pixels == NULL || width == 0 || height == 0)
+		return;
+	fbo_TextureChanging(context, tex);
+	tex_SyncBeforeModify(context, tex);
+	for (z = 0; z < depth; z++)
+	{
+		void *rgba = tex_Slice3D(context, pixels, width, height, z, format, type, tex->no_alpha);
+
+		if (rgba == NULL) { GLFlagError(context, 1, GL_OUT_OF_MEMORY); return; }
+		v3d_texture_upload_box(&context->device, tex, (v3d_u8)level, (v3d_u32)(zoffset + z), rgba,
+		                       (v3d_u32)(width * 4), xoffset, yoffset, width, height, 0);
+		tex_Free(rgba);
+	}
+}
+
 /* Level l+1 from level l: each texel the rounded mean of a 2x2 box, a
  * one-texel edge reusing its row or column -- ogles2's box_down. */
 static void tex_BoxDown(const GLubyte *src, int sw, int sh, GLubyte *dst, int dw, int dh)
@@ -3054,7 +3512,8 @@ void GLGenerateMipmap(GLcontext context, GLenum target)
 		return;
 	}
 	tex = context->textureObjects[current];
-	if (!tex || !tex->texture_mem.hostptr)
+	/* Not of compressed blocks: the levels are made from RGBA8 texels. */
+	if (!tex || !tex->texture_mem.hostptr || tex->block_bytes)
 	{
 		GLFlagError(context, 1, GL_INVALID_OPERATION);
 		return;

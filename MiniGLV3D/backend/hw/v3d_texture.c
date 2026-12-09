@@ -183,11 +183,14 @@ static void v3d_texture_level_layout(v3d_u32 level_w, v3d_u32 level_h,
 }
 
 /* v3d_texture_alloc for `faces` faces: 1, a 2D texture; 6, a cube map, each
- * face's level 0 at f * cube_stride (V3DTexture.cube). */
+ * face's level 0 at f * cube_stride (V3DTexture.cube). `depth` slices for a
+ * 3D texture (0: none); block_bytes 8 or 16 for 4x4 blocks in data_format
+ * (V3DTexture.block_bytes), 0 for RGBA8 texels. */
 static int v3d_texture_alloc_faces(V3DDevice* device, V3DTexture* tex, v3d_u16 width, v3d_u16 height,
-                                   int faces)
+                                   int faces, v3d_u16 depth, v3d_u8 block_bytes, v3d_u8 data_format)
 {
-    v3d_u32 numComponents = 4;
+    v3d_u32 numComponents = block_bytes ? block_bytes : 4;
+    v3d_u32 bw = block_bytes ? 4 : 1;
     v3d_u32 utile_w, utile_h, mb_width, mb_height;
     v3d_u32 padded_width, padded_height;
     v3d_u32 bytes, stride = 0;
@@ -224,8 +227,8 @@ static int v3d_texture_alloc_faces(V3DDevice* device, V3DTexture* tex, v3d_u16 w
         /* The decision lives in v3d_texture_level_layout so the mip chain
          * runs the identical code rather than a second copy of it. */
         v3d_u32 ub_pad = 0;
-        v3d_texture_level_layout((v3d_u32)width, (v3d_u32)height, utile_w, utile_h,
-                                 &format, &padded_width, &padded_height, &ub_pad);
+        v3d_texture_level_layout(((v3d_u32)width + bw - 1) / bw, ((v3d_u32)height + bw - 1) / bw,
+                                 utile_w, utile_h, &format, &padded_width, &padded_height, &ub_pad);
         tex->ub_pad = (v3d_u8)ub_pad;
     }
 
@@ -233,7 +236,7 @@ static int v3d_texture_alloc_faces(V3DDevice* device, V3DTexture* tex, v3d_u16 w
 
     /* A cube map: six faces, each starting 64-byte aligned after the one
      * before (MESA's cube_map_stride: level 0's end, aligned to 64). */
-    bytes = padded_width * padded_height * numComponents;
+    bytes = padded_width * padded_height * numComponents * (depth ? (v3d_u32)depth : 1);
     if (faces > 1)
     {
         stride = V3D_ALIGN(bytes, 64);
@@ -275,17 +278,48 @@ static int v3d_texture_alloc_faces(V3DDevice* device, V3DTexture* tex, v3d_u16 w
         tex->cube = 1;
         tex->cube_stride = stride;
     }
+    tex->block_bytes = block_bytes;
+    tex->data_format = data_format;
+    tex->depth = depth;
+    tex->dim3 = depth ? 1 : 0;
     return 0;
 }
 
 int v3d_texture_alloc(V3DDevice* device, V3DTexture* tex, v3d_u16 width, v3d_u16 height)
 {
-    return v3d_texture_alloc_faces(device, tex, width, height, 1);
+    return v3d_texture_alloc_faces(device, tex, width, height, 1, 0, 0, 0);
 }
 
 int v3d_texture_alloc_cube(V3DDevice* device, V3DTexture* tex, v3d_u16 size)
 {
-    return v3d_texture_alloc_faces(device, tex, size, size, 6);
+    return v3d_texture_alloc_faces(device, tex, size, size, 6, 0, 0, 0);
+}
+
+int v3d_texture_alloc_compressed(V3DDevice* device, V3DTexture* tex, v3d_u16 width, v3d_u16 height,
+                                 v3d_u8 block_bytes, v3d_u8 data_format)
+{
+    return v3d_texture_alloc_faces(device, tex, width, height, 1, 0, block_bytes, data_format);
+}
+
+int v3d_texture_alloc_3d(V3DDevice* device, V3DTexture* tex, v3d_u16 width, v3d_u16 height, v3d_u16 depth)
+{
+    return v3d_texture_alloc_faces(device, tex, width, height, 1, depth ? depth : 1, 0, 0);
+}
+
+/* v3d_texture.h's backend-local BC names are the texture state's own types. */
+typedef char v3d_texdata_bc1_pin[(V3D_TEXDATA_BC1 == V3D_TEXTURE_DATA_FORMAT_BC1) ? 1 : -1];
+typedef char v3d_texdata_bc2_pin[(V3D_TEXDATA_BC2 == V3D_TEXTURE_DATA_FORMAT_BC2) ? 1 : -1];
+typedef char v3d_texdata_bc3_pin[(V3D_TEXDATA_BC3 == V3D_TEXTURE_DATA_FORMAT_BC3) ? 1 : -1];
+
+/* MESA's v3d_setup_slices: level 0 has the real depth, every level below it
+ * the power-of-two padded one's (v3d_get_dimension_mpad(depth, 1, 1) * 2). */
+v3d_u32 v3d_texture_level_depth(const V3DTexture* tex, v3d_u8 level)
+{
+    if (!tex->depth)
+        return 1;
+    if (level == 0)
+        return tex->depth;
+    return v3d_minify(v3d_next_pot(v3d_minify((v3d_u32)tex->depth, 1)) * 2, level);
 }
 
 /*
@@ -315,7 +349,10 @@ int v3d_texture_alloc_cube(V3DDevice* device, V3DTexture* tex, v3d_u16 size)
  */
 int v3d_texture_alloc_mipchain(V3DDevice* device, V3DTexture* tex, v3d_u8 want_levels)
 {
-    v3d_u32 numComponents = 4;
+    /* A compressed texture's levels count 4x4 blocks of block_bytes; a 3D
+     * texture's hold v3d_texture_level_depth slices each (V3DTexture). */
+    v3d_u32 numComponents = tex->block_bytes ? tex->block_bytes : 4;
+    v3d_u32 bw = tex->block_bytes ? 4 : 1;
     v3d_u32 utile_w = v3d_utile_width((int)numComponents);
     v3d_u32 utile_h = v3d_utile_height((int)numComponents);
     v3d_u32 mb_height = utile_h * 2;
@@ -336,10 +373,11 @@ int v3d_texture_alloc_mipchain(V3DDevice* device, V3DTexture* tex, v3d_u8 want_l
     if (want_levels > V3D_MAX_MIP_LEVELS) want_levels = V3D_MAX_MIP_LEVELS;
     if (tex->num_levels >= want_levels) return 0;  /* already big enough */
 
-    /* pot_* per MESA's v3d_get_dimension_mpad(dim, 1): next power of two of
-     * the level-1 dimension, doubled back to level-0 scale. */
-    pot_w = v3d_next_pot(v3d_minify((v3d_u32)tex->width, 1)) * 2;
-    pot_h = v3d_next_pot(v3d_minify((v3d_u32)tex->height, 1)) * 2;
+    /* pot_* per MESA's v3d_get_dimension_mpad(dim, 1, block): the next power
+     * of two of the level-1 dimension in blocks, doubled back to level-0
+     * scale, in texels. */
+    pot_w = v3d_next_pot((v3d_minify((v3d_u32)tex->width, 1) + bw - 1) / bw) * bw * 2;
+    pot_h = v3d_next_pot((v3d_minify((v3d_u32)tex->height, 1) + bw - 1) / bw) * bw * 2;
 
     memcpy(saved_levels, tex->levels, sizeof(tex->levels));
     for (i = (int)want_levels - 1; i >= 0; i--)
@@ -351,9 +389,10 @@ int v3d_texture_alloc_mipchain(V3DDevice* device, V3DTexture* tex, v3d_u8 want_l
         enum v3d_memory_format fmt;
         v3d_u32 pw, ph, ubp, sz;
 
-        v3d_texture_level_layout(lw, lh, utile_w, utile_h, &fmt, &pw, &ph, &ubp);
+        v3d_texture_level_layout((lw + bw - 1) / bw, (lh + bw - 1) / bw, utile_w, utile_h,
+                                 &fmt, &pw, &ph, &ubp);
 
-        sz = ph * pw * numComponents;
+        sz = ph * pw * numComponents * v3d_texture_level_depth(tex, (v3d_u8)i);
 
         tex->levels[i].offset = offset;
         tex->levels[i].stride = pw * numComponents;
@@ -381,7 +420,7 @@ int v3d_texture_alloc_mipchain(V3DDevice* device, V3DTexture* tex, v3d_u8 want_l
             tex->levels[i].offset += pad;
     }
 
-    level0_size = (v3d_u32)tex->levels[0].padded_h * tex->levels[0].stride;
+    level0_size = (v3d_u32)tex->levels[0].padded_h * tex->levels[0].stride * v3d_texture_level_depth(tex, 0);
 
     /* A cube map: six trees, each from a 64-byte aligned start after the one
      * before (MESA: cube_map_stride = align(level 0's offset + size, 64)). */
@@ -919,11 +958,54 @@ static void v3d_texture_upload_box_at(V3DDevice* device, V3DTexture* tex, v3d_u8
     CachePreDMA(tex->texture_mem.hostptr, &len, 0);
 }
 
+/* Compressed and 3D textures (V3DTexture.block_bytes, depth): one box of one
+ * slice, in elements, at MESA's v3d_layer_offset -- the level's offset plus
+ * z slices of padded_h * stride. As the uploads above otherwise. */
+void v3d_texture_upload_box(V3DDevice* device, V3DTexture* tex, v3d_u8 level, v3d_u32 z,
+                            const void* src, v3d_u32 srcStride,
+                            int x, int y, int width, int height, int defines)
+{
+    struct ExecBase* const SysBase = device->sysbase;
+    v3d_u32 cpp = tex->block_bytes ? tex->block_bytes : 4;
+    v3d_u32 bw = tex->block_bytes ? 4 : 1;
+    v3d_u32 level_w, level_h;
+    char* tiledData;
+    v3d_texture_box box;
+    ULONG len;
+
+    if (level >= tex->num_levels || z >= v3d_texture_level_depth(tex, level)) return;
+
+    level_w = (v3d_minify((v3d_u32)tex->width, (v3d_u32)level) + bw - 1) / bw;
+    level_h = (v3d_minify((v3d_u32)tex->height, (v3d_u32)level) + bw - 1) / bw;
+    tiledData = (char*)V3D_ALIGN_UP((v3d_uintptr)tex->texture_mem.hostptr, 256) + tex->levels[level].offset
+                + z * (v3d_u32)tex->levels[level].padded_h * tex->levels[level].stride;
+
+    box.x = x; box.y = y; box.z = 0;
+    box.width = width; box.height = height; box.depth = 1;
+    if (src)
+        v3d_store_tiled_image(tiledData, level_w * cpp, (void*)src, srcStride,
+                              (enum v3d_memory_format)tex->levels[level].tiling_format, (int)cpp,
+                              (int)v3d_texture_tiling_h(tex, level, level_h), &box);
+
+    len = (ULONG)tex->texture_mem.size;
+    CachePreDMA(tex->texture_mem.hostptr, &len, 0);
+
+    if (defines)
+    {
+        if (level > tex->max_level_uploaded)
+            tex->max_level_uploaded = level;
+        tex->resident = 1;
+        tex->dirty = 0;
+    }
+}
+
+/* In UIF blocks, which are two utiles high: 8 rows of RGBA8, 4 of blocks. */
 v3d_u32 v3d_texture_level0_ub(const V3DTexture* tex)
 {
     if (tex->levels[0].tiling_format == V3D_MEMORY_FORMAT_UIF_XOR ||
         tex->levels[0].tiling_format == V3D_MEMORY_FORMAT_UIF_NO_XOR)
-        return (v3d_u32)tex->levels[0].padded_h / 8;
+        return (v3d_u32)tex->levels[0].padded_h /
+               (2 * v3d_utile_height(tex->block_bytes ? (int)tex->block_bytes : 4));
     return 0;
 }
 
@@ -1240,7 +1322,18 @@ void v3d_texture_emit_state(V3DDevice* device, V3DContext* context, V3DTexture* 
         ts->image_depth_lo = 6;
         ts->array_stride_64_byte_aligned = tex->cube_stride >> 6;
     }
-    ts->texture_type = V3D_TEXTURE_DATA_FORMAT_RGBA8;
+    /* A 3D texture: its depth, and level 0's slice size as the stride
+     * between slices (MESA: cube_map_stride = slices[0].size for 3D); TMUR
+     * carries r (drawext.c). */
+    if (tex->dim3)
+    {
+        ts->image_depth_lo = tex->depth & 0x3FF;
+        ts->image_depth_hi = tex->depth >> 10;
+        ts->array_stride_64_byte_aligned =
+            ((v3d_u32)tex->levels[0].padded_h * tex->levels[0].stride) >> 6;
+    }
+    /* A compressed texture's own BC format; every other is RGBA8. */
+    ts->texture_type = tex->data_format ? tex->data_format : V3D_TEXTURE_DATA_FORMAT_RGBA8;
     ts->swizzle_r = v3d_SWIZZLE_RED;
     ts->swizzle_g = v3d_SWIZZLE_GREEN;
     ts->swizzle_b = v3d_SWIZZLE_BLUE;
@@ -1333,7 +1426,7 @@ void v3d_texture_emit_state(V3DDevice* device, V3DContext* context, V3DTexture* 
                  (tex->wrap_t == V3D_TEXWRAP_CLAMP)  ? V3D_WRAP_MODE_CLAMP  : V3D_WRAP_MODE_BORDER;
     /* A cube map's GL_TEXTURE_WRAP_R, as MESA sets wrap_r from the sampler
      * state; a 2D texture's stays the memset's REPEAT. */
-    if (tex->cube)
+    if (tex->cube || tex->dim3)
         ss->wrap_r = (tex->wrap_r == V3D_TEXWRAP_REPEAT) ? V3D_WRAP_MODE_REPEAT :
                      (tex->wrap_r == V3D_TEXWRAP_CLAMP)  ? V3D_WRAP_MODE_CLAMP  : V3D_WRAP_MODE_BORDER;
     /* LOD clamp. With a real chain, open the range up to the levels that

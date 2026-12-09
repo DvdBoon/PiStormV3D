@@ -162,6 +162,7 @@ static MGLColor s_compile_colour;   /* current colour at glNewList: GL_COMPILE l
 static MGLNormal s_compile_normal;  /* the same for the current normal */
 static GLint    s_compile_bind[MGL_TEXUNITS];  /* and the four units' bindings, and the active unit */
 static GLint    s_compile_cube[MGL_TEXUNITS];  /* and their cube map bindings (TexUnit[].CubeBinding) */
+static GLint    s_compile_3d[MGL_TEXUNITS];    /* and 3D bindings (TexUnit[].Binding3D) */
 static GLuint   s_compile_active;
 
 /* Set while a list is compiled and none is being executed: the state calls
@@ -500,6 +501,7 @@ void GLNewList(GLcontext context, GLuint list, GLenum mode)
     {
         s_compile_bind[u] = *tex_UnitBinding(context, u);
         s_compile_cube[u] = context->TexUnit[u].CubeBinding;
+        s_compile_3d[u]   = context->TexUnit[u].Binding3D;
     }
     s_compile_active  = context->ActiveTexture;
     dl_SetRecord();
@@ -529,7 +531,7 @@ void GLEndList(GLcontext context)
             GLint  now = *tex_UnitBinding(context, (int)u);
 
             if (t != 0 && (context->textureObjects == NULL || context->textureObjects[t] == NULL ||
-                           context->textureObjects[t]->cube))
+                           context->textureObjects[t]->cube || context->textureObjects[t]->dim3))
                 t = 0;
             if (t != now)
             {
@@ -547,6 +549,17 @@ void GLEndList(GLcontext context)
             {
                 GLActiveTextureARB(context, GL_TEXTURE0_ARB + u);
                 GLBindTexture(context, GL_TEXTURE_CUBE_MAP, (GLuint)t);
+            }
+            /* And its 3D texture binding. */
+            t   = s_compile_3d[u];
+            now = context->TexUnit[u].Binding3D;
+            if (t != 0 && (context->textureObjects == NULL || context->textureObjects[t] == NULL ||
+                           !context->textureObjects[t]->dim3))
+                t = 0;
+            if (t != now)
+            {
+                GLActiveTextureARB(context, GL_TEXTURE0_ARB + u);
+                GLBindTexture(context, GL_TEXTURE_3D, (GLuint)t);
             }
         }
         GLActiveTextureARB(context, GL_TEXTURE0_ARB + s_compile_active);

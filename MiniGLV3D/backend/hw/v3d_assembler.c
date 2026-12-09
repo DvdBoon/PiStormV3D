@@ -13873,7 +13873,7 @@ static int gen_nargs(int func)
  * for a cube map (stage C). Its lookup writes as many TMU registers. */
 static int gen_ncomp(const V3DGenUnit* U)
 {
-    return (U->target == V3D_GEN_TARGET_CUBE) ? 3 : 2;
+    return (U->target != V3D_GEN_TARGET_2D) ? 3 : 2;   /* a cube map's or a 3D texture's r */
 }
 
 /* Every enabled unit's coordinate words, in unit order. */
@@ -14134,21 +14134,23 @@ static void gen_fragment(v3d_gen* g, const V3DGenKey* k)
         }
         for (j = start; j < i; j++)
         {
-            int cube;
+            int cube, three;
 
             u = units[j];
             cube = (k->unit[u].target == V3D_GEN_TARGET_CUBE);
+            three = (k->unit[u].target != V3D_GEN_TARGET_2D);
             gen_line(g, "nop ; nop ; ldvary.r0 ; wrtmuc");
             gen_uniform(g, V3D_GEN_U_TMU_P0 + u);
             gen_line(g, "nop ; fmul r1, r0, rf0 ; wrtmuc");
             gen_uniform(g, V3D_GEN_U_TMU_P1 + u);
             gen_line(g, "fadd rf3, r1, r5 ; nop ; ldvary.r0");
             gen_line(g, "nop ; fmul r1, r0, rf0");
-            if (cube)
+            if (three)
             {
-                /* A cube map: t, then r (its third varying), then s to
-                 * TMUSCM, the cube map's trigger, below (MESA's v3d_tex.c:
-                 * TMUT, TMUR, then the retiring write). */
+                /* A cube map or a 3D texture: t, then r (its third
+                 * varying), then s to TMUSCM, the cube map's trigger, or
+                 * TMUS, below (MESA's v3d_tex.c: TMUT, TMUR, then the
+                 * retiring write). */
                 gen_line(g, "fadd tmut, r1, r5 ; nop ; ldvary.r0");
                 gen_line(g, "nop ; fmul r1, r0, rf0");
                 gen_line(g, "fadd tmur, r1, r5 ; nop");

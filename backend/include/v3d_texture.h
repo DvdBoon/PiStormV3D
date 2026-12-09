@@ -316,7 +316,30 @@ typedef struct V3DTexture {
      * sampler keeps. Carried across a reallocation like the other wraps.
      * Appended last. */
     v3d_u8  wrap_r;
+
+    /* ---- COMPRESSED AND 3D TEXTURES -------------------------------------
+     *
+     * block_bytes 0: RGBA8 texels. 8 (BC1) or 16 (BC2, BC3): the element is
+     * one 4x4 block, which the tiler moves as an 8- or 16-byte pixel, and
+     * levels[] (padded size, stride) count blocks, as MESA's
+     * v3d_setup_slices does with block_width; data_format is then the
+     * texture state's type. depth: a 3D texture's slices at level 0 (0 for
+     * a 2D texture); each level holds its own depth's slices back to back,
+     * and level 0's slice size is the texture state's array stride. dim3:
+     * the object was made for GL_TEXTURE_3D (texture.c), set before it has
+     * an image. All set by the allocators after their memset. Appended
+     * last. */
+    v3d_u8  block_bytes;
+    v3d_u8  data_format;
+    v3d_u8  dim3;
+    v3d_u16 depth;
 } V3DTexture;
+
+/* V3DTexture.data_format's values: the texture state's BC types
+ * (v3d_hw.h's V3D_TEXTURE_DATA_FORMAT_BC*, pinned in v3d_texture.c). */
+#define V3D_TEXDATA_BC1 48
+#define V3D_TEXDATA_BC2 49
+#define V3D_TEXDATA_BC3 50
 
 #define V3D_TEX_BORDER_KEY(t) (((v3d_u32)(t)->border_r << 24) | ((v3d_u32)(t)->border_g << 16) | \
                                ((v3d_u32)(t)->border_b << 8) | (v3d_u32)(t)->border_a)
@@ -340,6 +363,29 @@ int v3d_texture_alloc(V3DDevice* device, V3DTexture* tex, v3d_u16 width, v3d_u16
  * Returns 0 on success, -1 if the new allocation fails.
  */
 int v3d_texture_alloc_mipchain(V3DDevice* device, V3DTexture* tex, v3d_u8 want_levels);
+
+/*
+ * A compressed texture's level 0: width x height texels as 4x4 blocks of
+ * block_bytes (8 for BC1, 16 for BC2 and BC3) in data_format
+ * (V3D_TEXTURE_DATA_FORMAT_BC*). A 3D texture's level 0: depth RGBA8
+ * slices. Both as v3d_texture_alloc otherwise. Returns 0 on success.
+ */
+int v3d_texture_alloc_compressed(V3DDevice* device, V3DTexture* tex, v3d_u16 width, v3d_u16 height,
+                                 v3d_u8 block_bytes, v3d_u8 data_format);
+int v3d_texture_alloc_3d(V3DDevice* device, V3DTexture* tex, v3d_u16 width, v3d_u16 height, v3d_u16 depth);
+
+/* The slices level `level` of a 3D texture holds (1 for a 2D texture). */
+v3d_u32 v3d_texture_level_depth(const V3DTexture* tex, v3d_u8 level);
+
+/*
+ * Writes a width x height box at (x, y) of slice z of `level`, in the
+ * texture's elements: texels, or 4x4 blocks of block_bytes for a compressed
+ * texture (srcStride in bytes either way). `defines` 1: the level is
+ * resident from now on, as v3d_texture_upload_rgba8_level makes it.
+ */
+void v3d_texture_upload_box(V3DDevice* device, V3DTexture* tex, v3d_u8 level, v3d_u32 z,
+                            const void* src, v3d_u32 srcStride,
+                            int x, int y, int width, int height, int defines);
 
 /*
  * A cube map's storage (GL_ARB_texture_cube_map): v3d_texture_alloc's level-0

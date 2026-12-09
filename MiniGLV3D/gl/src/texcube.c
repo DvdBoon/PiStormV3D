@@ -95,6 +95,8 @@ void tex_CubeDefaults(GLcontext context)
 
 		t->EnabledCube = GL_FALSE;
 		t->CubeBinding = 0;
+		t->Enabled3D = GL_FALSE;
+		t->Binding3D = 0;
 		for (c = 0; c < 3; c++)
 		{
 			t->GenOn[c]   = GL_FALSE;
@@ -135,7 +137,7 @@ GLboolean tex_UnitNeedsExt(GLcontext context, int u)
 {
 	int c;
 
-	if (context->TexUnit[u].EnabledCube)
+	if (context->TexUnit[u].EnabledCube || context->TexUnit[u].Enabled3D)
 		return GL_TRUE;
 	for (c = 0; c < 2; c++)
 	{
@@ -172,6 +174,17 @@ V3DTexture *tex_ExtUnitTexture(GLcontext context, int u, int *cube)
 		*cube = 1;
 		t = (name != 0) ? context->textureObjects[name] : NULL;
 		if (t != NULL && t->cube && t->width != 0 && t->cube_faces == 0x3F)
+			return t;
+		return NULL;
+	}
+	/* A 3D texture: *cube 2, three coordinates as a cube map's. */
+	if (context->TexUnit[u].Enabled3D)
+	{
+		GLint name = context->TexUnit[u].Binding3D;
+
+		*cube = 2;
+		t = (name != 0) ? context->textureObjects[name] : NULL;
+		if (t != NULL && t->dim3 && t->width != 0)
 			return t;
 		return NULL;
 	}

@@ -38,6 +38,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 
 #include "../../backend/hw/v3d_hw.h"
 
@@ -624,6 +625,12 @@ static int mgl_QueryState(GLcontext context, GLenum pname, GLfloat *v)
 		case GL_TEXTURE_BINDING_CUBE_MAP:
 			v[0] = (GLfloat)context->TexUnit[context->ActiveTexture].CubeBinding;
 			return 1;
+		case GL_TEXTURE_3D:
+			v[0] = (GLfloat)context->TexUnit[context->ActiveTexture].Enabled3D;
+			return 1;
+		case GL_TEXTURE_BINDING_3D:
+			v[0] = (GLfloat)context->TexUnit[context->ActiveTexture].Binding3D;
+			return 1;
 		case GL_TEXTURE_2D:
 			{
 				extern GLboolean *tex_UnitEnable(GLcontext context, int u);
@@ -760,6 +767,8 @@ static int mgl_QueryState(GLcontext context, GLenum pname, GLfloat *v)
 		case GL_PACK_SKIP_ROWS:     v[0] = (GLfloat)context->PackSkipRows;        return 1;
 		case GL_PACK_SWAP_BYTES:    v[0] = (GLfloat)context->PackSwapBytes;       return 1;
 		case GL_PACK_LSB_FIRST:     v[0] = (GLfloat)context->PackLsbFirst;        return 1;
+		case GL_UNPACK_SWAP_BYTES:  v[0] = (GLfloat)context->UnpackSwapBytes;     return 1;
+		case GL_UNPACK_LSB_FIRST:   v[0] = (GLfloat)context->UnpackLsbFirst;      return 1;
 
 		/* ---- limits and how the framebuffer is actually built ---- */
 		case GL_MAX_TEXTURE_SIZE:
@@ -775,6 +784,20 @@ static int mgl_QueryState(GLcontext context, GLenum pname, GLfloat *v)
 		case GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT: v[0] = 16.0f; return 1;
 		/* A cube map's face is a 2D texture's level 0, the same limit. */
 		case GL_MAX_CUBE_MAP_TEXTURE_SIZE: v[0] = (GLfloat)MGL_MAX_TEXTURE_SIZE; return 1;
+		case GL_MAX_3D_TEXTURE_SIZE:       v[0] = (GLfloat)MGL_MAX_3D_TEXTURE_SIZE; return 1;
+		/* GL_EXT_texture_compression_s3tc's four, which glCompressedTexImage2D
+		 * stores as the TMU's own BC1, BC2 and BC3. */
+		case GL_NUM_COMPRESSED_TEXTURE_FORMATS: v[0] = 4.0f; return 1;
+		case GL_COMPRESSED_TEXTURE_FORMATS:
+			v[0] = (GLfloat)GL_COMPRESSED_RGB_S3TC_DXT1_EXT;
+			v[1] = (GLfloat)GL_COMPRESSED_RGBA_S3TC_DXT1_EXT;
+			v[2] = (GLfloat)GL_COMPRESSED_RGBA_S3TC_DXT3_EXT;
+			v[3] = (GLfloat)GL_COMPRESSED_RGBA_S3TC_DXT5_EXT;
+			return 4;
+		case GL_UNPACK_IMAGE_HEIGHT: v[0] = (GLfloat)context->UnpackImageHeight; return 1;
+		case GL_UNPACK_SKIP_IMAGES:  v[0] = (GLfloat)context->UnpackSkipImages;  return 1;
+		case GL_PACK_IMAGE_HEIGHT:   v[0] = (GLfloat)context->PackImageHeight;   return 1;
+		case GL_PACK_SKIP_IMAGES:    v[0] = (GLfloat)context->PackSkipImages;    return 1;
 		/* The server and client active units (GL_ARB_multitexture). */
 		case GL_ACTIVE_TEXTURE_ARB:
 			v[0] = (GLfloat)(GL_TEXTURE0_ARB + context->ActiveTexture);
@@ -863,6 +886,22 @@ static int mgl_QueryState(GLcontext context, GLenum pname, GLfloat *v)
 		case GL_MAX_ELEMENTS_INDICES:
 			v[0] = (GLfloat)context->VertexBufferSize;
 			return 1;
+
+		/* ---- the raster position (glRasterPos4f) and the pixel zoom ---- */
+		case GL_CURRENT_RASTER_POSITION:
+			for (i = 0; i < 4; i++) v[i] = context->RasterPos[i];
+			return 4;
+		case GL_CURRENT_RASTER_POSITION_VALID: v[0] = (GLfloat)context->RasterPosValid; return 1;
+		case GL_CURRENT_RASTER_COLOR:
+			for (i = 0; i < 4; i++) v[i] = context->RasterColor[i];
+			return 4;
+		case GL_CURRENT_RASTER_TEXTURE_COORDS:
+			for (i = 0; i < 4; i++) v[i] = context->RasterTexCoord[i];
+			return 4;
+		case GL_CURRENT_RASTER_DISTANCE:  v[0] = context->RasterDistance; return 1;
+		case GL_CURRENT_RASTER_INDEX:     v[0] = 0.0f;                    return 1;
+		case GL_ZOOM_X:                   v[0] = context->PixelZoomX;     return 1;
+		case GL_ZOOM_Y:                   v[0] = context->PixelZoomY;     return 1;
 	}
 
 	/* Vertex blending and matrix palettes (palette.c), 0 for any other name. */
@@ -995,8 +1034,10 @@ const GLubyte * GLGetString(GLcontext context, GLenum name)
 			 * texture state (drawext.c, mglv3d_ExtEmit). GL_ARB_texture_cube_map
 			 * and its EXT twin (the same values): cube maps on any unit and
 			 * GL_REFLECTION_MAP/GL_NORMAL_MAP texgen, the same way
-			 * (texcube.c). */
-			return (const GLubyte*)"GL_MGL_ARB_multitexture GL_EXT_compiled_vertex_array GL_MGL_packed_pixels GL_EXT_color_table GL_EXT_paletted_texture GL_EXT_shared_texture_palette GL_ARB_vertex_buffer_object GL_EXT_framebuffer_object GL_EXT_texture_env_add GL_SGIS_texture_edge_clamp GL_EXT_texture_edge_clamp GL_EXT_bgra GL_EXT_rescale_normal GL_SGIS_texture_lod GL_EXT_separate_specular_color GL_ARB_texture_border_clamp GL_EXT_texture_filter_anisotropic GL_ARB_texture_env_combine GL_ARB_texture_env_dot3 GL_ARB_texture_env_crossbar GL_ARB_texture_cube_map GL_EXT_texture_cube_map";
+			 * (texcube.c). GL_ARB_texture_compression with
+			 * GL_EXT_texture_compression_s3tc's four formats, kept as the
+			 * TMU's BC1-3; GL_EXT_texture3D, drawn as a cube map is. */
+			return (const GLubyte*)"GL_MGL_ARB_multitexture GL_EXT_compiled_vertex_array GL_MGL_packed_pixels GL_EXT_color_table GL_EXT_paletted_texture GL_EXT_shared_texture_palette GL_ARB_vertex_buffer_object GL_EXT_framebuffer_object GL_EXT_texture_env_add GL_SGIS_texture_edge_clamp GL_EXT_texture_edge_clamp GL_EXT_bgra GL_EXT_rescale_normal GL_SGIS_texture_lod GL_EXT_separate_specular_color GL_ARB_texture_border_clamp GL_EXT_texture_filter_anisotropic GL_ARB_texture_env_combine GL_ARB_texture_env_dot3 GL_ARB_texture_env_crossbar GL_ARB_texture_cube_map GL_EXT_texture_cube_map GL_ARB_texture_compression GL_EXT_texture_compression_s3tc GL_EXT_texture3D";
 
 		/*
 		 * GL says an unrecognised name is GL_INVALID_ENUM and the return is 0.
@@ -1198,6 +1239,7 @@ GLboolean GLIsEnabled(GLcontext context, GLenum cap)
 		case GL_TEXTURE_GEN_R:
 		case GL_TEXTURE_2D:
 		case GL_TEXTURE_CUBE_MAP:
+		case GL_TEXTURE_3D:
 		case GL_DEPTH_WRITEMASK:
 		case GL_LIGHTING:
 		case GL_COLOR_MATERIAL:
@@ -2018,4 +2060,308 @@ void MGLMainLoop(GLcontext context)
 			WaitPort(window->UserPort);
 		}
 	} /* While running */
+}
+
+/*
+ * PIXEL RECTANGLES: glRasterPos, glPixelZoom, glBitmap, glDrawPixels.
+ * glBitmap and glDrawPixels draw quads in window space at the raster
+ * position, through the application's per-fragment operations (depth,
+ * alpha, blend, scissor, masks). px_Begin and px_End put the pipeline into
+ * window space and back, as gl_ClearViaQuad (context.c) does.
+ */
+extern GLboolean *tex_GenOn(GLcontext context, int u, int c);   /* texcube.c */
+extern void       tex_SetMinFilter(GLcontext context, GLenum min);
+extern void       tex_SetMagFilter(GLcontext context, GLenum mag);
+extern void       tex_SetWrapS(GLcontext context, GLenum wrap_s);
+extern void       tex_SetWrapT(GLcontext context, GLenum wrap_t);
+extern int        g_mglv3d_dl_record;                            /* dlist.c */
+
+void GLRasterPos4f(GLcontext context, GLfloat x, GLfloat y, GLfloat z, GLfloat w)
+{
+	const GLfloat *m = context->ModelView[context->ModelViewNr].v;
+	const GLfloat *p = context->Projection[context->ProjectionNr].v;
+	GLfloat e[4], c[4];
+	int i;
+
+	if (context->CurrentPrimitive != GL_BASE) { GLFlagError(context, 1, GL_INVALID_OPERATION); return; }
+	for (i = 0; i < 4; i++)
+		e[i] = m[i] * x + m[4 + i] * y + m[8 + i] * z + m[12 + i] * w;
+	for (i = 0; i < 4; i++)
+		c[i] = p[i] * e[0] + p[4 + i] * e[1] + p[8 + i] * e[2] + p[12 + i] * e[3];
+
+	/* A point outside the view volume makes the raster position invalid,
+	 * and the rest of the raster state is left as it was. */
+	context->RasterPosValid = (GLboolean)(c[3] > 0.0f &&
+		c[0] >= -c[3] && c[0] <= c[3] && c[1] >= -c[3] && c[1] <= c[3] &&
+		c[2] >= -c[3] && c[2] <= c[3]);
+	if (!context->RasterPosValid)
+		return;
+	context->RasterPos[0] = (GLfloat)context->ViewportBox[0] + (c[0] / c[3] + 1.0f) * 0.5f * (GLfloat)context->ViewportBox[2];
+	context->RasterPos[1] = (GLfloat)context->ViewportBox[1] + (c[1] / c[3] + 1.0f) * 0.5f * (GLfloat)context->ViewportBox[3];
+	context->RasterPos[2] = (GLfloat)(context->near + ((double)(c[2] / c[3]) + 1.0) * 0.5 * (context->far - context->near));
+	context->RasterPos[3] = c[3];
+	context->RasterDistance = (GLfloat)sqrt((double)(e[0] * e[0] + e[1] * e[1] + e[2] * e[2]));
+	/* The current colour as it is: a lit application's raster colour is not
+	 * lit. Unit 0's texture coordinates. */
+	context->RasterColor[0] = context->CurrentColor.r;
+	context->RasterColor[1] = context->CurrentColor.g;
+	context->RasterColor[2] = context->CurrentColor.b;
+	context->RasterColor[3] = context->CurrentColor.a;
+	context->RasterTexCoord[0] = context->CurTexU0;
+	context->RasterTexCoord[1] = context->CurTexV0;
+	context->RasterTexCoord[2] = context->CurTexR[0];
+	context->RasterTexCoord[3] = 1.0f;
+}
+
+void GLPixelZoom(GLcontext context, GLfloat xfactor, GLfloat yfactor)
+{
+	context->PixelZoomX = xfactor;
+	context->PixelZoomY = yfactor;
+}
+
+typedef struct
+{
+	GLfloat   ax, ay, sx, sy, sz, az;
+	GLuint    clipflags;
+	GLint     vpbox[4];
+	GLuint    matrixmode;
+	MGLColor  color;
+	v3d_u32   fixed;
+	GLboolean updatecolor, fog, cull, lighting, offset, ext, cube0;
+	GLboolean tex[MAX_TEXUNIT], gen[3];
+	GLenum    env0, curenv;
+	GLint     active, binding0;
+	int       rec;
+} px_Save;
+
+/* Window space for the quads: identity matrices, the full drawable as the
+ * viewport, depth range 0..1. Lighting, fog, culling and polygon offset are
+ * off -- a pixel rectangle is neither lit nor fogged here -- and unit 0 is
+ * the only unit, 2D, GL_REPLACE, when `textured`. Not recorded into a list. */
+static void px_Begin(GLcontext context, px_Save *s, GLboolean textured)
+{
+	int i;
+
+	s->rec = g_mglv3d_dl_record;
+	g_mglv3d_dl_record = 0;
+	s->ax = context->ax; s->ay = context->ay; s->sx = context->sx;
+	s->sy = context->sy; s->sz = context->sz; s->az = context->az;
+	s->clipflags = context->ClipFlags;
+	for (i = 0; i < 4; i++)
+		s->vpbox[i] = context->ViewportBox[i];
+	s->matrixmode  = context->CurrentMatrixMode;
+	s->color       = context->CurrentColor;
+	s->fixed       = context->backend.fixed_color;
+	s->updatecolor = context->UpdateCurrentColor;
+	s->fog = context->Fog_State;  s->cull = context->CullFace_State;
+	s->lighting = context->Lighting_State;  s->offset = context->PolygonOffsetFill_State;
+	s->active = (GLint)context->ActiveTexture;  s->binding0 = context->CurrentBinding;
+	for (i = 0; i < MAX_TEXUNIT; i++)
+		s->tex[i] = context->Texture2D_State[i];
+	s->cube0 = context->TexUnit[0].EnabledCube;
+	for (i = 0; i < 3; i++)
+		s->gen[i] = *tex_GenOn(context, 0, i);
+	s->env0 = context->TexEnv[0];  s->curenv = context->CurTexEnv;
+	s->ext = context->ExtTexDraw;
+
+	MGLSetState(context, GL_FOG, GL_FALSE);
+	MGLSetState(context, GL_CULL_FACE, GL_FALSE);
+	MGLSetState(context, GL_LIGHTING, GL_FALSE);
+	MGLSetState(context, GL_POLYGON_OFFSET_FILL, GL_FALSE);
+	context->ActiveTexture = 0;
+	for (i = 0; i < MAX_TEXUNIT; i++)
+		context->Texture2D_State[i] = GL_FALSE;
+	context->Texture2D_State[0] = textured;
+	context->TexUnit[0].EnabledCube = GL_FALSE;
+	for (i = 0; i < 3; i++)
+		*tex_GenOn(context, 0, i) = GL_FALSE;
+	context->TexEnv[0] = GL_REPLACE;
+	context->ExtTexDraw = GL_FALSE;
+
+	GLMatrixMode(context, GL_PROJECTION);
+	GLPushMatrix(context);
+	GLLoadIdentity(context);
+	GLMatrixMode(context, GL_TEXTURE);
+	GLPushMatrix(context);
+	GLLoadIdentity(context);
+	GLMatrixMode(context, GL_MODELVIEW);
+	GLPushMatrix(context);
+	GLLoadIdentity(context);
+	GLViewport(context, 0, 0, (GLsizei)context->DrawWidth, (GLsizei)context->DrawHeight);
+	context->sz = 0.5f;
+	context->az = 0.5f;
+}
+
+static void px_End(GLcontext context, const px_Save *s)
+{
+	int i;
+
+	GLMatrixMode(context, GL_MODELVIEW);
+	GLPopMatrix(context);
+	GLMatrixMode(context, GL_TEXTURE);
+	GLPopMatrix(context);
+	GLMatrixMode(context, GL_PROJECTION);
+	GLPopMatrix(context);
+	GLMatrixMode(context, (GLenum)s->matrixmode);
+
+	for (i = 0; i < MAX_TEXUNIT; i++)
+		context->Texture2D_State[i] = s->tex[i];
+	context->TexUnit[0].EnabledCube = s->cube0;
+	for (i = 0; i < 3; i++)
+		*tex_GenOn(context, 0, i) = s->gen[i];
+	context->TexEnv[0] = s->env0;
+	context->CurTexEnv = s->curenv;
+	context->CurrentBinding = s->binding0;
+	context->ActiveTexture = (GLenum)s->active;
+	MGLSetState(context, GL_FOG, s->fog);
+	MGLSetState(context, GL_CULL_FACE, s->cull);
+	MGLSetState(context, GL_LIGHTING, s->lighting);
+	MGLSetState(context, GL_POLYGON_OFFSET_FILL, s->offset);
+	context->ExtTexDraw = s->ext;
+
+	context->CurrentColor = s->color;
+	context->backend.fixed_color = s->fixed;
+	context->UpdateCurrentColor = s->updatecolor;
+	context->ax = s->ax; context->ay = s->ay; context->sx = s->sx;
+	context->sy = s->sy; context->sz = s->sz; context->az = s->az;
+	context->ClipFlags = s->clipflags;
+	for (i = 0; i < 4; i++)
+		context->ViewportBox[i] = s->vpbox[i];
+	g_mglv3d_dl_record = s->rec;
+}
+
+/* Window coordinates to the NDC px_Begin's viewport maps back to them. */
+static GLfloat px_X(GLcontext context, GLfloat x) { return 2.0f * x / (GLfloat)context->DrawWidth - 1.0f; }
+static GLfloat px_Y(GLcontext context, GLfloat y) { return 2.0f * y / (GLfloat)context->DrawHeight - 1.0f; }
+
+/* Unpacked as GL 1.1 3.6.4 unpacks GL_BITMAP: rows of ceil(l / 8a) * a
+ * bytes for row length l and alignment a, the first row the bottom one,
+ * GL_UNPACK_SKIP_PIXELS in bits, the most significant bit first unless
+ * GL_UNPACK_LSB_FIRST. Each run of set bits in a row is one quad, in the
+ * raster colour at the raster depth; the corner is floor(raster - origin),
+ * as MESA places it. */
+void GLBitmap(GLcontext context, GLsizei width, GLsizei height, GLfloat xorig, GLfloat yorig,
+              GLfloat xmove, GLfloat ymove, const GLubyte *bitmap)
+{
+	if (context->CurrentPrimitive != GL_BASE) { GLFlagError(context, 1, GL_INVALID_OPERATION); return; }
+	if (width < 0 || height < 0) { GLFlagError(context, 1, GL_INVALID_VALUE); return; }
+	if (!context->RasterPosValid)
+		return;
+
+	if (bitmap != NULL && width > 0 && height > 0)
+	{
+		GLint l = context->CurUnpackRowLength > 0 ? context->CurUnpackRowLength : width;
+		GLint a = context->UnpackAlign;
+		GLint k = ((l + 8 * a - 1) / (8 * a)) * a;
+		GLint x0 = (GLint)floor((double)(context->RasterPos[0] + 0.0001f - xorig));
+		GLint y0 = (GLint)floor((double)(context->RasterPos[1] + 0.0001f - yorig));
+		GLfloat z = 2.0f * context->RasterPos[2] - 1.0f;
+		px_Save s;
+		GLint i, j;
+
+		px_Begin(context, &s, GL_FALSE);
+		GLColor4f(context, context->RasterColor[0], context->RasterColor[1],
+		          context->RasterColor[2], context->RasterColor[3]);
+		GLBegin(context, GL_QUADS);
+		for (j = 0; j < height; j++)
+		{
+			const GLubyte *row = bitmap + (context->CurUnpackSkipRows + j) * k;
+			GLfloat ya = px_Y(context, (GLfloat)(y0 + j));
+			GLfloat yb = px_Y(context, (GLfloat)(y0 + j + 1));
+
+			for (i = 0; i < width; )
+			{
+				GLint b = context->CurUnpackSkipPixels + i;
+				GLint on = (row[b >> 3] >> (context->UnpackLsbFirst ? (b & 7) : (7 - (b & 7)))) & 1;
+				GLint run = i;
+
+				while (on && run < width)
+				{
+					b = context->CurUnpackSkipPixels + run;
+					if (!((row[b >> 3] >> (context->UnpackLsbFirst ? (b & 7) : (7 - (b & 7)))) & 1))
+						break;
+					run++;
+				}
+				if (run > i)
+				{
+					GLfloat xa = px_X(context, (GLfloat)(x0 + i));
+					GLfloat xb = px_X(context, (GLfloat)(x0 + run));
+
+					GLVertex4f(context, xa, ya, z, 1.0f);
+					GLVertex4f(context, xb, ya, z, 1.0f);
+					GLVertex4f(context, xb, yb, z, 1.0f);
+					GLVertex4f(context, xa, yb, z, 1.0f);
+					i = run;
+				}
+				else
+					i++;
+			}
+		}
+		GLEnd(context);
+		px_End(context, &s);
+	}
+	context->RasterPos[0] += xmove;
+	context->RasterPos[1] += ymove;
+}
+
+/* The image goes through glTexImage2D into the context's own texture (the
+ * slot past every name, context.c), so every format, type and unpack
+ * setting glTexImage2D takes works here, in tiles of at most 512 x 512,
+ * and is drawn GL_REPLACE, nearest, at the rounded raster position, each
+ * pixel zoomed to xfactor x yfactor. */
+#define PX_TILE 512
+void GLDrawPixels(GLcontext context, GLsizei width, GLsizei height, GLenum format, GLenum type, const GLvoid *pixels)
+{
+	GLint own = context->textureObjectCount;
+	GLint rl = context->CurUnpackRowLength, sp = context->CurUnpackSkipPixels, sr = context->CurUnpackSkipRows;
+	GLfloat rx, ry, z, zx = context->PixelZoomX, zy = context->PixelZoomY;
+	GLint x0, y0;
+	px_Save s;
+
+	if (context->CurrentPrimitive != GL_BASE) { GLFlagError(context, 1, GL_INVALID_OPERATION); return; }
+	if (width < 0 || height < 0) { GLFlagError(context, 1, GL_INVALID_VALUE); return; }
+	/* No stencil buffer to write (GL 1.1 4.3.1); no depth writes or pixel
+	 * maps here to draw depth or colour indices with. */
+	if (format == GL_STENCIL_INDEX) { GLFlagError(context, 1, GL_INVALID_OPERATION); return; }
+	if (format == GL_DEPTH_COMPONENT || format == GL_COLOR_INDEX) { GLFlagError(context, 1, GL_INVALID_ENUM); return; }
+	if (!context->RasterPosValid || width == 0 || height == 0 || pixels == NULL)
+		return;
+
+	rx = (GLfloat)floor((double)context->RasterPos[0] + 0.5);
+	ry = (GLfloat)floor((double)context->RasterPos[1] + 0.5);
+	z  = 2.0f * context->RasterPos[2] - 1.0f;
+	px_Begin(context, &s, GL_TRUE);
+	context->CurUnpackRowLength = (rl > 0) ? rl : width;
+	for (y0 = 0; y0 < height; y0 += PX_TILE)
+		for (x0 = 0; x0 < width; x0 += PX_TILE)
+		{
+			GLint tw = (width - x0 < PX_TILE) ? width - x0 : PX_TILE;
+			GLint th = (height - y0 < PX_TILE) ? height - y0 : PX_TILE;
+			GLfloat xa = px_X(context, rx + (GLfloat)x0 * zx), xb = px_X(context, rx + (GLfloat)(x0 + tw) * zx);
+			GLfloat ya = px_Y(context, ry + (GLfloat)y0 * zy), yb = px_Y(context, ry + (GLfloat)(y0 + th) * zy);
+			V3DTexture *tex;
+
+			context->CurUnpackSkipPixels = sp + x0;
+			context->CurUnpackSkipRows = sr + y0;
+			context->CurrentBinding = own;
+			GLTexImage2D(context, GL_TEXTURE_2D, 0, GL_RGBA, tw, th, 0, format, type, pixels);
+			tex = context->textureObjects[own];
+			if (tex == NULL || tex->width != (v3d_u16)tw || tex->height != (v3d_u16)th)
+				goto done;   /* refused: glTexImage2D recorded why */
+			tex_SetMinFilter(context, GL_NEAREST);
+			tex_SetMagFilter(context, GL_NEAREST);
+			tex_SetWrapS(context, GL_CLAMP_TO_EDGE);
+			tex_SetWrapT(context, GL_CLAMP_TO_EDGE);
+			GLBegin(context, GL_QUADS);
+				GLTexCoord2f(context, 0.0f, 0.0f); GLVertex4f(context, xa, ya, z, 1.0f);
+				GLTexCoord2f(context, 1.0f, 0.0f); GLVertex4f(context, xb, ya, z, 1.0f);
+				GLTexCoord2f(context, 1.0f, 1.0f); GLVertex4f(context, xb, yb, z, 1.0f);
+				GLTexCoord2f(context, 0.0f, 1.0f); GLVertex4f(context, xa, yb, z, 1.0f);
+			GLEnd(context);
+		}
+done:
+	context->CurUnpackRowLength = rl;
+	context->CurUnpackSkipPixels = sp;
+	context->CurUnpackSkipRows = sr;
+	px_End(context, &s);
 }

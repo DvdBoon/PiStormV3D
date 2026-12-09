@@ -378,6 +378,10 @@ typedef struct MGLTexUnit_t
 	GLenum      GenMode[3];         /* GL_TEXTURE_GEN_MODE (unit 0: R only) */
 	GLfloat     ObjectPlane[3][4];  /* GL_OBJECT_PLANE (unit 0: R only) */
 	GLfloat     EyePlane[3][4];     /* GL_EYE_PLANE, through the inverse modelview */
+	/* GL 1.2's 3D texture, enable and binding, APPENDED: below the cube map
+	 * and above the 2D texture in precedence, drawn as a cube map is. */
+	GLboolean   Enabled3D;          /* glEnable(GL_TEXTURE_3D) */
+	GLint       Binding3D;          /* the GL_TEXTURE_3D binding's name */
 } MGLTexUnit;
 
 /* Framebuffer and renderbuffer objects: defined in gl/src/fbo.c. */
@@ -1436,10 +1440,35 @@ struct GLcontext_t
 	GLuint                  StencilWriteMask;
 	GLint                   ClearStencil;
 	GLfloat                 ClearAccum[4];
+
+	/*
+	 * THE RASTER POSITION AND PIXEL ZOOM, APPENDED (others.c, glRasterPos4f).
+	 * RasterPos is in GL window coordinates, y from the bottom, z in the depth
+	 * range, w the clip w. glBitmap and glDrawPixels draw there in window
+	 * space; the zoom scales glDrawPixels only. UnpackLsbFirst is
+	 * GL_UNPACK_LSB_FIRST, which glBitmap reads.
+	 */
+	GLfloat                 RasterPos[4];
+	GLboolean               RasterPosValid;
+	GLfloat                 RasterColor[4];
+	GLfloat                 RasterDistance;
+	GLfloat                 RasterTexCoord[4];
+	GLfloat                 PixelZoomX, PixelZoomY;
+	GLboolean               UnpackLsbFirst;
+
+	/* GL 1.2's image height and skipped images, for 3D textures: the
+	 * unpack pair glTexImage3D and glTexSubImage3D read (texture.c); the
+	 * pack pair is stored and answered, nothing packing 3D images. */
+	GLint                   UnpackImageHeight, UnpackSkipImages;
+	GLint                   PackImageHeight, PackSkipImages;
 };
 
 /* Stencil bitplanes in the framebuffer: none (see StencilTest_State). */
 #define     MGL_STENCIL_BITS  0
+
+/* A 3D texture's largest side, GL 1.2's minimum of 16 well passed: 256^3
+ * RGBA8 texels are 64 MB, and the texture state's depth field holds 1023. */
+#define     MGL_MAX_3D_TEXTURE_SIZE 256
 
 #define     CurrentT  (&(context->Texture[context->TextureNr]))
 #define     SwitchT   context->TextureNr = !(context->TextureNr)

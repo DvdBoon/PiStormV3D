@@ -607,8 +607,9 @@ enum { V3D_GEN_ENV_OFF = 0, V3D_GEN_ENV_COMBINE };
  * then TMUSCM, the cube map's trigger, as MESA's v3d_tex.c writes them). The
  * lookup and the coordinate varyings are the only code that differs: three
  * varyings a cube unit, two a 2D one, in unit order; a cube lookup's three TMU
- * writes count against the FIFO (see the batches). */
-enum { V3D_GEN_TARGET_2D = 0, V3D_GEN_TARGET_CUBE };
+ * writes count against the FIFO (see the batches). A 3D texture takes s, t, r
+ * as a cube map does, triggered by TMUS (MESA's v3d_tex.c). */
+enum { V3D_GEN_TARGET_2D = 0, V3D_GEN_TARGET_CUBE, V3D_GEN_TARGET_3D };
 enum {
     V3D_GEN_COMB_REPLACE = 0,
     V3D_GEN_COMB_MODULATE,

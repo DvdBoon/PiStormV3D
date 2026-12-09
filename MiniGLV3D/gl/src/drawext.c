@@ -1117,7 +1117,7 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 			                base);
 		}
 		if (cube[u])
-			key.unit[u].target = V3D_GEN_TARGET_CUBE;
+			key.unit[u].target = (cube[u] == 2) ? V3D_GEN_TARGET_3D : V3D_GEN_TARGET_CUBE;
 	}
 	key.colour     = (UBYTE)(colour ? V3D_GEN_COLOUR_VARYING : V3D_GEN_COLOUR_UNIFORM);
 	key.fog        = (UBYTE)(backend->fog_enable ? 1 : 0);

@@ -30,7 +30,10 @@
  * the code to the GPU (v3d_free_builtin_shaders): nothing reads the host copy
  * after the upload, so the library keeps none of it. A shader past either cap
  * fails to assemble ("ran out of space") and v3d_assemble_builtin_shaders
- * returns FALSE -- loudly, at init, caught by shader_assembler_test.
+ * returns FALSE -- loudly, at init, caught by shader_assembler_test. Without
+ * the built-in shaders every draw but an extended one draws nothing, so adding
+ * variants means adding up the pool (one instruction per assembly line,
+ * splices included) against this cap.
  *
  * 31.0's 97 shaders totalled 5,091 instructions, the longest 209. The fixed
  * 256-instruction host buffers this replaces held 2,052 bytes a variant for
@@ -38,7 +41,7 @@
  * and the multitexture colour.
  */
 #define V3D_SHADER_MAX_INSTRUCTIONS   1024
-#define V3D_SHADER_POOL_INSTRUCTIONS 16384
+#define V3D_SHADER_POOL_INSTRUCTIONS 32768
 
 typedef struct V3DAssembledShader {
     v3d_qpu_instruction* instructions; /* packed 64-bit QPU machine code in the pool, ready for byteswap64 + upload */
@@ -523,6 +526,33 @@ enum {
     V3D_SHADER_VARIANT_VERTEX_SMOOTH_TEXTURED_SKIN,
     V3D_SHADER_VARIANT_COORDINATE_SKIN,
 
+    /* The multi-light shaders' local-viewer twins, for a draw under
+     * GL_LIGHT_MODEL_LOCAL_VIEWER: the spot splice with the view direction
+     * worked out per vertex (v3d_assemble_multilight, kind 2). */
+    V3D_SHADER_VARIANT_VERTEX_LIT_LOCAL_N2,
+    V3D_SHADER_VARIANT_VERTEX_LIT_LOCAL_N4,
+    V3D_SHADER_VARIANT_VERTEX_LIT_LOCAL_N8,
+    V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_LOCAL_N2,
+    V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_LOCAL_N4,
+    V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_LOCAL_N8,
+
+    /* The real-w and two-unit multitexture lit shapes' multi-light shaders:
+     * their eye-space parts with the spot and local-viewer light blocks
+     * (v3d_assemble_multilight_pre). v3d_assemble_all assembles them from a
+     * table, in this order. */
+    V3D_SHADER_VARIANT_VERTEX_LIT_REALW_SPOT_N2,
+    V3D_SHADER_VARIANT_VERTEX_LIT_REALW_SPOT_N4,
+    V3D_SHADER_VARIANT_VERTEX_LIT_REALW_SPOT_N8,
+    V3D_SHADER_VARIANT_VERTEX_LIT_REALW_LOCAL_N2,
+    V3D_SHADER_VARIANT_VERTEX_LIT_REALW_LOCAL_N4,
+    V3D_SHADER_VARIANT_VERTEX_LIT_REALW_LOCAL_N8,
+    V3D_SHADER_VARIANT_VERTEX_LIT_MULTITEXTURE_SPOT_N2,
+    V3D_SHADER_VARIANT_VERTEX_LIT_MULTITEXTURE_SPOT_N4,
+    V3D_SHADER_VARIANT_VERTEX_LIT_MULTITEXTURE_SPOT_N8,
+    V3D_SHADER_VARIANT_VERTEX_LIT_MULTITEXTURE_LOCAL_N2,
+    V3D_SHADER_VARIANT_VERTEX_LIT_MULTITEXTURE_LOCAL_N4,
+    V3D_SHADER_VARIANT_VERTEX_LIT_MULTITEXTURE_LOCAL_N8,
+
     /* Counts the entries above: no literal to keep in step, so two appends
      * merged from different changes cannot leave it short. */
     V3D_MAX_SHADER_VARIANTS
@@ -577,8 +607,9 @@ enum { V3D_GEN_ENV_OFF = 0, V3D_GEN_ENV_COMBINE };
  * then TMUSCM, the cube map's trigger, as MESA's v3d_tex.c writes them). The
  * lookup and the coordinate varyings are the only code that differs: three
  * varyings a cube unit, two a 2D one, in unit order; a cube lookup's three TMU
- * writes count against the FIFO (see the batches). */
-enum { V3D_GEN_TARGET_2D = 0, V3D_GEN_TARGET_CUBE };
+ * writes count against the FIFO (see the batches). A 3D texture takes s, t, r
+ * as a cube map does, triggered by TMUS (MESA's v3d_tex.c). */
+enum { V3D_GEN_TARGET_2D = 0, V3D_GEN_TARGET_CUBE, V3D_GEN_TARGET_3D };
 enum {
     V3D_GEN_COMB_REPLACE = 0,
     V3D_GEN_COMB_MODULATE,
@@ -632,7 +663,8 @@ typedef struct V3DGenKey {
     v3d_u8 alpha_func;   /* 0: no alpha test; else V3D_ALPHAFUNC_* + 1 (never ALWAYS) */
     v3d_u8 lit;          /* 0 unlit; 1 the one-light shader; 2, 4, 8 the multi-light tiers */
     v3d_u8 real_w;       /* unlit only: a four-component position (the real-w shaders' input) */
-    v3d_u8 pad[3];
+    v3d_u8 local;        /* lit 2, 4, 8: the local-viewer tail and light blocks */
+    v3d_u8 pad[2];
 } V3DGenKey;
 
 /*

@@ -318,4 +318,12 @@ const MGLDispatchTable MiniGLDispatchTable = {
     GLGetColorTable,
     GLGetColorTableParameteriv,
     GLGetColorTableParameterfv,
+    GLRasterPos4f,
+    GLDrawPixels,
+    GLBitmap,
+    GLPixelZoom,
+    GLCompressedTexImage2D,
+    GLCompressedTexSubImage2D,
+    GLTexImage3D,
+    GLTexSubImage3D,
 };

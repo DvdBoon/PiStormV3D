@@ -437,6 +437,17 @@ typedef struct MGLDispatchTable {
     void (*GLGetColorTable)(GLcontext context, GLenum target, GLenum format, GLenum type, GLvoid *table);
     void (*GLGetColorTableParameteriv)(GLcontext context, GLenum target, GLenum pname, GLint *params);
     void (*GLGetColorTableParameterfv)(GLcontext context, GLenum target, GLenum pname, GLfloat *params);
+    /* Slots 263-270: GL 1.1's pixel rectangles (every glRasterPos form
+     * through GLRasterPos4f), GL_ARB_texture_compression's two calls (the
+     * S3TC formats), and GL 1.2's 3D textures. */
+    void (*GLRasterPos4f)(GLcontext context, GLfloat x, GLfloat y, GLfloat z, GLfloat w);
+    void (*GLDrawPixels)(GLcontext context, GLsizei width, GLsizei height, GLenum format, GLenum type, const GLvoid *pixels);
+    void (*GLBitmap)(GLcontext context, GLsizei width, GLsizei height, GLfloat xorig, GLfloat yorig, GLfloat xmove, GLfloat ymove, const GLubyte *bitmap);
+    void (*GLPixelZoom)(GLcontext context, GLfloat xfactor, GLfloat yfactor);
+    void (*GLCompressedTexImage2D)(GLcontext context, GLenum target, GLint level, GLenum internalformat, GLsizei width, GLsizei height, GLint border, GLsizei imageSize, const GLvoid *data);
+    void (*GLCompressedTexSubImage2D)(GLcontext context, GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width, GLsizei height, GLenum format, GLsizei imageSize, const GLvoid *data);
+    void (*GLTexImage3D)(GLcontext context, GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height, GLsizei depth, GLint border, GLenum format, GLenum type, const GLvoid *pixels);
+    void (*GLTexSubImage3D)(GLcontext context, GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width, GLsizei height, GLsizei depth, GLenum format, GLenum type, const GLvoid *pixels);
 } MGLDispatchTable;
 
 extern const MGLDispatchTable *MiniGLDispatch;
@@ -1269,6 +1280,118 @@ static __inline__ void MGLD_glGetColorTableParameterfv(GLenum target, GLenum pna
 #define glGetColorTableParameterfv MGLD_glGetColorTableParameterfv
 #undef glGetColorTableParameterfvEXT
 #define glGetColorTableParameterfvEXT MGLD_glGetColorTableParameterfv
+
+static __inline__ void MGLD_glRasterPos4f(GLfloat x, GLfloat y, GLfloat z, GLfloat w)
+{
+    MiniGLDispatch->GLRasterPos4f(MGLD_CTX, x, y, z, w);
+}
+/* Every glRasterPos form through slot 263, z 0 and w 1 where the form has
+ * none; the vector forms are functions, so `v` is read once. */
+#undef glRasterPos2i
+#undef glRasterPos2s
+#undef glRasterPos2f
+#undef glRasterPos2d
+#undef glRasterPos3i
+#undef glRasterPos3s
+#undef glRasterPos3f
+#undef glRasterPos3d
+#undef glRasterPos4i
+#undef glRasterPos4s
+#undef glRasterPos4f
+#undef glRasterPos4d
+#define glRasterPos2i(x, y)       MGLD_glRasterPos4f((GLfloat)(x), (GLfloat)(y), 0.0f, 1.0f)
+#define glRasterPos2s(x, y)       MGLD_glRasterPos4f((GLfloat)(x), (GLfloat)(y), 0.0f, 1.0f)
+#define glRasterPos2f(x, y)       MGLD_glRasterPos4f((GLfloat)(x), (GLfloat)(y), 0.0f, 1.0f)
+#define glRasterPos2d(x, y)       MGLD_glRasterPos4f((GLfloat)(x), (GLfloat)(y), 0.0f, 1.0f)
+#define glRasterPos3i(x, y, z)    MGLD_glRasterPos4f((GLfloat)(x), (GLfloat)(y), (GLfloat)(z), 1.0f)
+#define glRasterPos3s(x, y, z)    MGLD_glRasterPos4f((GLfloat)(x), (GLfloat)(y), (GLfloat)(z), 1.0f)
+#define glRasterPos3f(x, y, z)    MGLD_glRasterPos4f((GLfloat)(x), (GLfloat)(y), (GLfloat)(z), 1.0f)
+#define glRasterPos3d(x, y, z)    MGLD_glRasterPos4f((GLfloat)(x), (GLfloat)(y), (GLfloat)(z), 1.0f)
+#define glRasterPos4i(x, y, z, w) MGLD_glRasterPos4f((GLfloat)(x), (GLfloat)(y), (GLfloat)(z), (GLfloat)(w))
+#define glRasterPos4s(x, y, z, w) MGLD_glRasterPos4f((GLfloat)(x), (GLfloat)(y), (GLfloat)(z), (GLfloat)(w))
+#define glRasterPos4f(x, y, z, w) MGLD_glRasterPos4f((GLfloat)(x), (GLfloat)(y), (GLfloat)(z), (GLfloat)(w))
+#define glRasterPos4d(x, y, z, w) MGLD_glRasterPos4f((GLfloat)(x), (GLfloat)(y), (GLfloat)(z), (GLfloat)(w))
+static __inline__ void MGLD_glRasterPos2iv(const GLint *v)    { MGLD_glRasterPos4f((GLfloat)v[0], (GLfloat)v[1], 0.0f, 1.0f); }
+static __inline__ void MGLD_glRasterPos2sv(const GLshort *v)  { MGLD_glRasterPos4f((GLfloat)v[0], (GLfloat)v[1], 0.0f, 1.0f); }
+static __inline__ void MGLD_glRasterPos2fv(const GLfloat *v)  { MGLD_glRasterPos4f(v[0], v[1], 0.0f, 1.0f); }
+static __inline__ void MGLD_glRasterPos2dv(const GLdouble *v) { MGLD_glRasterPos4f((GLfloat)v[0], (GLfloat)v[1], 0.0f, 1.0f); }
+static __inline__ void MGLD_glRasterPos3iv(const GLint *v)    { MGLD_glRasterPos4f((GLfloat)v[0], (GLfloat)v[1], (GLfloat)v[2], 1.0f); }
+static __inline__ void MGLD_glRasterPos3sv(const GLshort *v)  { MGLD_glRasterPos4f((GLfloat)v[0], (GLfloat)v[1], (GLfloat)v[2], 1.0f); }
+static __inline__ void MGLD_glRasterPos3fv(const GLfloat *v)  { MGLD_glRasterPos4f(v[0], v[1], v[2], 1.0f); }
+static __inline__ void MGLD_glRasterPos3dv(const GLdouble *v) { MGLD_glRasterPos4f((GLfloat)v[0], (GLfloat)v[1], (GLfloat)v[2], 1.0f); }
+static __inline__ void MGLD_glRasterPos4iv(const GLint *v)    { MGLD_glRasterPos4f((GLfloat)v[0], (GLfloat)v[1], (GLfloat)v[2], (GLfloat)v[3]); }
+static __inline__ void MGLD_glRasterPos4sv(const GLshort *v)  { MGLD_glRasterPos4f((GLfloat)v[0], (GLfloat)v[1], (GLfloat)v[2], (GLfloat)v[3]); }
+static __inline__ void MGLD_glRasterPos4fv(const GLfloat *v)  { MGLD_glRasterPos4f(v[0], v[1], v[2], v[3]); }
+static __inline__ void MGLD_glRasterPos4dv(const GLdouble *v) { MGLD_glRasterPos4f((GLfloat)v[0], (GLfloat)v[1], (GLfloat)v[2], (GLfloat)v[3]); }
+#define glRasterPos2iv MGLD_glRasterPos2iv
+#define glRasterPos2sv MGLD_glRasterPos2sv
+#define glRasterPos2fv MGLD_glRasterPos2fv
+#define glRasterPos2dv MGLD_glRasterPos2dv
+#define glRasterPos3iv MGLD_glRasterPos3iv
+#define glRasterPos3sv MGLD_glRasterPos3sv
+#define glRasterPos3fv MGLD_glRasterPos3fv
+#define glRasterPos3dv MGLD_glRasterPos3dv
+#define glRasterPos4iv MGLD_glRasterPos4iv
+#define glRasterPos4sv MGLD_glRasterPos4sv
+#define glRasterPos4fv MGLD_glRasterPos4fv
+#define glRasterPos4dv MGLD_glRasterPos4dv
+
+static __inline__ void MGLD_glDrawPixels(GLsizei width, GLsizei height, GLenum format, GLenum type, const GLvoid *pixels)
+{
+    MiniGLDispatch->GLDrawPixels(MGLD_CTX, width, height, format, type, pixels);
+}
+#undef glDrawPixels
+#define glDrawPixels MGLD_glDrawPixels
+
+static __inline__ void MGLD_glBitmap(GLsizei width, GLsizei height, GLfloat xorig, GLfloat yorig, GLfloat xmove, GLfloat ymove, const GLubyte *bitmap)
+{
+    MiniGLDispatch->GLBitmap(MGLD_CTX, width, height, xorig, yorig, xmove, ymove, bitmap);
+}
+#undef glBitmap
+#define glBitmap MGLD_glBitmap
+
+static __inline__ void MGLD_glPixelZoom(GLfloat xfactor, GLfloat yfactor)
+{
+    MiniGLDispatch->GLPixelZoom(MGLD_CTX, xfactor, yfactor);
+}
+#undef glPixelZoom
+#define glPixelZoom MGLD_glPixelZoom
+
+static __inline__ void MGLD_glCompressedTexImage2D(GLenum target, GLint level, GLenum internalformat, GLsizei width, GLsizei height, GLint border, GLsizei imageSize, const GLvoid *data)
+{
+    MiniGLDispatch->GLCompressedTexImage2D(MGLD_CTX, target, level, internalformat, width, height, border, imageSize, data);
+}
+#undef glCompressedTexImage2D
+#define glCompressedTexImage2D MGLD_glCompressedTexImage2D
+#undef glCompressedTexImage2DARB
+#define glCompressedTexImage2DARB MGLD_glCompressedTexImage2D
+
+static __inline__ void MGLD_glCompressedTexSubImage2D(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width, GLsizei height, GLenum format, GLsizei imageSize, const GLvoid *data)
+{
+    MiniGLDispatch->GLCompressedTexSubImage2D(MGLD_CTX, target, level, xoffset, yoffset, width, height, format, imageSize, data);
+}
+#undef glCompressedTexSubImage2D
+#define glCompressedTexSubImage2D MGLD_glCompressedTexSubImage2D
+#undef glCompressedTexSubImage2DARB
+#define glCompressedTexSubImage2DARB MGLD_glCompressedTexSubImage2D
+
+static __inline__ void MGLD_glTexImage3D(GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height, GLsizei depth, GLint border, GLenum format, GLenum type, const GLvoid *pixels)
+{
+    MiniGLDispatch->GLTexImage3D(MGLD_CTX, target, level, internalformat, width, height, depth, border, format, type, pixels);
+}
+#undef glTexImage3D
+#define glTexImage3D MGLD_glTexImage3D
+#undef glTexImage3DEXT
+#define glTexImage3DEXT MGLD_glTexImage3D
+
+static __inline__ void MGLD_glTexSubImage3D(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width, GLsizei height, GLsizei depth, GLenum format, GLenum type, const GLvoid *pixels)
+{
+    MiniGLDispatch->GLTexSubImage3D(MGLD_CTX, target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, pixels);
+}
+#undef glTexSubImage3D
+#define glTexSubImage3D MGLD_glTexSubImage3D
+#undef glTexSubImage3DEXT
+#define glTexSubImage3DEXT MGLD_glTexSubImage3D
 
 
 static __inline__ void MGLD_glOrtho(GLdouble left, GLdouble right, GLdouble bottom, GLdouble top, GLdouble zNear, GLdouble zFar)

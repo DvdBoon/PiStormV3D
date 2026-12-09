@@ -1627,6 +1627,57 @@ void        GLGetColorTable(GLcontext context, GLenum target, GLenum format, GLe
 void        GLGetColorTableParameteriv(GLcontext context, GLenum target, GLenum pname, GLint *params);
 void        GLGetColorTableParameterfv(GLcontext context, GLenum target, GLenum pname, GLfloat *params);
 
+/*
+ * GL 1.1's pixel rectangles (the raster position, glBitmap, glDrawPixels,
+ * glPixelZoom), GL_ARB_texture_compression with GL_EXT_texture_compression_
+ * s3tc's four formats, and GL 1.2's 3D textures. glRasterPos takes its
+ * every form through GLRasterPos4f. Token values are GL's own.
+ */
+#ifndef GL_CURRENT_RASTER_POSITION
+#define GL_STENCIL_INDEX                          0x1901
+#define GL_BITMAP                                 0x1A00
+#define GL_CURRENT_RASTER_COLOR                   0x0B04
+#define GL_CURRENT_RASTER_INDEX                   0x0B05
+#define GL_CURRENT_RASTER_TEXTURE_COORDS          0x0B06
+#define GL_CURRENT_RASTER_POSITION                0x0B07
+#define GL_CURRENT_RASTER_POSITION_VALID          0x0B08
+#define GL_CURRENT_RASTER_DISTANCE                0x0B09
+#define GL_ZOOM_X                                 0x0D16
+#define GL_ZOOM_Y                                 0x0D17
+#endif
+#ifndef GL_COMPRESSED_RGB_S3TC_DXT1_EXT
+#define GL_COMPRESSED_RGB_S3TC_DXT1_EXT           0x83F0
+#define GL_COMPRESSED_RGBA_S3TC_DXT1_EXT          0x83F1
+#define GL_COMPRESSED_RGBA_S3TC_DXT3_EXT          0x83F2
+#define GL_COMPRESSED_RGBA_S3TC_DXT5_EXT          0x83F3
+#endif
+#ifndef GL_NUM_COMPRESSED_TEXTURE_FORMATS
+#define GL_NUM_COMPRESSED_TEXTURE_FORMATS         0x86A2
+#define GL_COMPRESSED_TEXTURE_FORMATS             0x86A3
+#define GL_NUM_COMPRESSED_TEXTURE_FORMATS_ARB     0x86A2
+#define GL_COMPRESSED_TEXTURE_FORMATS_ARB         0x86A3
+#endif
+#ifndef GL_TEXTURE_BINDING_3D
+#define GL_TEXTURE_BINDING_3D                     0x806A
+#define GL_PACK_SKIP_IMAGES                       0x806B
+#define GL_PACK_IMAGE_HEIGHT                      0x806C
+#define GL_UNPACK_SKIP_IMAGES                     0x806D
+#define GL_UNPACK_IMAGE_HEIGHT                    0x806E
+#define GL_MAX_3D_TEXTURE_SIZE                    0x8073
+#define GL_TEXTURE_3D_EXT                         0x806F
+#define GL_TEXTURE_BINDING_3D_EXT                 0x806A
+#define GL_MAX_3D_TEXTURE_SIZE_EXT                0x8073
+#endif
+
+void        GLRasterPos4f(GLcontext context, GLfloat x, GLfloat y, GLfloat z, GLfloat w);
+void        GLDrawPixels(GLcontext context, GLsizei width, GLsizei height, GLenum format, GLenum type, const GLvoid *pixels);
+void        GLBitmap(GLcontext context, GLsizei width, GLsizei height, GLfloat xorig, GLfloat yorig, GLfloat xmove, GLfloat ymove, const GLubyte *bitmap);
+void        GLPixelZoom(GLcontext context, GLfloat xfactor, GLfloat yfactor);
+void        GLCompressedTexImage2D(GLcontext context, GLenum target, GLint level, GLenum internalformat, GLsizei width, GLsizei height, GLint border, GLsizei imageSize, const GLvoid *data);
+void        GLCompressedTexSubImage2D(GLcontext context, GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width, GLsizei height, GLenum format, GLsizei imageSize, const GLvoid *data);
+void        GLTexImage3D(GLcontext context, GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height, GLsizei depth, GLint border, GLenum format, GLenum type, const GLvoid *pixels);
+void        GLTexSubImage3D(GLcontext context, GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width, GLsizei height, GLsizei depth, GLenum format, GLenum type, const GLvoid *pixels);
+
 #ifndef USE_MGLAPI
 
 #define glActiveTextureARB(unit)                GLActiveTextureARB(mini_CurrentContext, unit)
@@ -2184,6 +2235,47 @@ void        GLGetColorTableParameterfv(GLcontext context, GLenum target, GLenum 
 #define glGetColorTableParameterivEXT(t, p, v) GLGetColorTableParameteriv(mini_CurrentContext, t, p, v)
 #define glGetColorTableParameterfv(t, p, v)    GLGetColorTableParameterfv(mini_CurrentContext, t, p, v)
 #define glGetColorTableParameterfvEXT(t, p, v) GLGetColorTableParameterfv(mini_CurrentContext, t, p, v)
+
+/* Pixel rectangles: every glRasterPos form is GLRasterPos4f, z 0 and w 1
+ * where the form has none. The vector forms are functions, so `v` is read
+ * once. */
+#define glRasterPos2i(x, y)                    GLRasterPos4f(mini_CurrentContext, (GLfloat)(x), (GLfloat)(y), 0.0f, 1.0f)
+#define glRasterPos2s(x, y)                    GLRasterPos4f(mini_CurrentContext, (GLfloat)(x), (GLfloat)(y), 0.0f, 1.0f)
+#define glRasterPos2f(x, y)                    GLRasterPos4f(mini_CurrentContext, (GLfloat)(x), (GLfloat)(y), 0.0f, 1.0f)
+#define glRasterPos2d(x, y)                    GLRasterPos4f(mini_CurrentContext, (GLfloat)(x), (GLfloat)(y), 0.0f, 1.0f)
+#define glRasterPos3i(x, y, z)                 GLRasterPos4f(mini_CurrentContext, (GLfloat)(x), (GLfloat)(y), (GLfloat)(z), 1.0f)
+#define glRasterPos3s(x, y, z)                 GLRasterPos4f(mini_CurrentContext, (GLfloat)(x), (GLfloat)(y), (GLfloat)(z), 1.0f)
+#define glRasterPos3f(x, y, z)                 GLRasterPos4f(mini_CurrentContext, (GLfloat)(x), (GLfloat)(y), (GLfloat)(z), 1.0f)
+#define glRasterPos3d(x, y, z)                 GLRasterPos4f(mini_CurrentContext, (GLfloat)(x), (GLfloat)(y), (GLfloat)(z), 1.0f)
+#define glRasterPos4i(x, y, z, w)              GLRasterPos4f(mini_CurrentContext, (GLfloat)(x), (GLfloat)(y), (GLfloat)(z), (GLfloat)(w))
+#define glRasterPos4s(x, y, z, w)              GLRasterPos4f(mini_CurrentContext, (GLfloat)(x), (GLfloat)(y), (GLfloat)(z), (GLfloat)(w))
+#define glRasterPos4f(x, y, z, w)              GLRasterPos4f(mini_CurrentContext, (GLfloat)(x), (GLfloat)(y), (GLfloat)(z), (GLfloat)(w))
+#define glRasterPos4d(x, y, z, w)              GLRasterPos4f(mini_CurrentContext, (GLfloat)(x), (GLfloat)(y), (GLfloat)(z), (GLfloat)(w))
+static __inline__ void glRasterPos2iv(const GLint *v)    { GLRasterPos4f(mini_CurrentContext, (GLfloat)v[0], (GLfloat)v[1], 0.0f, 1.0f); }
+static __inline__ void glRasterPos2sv(const GLshort *v)  { GLRasterPos4f(mini_CurrentContext, (GLfloat)v[0], (GLfloat)v[1], 0.0f, 1.0f); }
+static __inline__ void glRasterPos2fv(const GLfloat *v)  { GLRasterPos4f(mini_CurrentContext, v[0], v[1], 0.0f, 1.0f); }
+static __inline__ void glRasterPos2dv(const GLdouble *v) { GLRasterPos4f(mini_CurrentContext, (GLfloat)v[0], (GLfloat)v[1], 0.0f, 1.0f); }
+static __inline__ void glRasterPos3iv(const GLint *v)    { GLRasterPos4f(mini_CurrentContext, (GLfloat)v[0], (GLfloat)v[1], (GLfloat)v[2], 1.0f); }
+static __inline__ void glRasterPos3sv(const GLshort *v)  { GLRasterPos4f(mini_CurrentContext, (GLfloat)v[0], (GLfloat)v[1], (GLfloat)v[2], 1.0f); }
+static __inline__ void glRasterPos3fv(const GLfloat *v)  { GLRasterPos4f(mini_CurrentContext, v[0], v[1], v[2], 1.0f); }
+static __inline__ void glRasterPos3dv(const GLdouble *v) { GLRasterPos4f(mini_CurrentContext, (GLfloat)v[0], (GLfloat)v[1], (GLfloat)v[2], 1.0f); }
+static __inline__ void glRasterPos4iv(const GLint *v)    { GLRasterPos4f(mini_CurrentContext, (GLfloat)v[0], (GLfloat)v[1], (GLfloat)v[2], (GLfloat)v[3]); }
+static __inline__ void glRasterPos4sv(const GLshort *v)  { GLRasterPos4f(mini_CurrentContext, (GLfloat)v[0], (GLfloat)v[1], (GLfloat)v[2], (GLfloat)v[3]); }
+static __inline__ void glRasterPos4fv(const GLfloat *v)  { GLRasterPos4f(mini_CurrentContext, v[0], v[1], v[2], v[3]); }
+static __inline__ void glRasterPos4dv(const GLdouble *v) { GLRasterPos4f(mini_CurrentContext, (GLfloat)v[0], (GLfloat)v[1], (GLfloat)v[2], (GLfloat)v[3]); }
+#define glDrawPixels(w, h, f, t, p)            GLDrawPixels(mini_CurrentContext, w, h, f, t, p)
+#define glBitmap(w, h, xo, yo, xm, ym, b)      GLBitmap(mini_CurrentContext, w, h, xo, yo, xm, ym, b)
+#define glPixelZoom(x, y)                      GLPixelZoom(mini_CurrentContext, x, y)
+
+/* Compressed and 3D textures. */
+#define glCompressedTexImage2D(t, l, i, w, h, b, s, d)          GLCompressedTexImage2D(mini_CurrentContext, t, l, i, w, h, b, s, d)
+#define glCompressedTexImage2DARB(t, l, i, w, h, b, s, d)       GLCompressedTexImage2D(mini_CurrentContext, t, l, i, w, h, b, s, d)
+#define glCompressedTexSubImage2D(t, l, x, y, w, h, f, s, d)    GLCompressedTexSubImage2D(mini_CurrentContext, t, l, x, y, w, h, f, s, d)
+#define glCompressedTexSubImage2DARB(t, l, x, y, w, h, f, s, d) GLCompressedTexSubImage2D(mini_CurrentContext, t, l, x, y, w, h, f, s, d)
+#define glTexImage3D(t, l, i, w, h, d, b, f, ty, p)             GLTexImage3D(mini_CurrentContext, t, l, i, w, h, d, b, f, ty, p)
+#define glTexImage3DEXT(t, l, i, w, h, d, b, f, ty, p)          GLTexImage3D(mini_CurrentContext, t, l, i, w, h, d, b, f, ty, p)
+#define glTexSubImage3D(t, l, x, y, z, w, h, d, f, ty, p)       GLTexSubImage3D(mini_CurrentContext, t, l, x, y, z, w, h, d, f, ty, p)
+#define glTexSubImage3DEXT(t, l, x, y, z, w, h, d, f, ty, p)    GLTexSubImage3D(mini_CurrentContext, t, l, x, y, z, w, h, d, f, ty, p)
 
 #endif /* USE_MGLAPI not defined -- a library client gets its gl*, glu* and
         * mgl* macros from <libraries/minigl_dispatch.h> instead, the same way

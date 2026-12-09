@@ -570,8 +570,10 @@ void GLFramebufferTexture2D(GLcontext context, GLenum target, GLenum attachment,
 			GLFlagError(context, 1, GL_INVALID_ENUM);
 			return;
 		}
-		/* A cube map (V3DTexture.cube) is not a GL_TEXTURE_2D texture. */
-		if (!tx_Get(context, texture) || tx_Get(context, texture)->cube)
+		/* A cube map or a 3D texture (V3DTexture.cube, dim3) is not a
+		 * GL_TEXTURE_2D texture, and compressed blocks cannot be rendered to. */
+		if (!tx_Get(context, texture) || tx_Get(context, texture)->cube ||
+		    tx_Get(context, texture)->dim3 || tx_Get(context, texture)->block_bytes)
 		{
 			GLFlagError(context, 1, GL_INVALID_OPERATION);
 			return;

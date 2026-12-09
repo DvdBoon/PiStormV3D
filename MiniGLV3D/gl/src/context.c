@@ -5018,7 +5018,9 @@ GLboolean MGLInitContext(GLcontext context)
 		g_req.textureBufferSize = MGL_DEF_TEXTURE_NAMES;
 
 	context->textureObjectCount = g_req.textureBufferSize;
-	context->textureObjects     = malloc(sizeof(V3DTexture *) * g_req.textureBufferSize);
+	/* One slot more than there are names: textureObjects[textureObjectCount]
+	 * is glDrawPixels' own texture (others.c), out of every name's reach. */
+	context->textureObjects     = malloc(sizeof(V3DTexture *) * (g_req.textureBufferSize + 1));
 	context->GeneratedTextures  = malloc(sizeof(GLubyte) * g_req.textureBufferSize);
 
 	if (!context->textureObjects || !context->GeneratedTextures)
@@ -5041,6 +5043,7 @@ GLboolean MGLInitContext(GLcontext context)
 		context->textureObjects[i]	= NULL;
 		context->GeneratedTextures[i]   = 0;
 	}
+	context->textureObjects[g_req.textureBufferSize] = NULL;
 
 	context->CurrentTexS = context->CurrentTexT = 0.0;
 	context->CurrentTexQ = 1.0;
@@ -5161,6 +5164,20 @@ GLboolean MGLInitContext(GLcontext context)
 	context->ClearStencil       = 0;
 	context->ClearAccum[0] = context->ClearAccum[1] = 0.0f;
 	context->ClearAccum[2] = context->ClearAccum[3] = 0.0f;
+
+	/* GL's initial raster state: (0,0,0,1), valid, white, zoom 1. */
+	context->RasterPos[0] = context->RasterPos[1] = context->RasterPos[2] = 0.0f;
+	context->RasterPos[3] = 1.0f;
+	context->RasterPosValid = GL_TRUE;
+	context->RasterColor[0] = context->RasterColor[1] = 1.0f;
+	context->RasterColor[2] = context->RasterColor[3] = 1.0f;
+	context->RasterDistance = 0.0f;
+	context->RasterTexCoord[0] = context->RasterTexCoord[1] = context->RasterTexCoord[2] = 0.0f;
+	context->RasterTexCoord[3] = 1.0f;
+	context->PixelZoomX = context->PixelZoomY = 1.0f;
+	context->UnpackLsbFirst = GL_FALSE;
+	context->UnpackImageHeight = context->UnpackSkipImages = 0;
+	context->PackImageHeight = context->PackSkipImages = 0;
 
 #ifdef AUTOMATIC_LOCKING_ENABLE
 	context->LockMode = MGL_LOCK_MANUAL;
@@ -5791,6 +5808,16 @@ void MGLSetState(GLcontext context, const GLenum cap, const GLboolean flag)
 				extern void tex_UpdateExtended(GLcontext context);
 
 				context->TexUnit[active].EnabledCube = flag;
+				tex_UpdateExtended(context);
+			}
+			break;
+		/* GL 1.2's 3D texture, the active unit's: drawn through the
+		 * generated shaders as a cube map is (drawext.c). */
+		case GL_TEXTURE_3D:
+			{
+				extern void tex_UpdateExtended(GLcontext context);
+
+				context->TexUnit[active].Enabled3D = flag;
 				tex_UpdateExtended(context);
 			}
 			break;
