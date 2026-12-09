@@ -109,6 +109,7 @@ void tex_SetWrapT(GLcontext context, GLenum wrap_t);
 extern void GLBlendFunc(GLcontext context, GLenum sfactor, GLenum dfactor);
 extern void MGLFlushPendingRender(GLcontext context);     /* context.c */
 extern int  g_mglv3d_texture_park_overflows;              /* backend/hw/v3d_texture.c */
+extern void v3d_texture_park_census(V3DDevice* device, ULONG* c);   /* backend/hw/v3d_texture.c */
 
 /*
  * A UNIT'S STATE, WHEREVER IT LIVES. Units 0 and 1 keep the fields they always
@@ -152,24 +153,40 @@ GLfloat *tex_UnitEnvColor(GLcontext context, int u)
  */
 extern GLboolean tex_UnitNeedsExt(GLcontext context, int u);     /* texcube.c */
 
+/* Whether unit u by itself sends a draw to the generated shaders. */
+static GLboolean tex_UnitExt(GLcontext context, int u)
+{
+	/* A cube map or a 3D texture enables the unit as GL_TEXTURE_2D does. */
+	if (!*tex_UnitEnable(context, u) && !context->TexUnit[u].EnabledCube &&
+	    !context->TexUnit[u].Enabled3D)
+		return GL_FALSE;
+	return (u >= MAX_TEXUNIT || *tex_UnitEnv(context, u) == GL_COMBINE || tex_UnitNeedsExt(context, u))
+	       ? GL_TRUE : GL_FALSE;
+}
+
 void tex_UpdateExtended(GLcontext context)
 {
 	GLboolean ext = GL_FALSE;
 	int u;
 
-	for (u = 0; u < MGL_TEXUNITS; u++)
-	{
-		/* A cube map or a 3D texture enables the unit as GL_TEXTURE_2D does. */
-		if (!*tex_UnitEnable(context, u) && !context->TexUnit[u].EnabledCube &&
-		    !context->TexUnit[u].Enabled3D)
-			continue;
-		if (u >= MAX_TEXUNIT || *tex_UnitEnv(context, u) == GL_COMBINE || tex_UnitNeedsExt(context, u))
-		{
-			ext = GL_TRUE;
-			break;
-		}
-	}
+	for (u = 0; u < MGL_TEXUNITS && !ext; u++)
+		ext = tex_UnitExt(context, u);
 	context->ExtTexDraw = ext;
+}
+
+/* After unit u's GL_TEXTURE_2D enable changed to `on` (MGLSetState). Enabling
+ * can only set ExtTexDraw and disabling only clear it, so a flag that already
+ * says so needs no test, and an enable tests unit u alone -- GLQuake toggles
+ * unit 1 around every surface. */
+void tex_UpdateExtendedUnit(GLcontext context, int u, GLboolean on)
+{
+	if (on)
+	{
+		if (!context->ExtTexDraw && tex_UnitExt(context, u))
+			context->ExtTexDraw = GL_TRUE;
+	}
+	else if (context->ExtTexDraw)
+		tex_UpdateExtended(context);
 }
 
 /* GL 1.3's combine defaults for every unit, and units 2 and 3's environment
@@ -529,6 +546,19 @@ void GLDeleteTextures(GLcontext context, GLsizei n, const GLuint *textures)
 					   "texture %ld's GPU memory is LEAKED rather than freed "
 					   "under a draw that will name it. %ld so far.\n",
 					   (LONG)name, (LONG)g_mglv3d_texture_park_overflows));
+					/* Once: what fills the list -- another context's blocks
+					 * (one that ended without deleting its context), this
+					 * one's never released, or this frame's. */
+					if (g_mglv3d_texture_park_overflows == 1)
+					{
+						ULONG c[7];
+
+						v3d_texture_park_census(&context->device, c);
+						E(("GLDeleteTextures: the park list holds %lu blocks: %lu of this context "
+						   "(%lu submitted, %lu deletes), %lu of other contexts. Since the library "
+						   "opened: %lu parked, %lu released, %lu drains.\n",
+						   c[0], c[1], c[2], c[3], c[0] - c[1], c[4], c[5], c[6]));
+					}
 				}
 			}
 
@@ -615,32 +645,14 @@ void tex_FreeTextures(GLcontext context)
 
 void tex_SetEnv(GLcontext context, GLenum env)
 {
-	V3DTexture *tex;
-
-	/* Resolves the texture bound to the ACTIVE unit (VirtualBinding for
-	 * unit 1, CurrentBinding for unit 0), the same selection tex_SetFilter/
-	 * tex_SetWrap below, GLBindTexture and GLTexImage2DNoMIP make. Unit 1
-	 * is not skipped: an application configures it (a multitexture
-	 * lightmap's GL_MODULATE, for example) with
-	 * glActiveTextureARB(GL_TEXTURE1_ARB) followed by glTexEnvi, and
-	 * dropping that call would leave the texture's `texenv_mode` at
-	 * whatever it already held. */
-	tex = context->textureObjects[*tex_UnitBinding(context, (int)context->ActiveTexture)];
+	GLenum *unit_env;
 
 	/*
 	 * THE ENVIRONMENT IS PER TEXTURE UNIT, not per texture object -- GL 1.1
-	 * 3.8.9. Binding a different texture must therefore leave it alone.
-	 *
-	 * context->TexEnv[unit] is the state, and draw.c reads it from there. The
-	 * texture object's texenv_mode field stays at the MODULATE it is created
-	 * with and is not read for a single-texture draw.
-	 *
-	 * No texture needs to be bound: GL lets the environment be set for a unit
-	 * whose texture is not bound yet, and the value must survive until it is.
-	 * That is why `tex` is not tested here -- it is unused.
+	 * 3.8.9: the ACTIVE unit's entry, which draw.c reads. Binding a different
+	 * texture leaves it alone, and no texture needs to be bound: GL lets the
+	 * environment be set for a unit whose texture is not bound yet.
 	 */
-	(void)tex;
-
 	context->CurTexEnv = env;
 
 	switch(env)
@@ -651,12 +663,18 @@ void tex_SetEnv(GLcontext context, GLenum env)
 		case GL_BLEND:
 		case GL_ADD:
 		case GL_COMBINE:
-			*tex_UnitEnv(context, (int)context->ActiveTexture) = env;
+			/* ExtTexDraw follows the mode, so it is recomputed only when
+			 * the mode changes: GLQuake sets the same one every surface. */
+			unit_env = tex_UnitEnv(context, (int)context->ActiveTexture);
+			if (*unit_env != env)
+			{
+				*unit_env = env;
+				tex_UpdateExtended(context);
+			}
 			break;
 		default:
 			break;
 	}
-	tex_UpdateExtended(context);
 }
 
 /*
@@ -992,12 +1010,9 @@ void GLTexEnvi(GLcontext context, GLenum target, GLenum pname, GLint param)
 			return;
 	}
 
-	/* Records the mode in the ACTIVE unit's entry and always passes it to
-	 * tex_SetEnv, which keeps ExtTexDraw. The original MiniGL ignored unit 1
-	 * here until mglDrawMultitexBuffer; this driver does not (see
-	 * tex_SetEnv). */
-	*tex_UnitEnv(context, (int)context->ActiveTexture) = (GLenum)param;
-
+	/* tex_SetEnv records the mode in the ACTIVE unit's entry and keeps
+	 * ExtTexDraw. The original MiniGL ignored unit 1 here until
+	 * mglDrawMultitexBuffer; this driver does not (see tex_SetEnv). */
 	tex_SetEnv(context, param);
 }
 
@@ -1079,8 +1094,11 @@ void MGLDrawMultitexBuffer(GLcontext context, GLenum BSrc, GLenum BDst, GLenum T
 	 * object's field, so the write would be dead -- and that field's per-object
 	 * permanence is what produces glquake's white-texture failure (its surface
 	 * path's own comment), so writing it keeps that failure one `if` away. */
-	context->TexEnv[1] = TexEnv;
-	tex_UpdateExtended(context);
+	if (context->TexEnv[1] != TexEnv)
+	{
+		context->TexEnv[1] = TexEnv;
+		tex_UpdateExtended(context);
+	}
 
 	GLBlendFunc(context, BSrc, BDst);
 }
@@ -3854,8 +3872,15 @@ void GLTexGeni(GLcontext context, GLenum coord, GLenum mode, GLenum map)
 		GLFlagError(context, 1, GL_INVALID_ENUM);
 		return;
 	}
-	*tex_GenMode(context, (int)context->ActiveTexture, c) = map;
-	tex_UpdateExtended(context);
+	{
+		GLenum *gm = tex_GenMode(context, (int)context->ActiveTexture, c);
+
+		if (*gm != map)
+		{
+			*gm = map;
+			tex_UpdateExtended(context);
+		}
+	}
 }
 
 /*

@@ -5778,11 +5778,16 @@ void MGLSetState(GLcontext context, const GLenum cap, const GLboolean flag)
 		case GL_TEXTURE_2D:
 			{
 				extern GLboolean *tex_UnitEnable(GLcontext context, int u);
-				extern void       tex_UpdateExtended(GLcontext context);
+				extern void       tex_UpdateExtendedUnit(GLcontext context, int u, GLboolean on);
+				GLboolean *en = tex_UnitEnable(context, active);
 
-				/* Units 2 and 3 have their enable in TexUnit[] (texture.c). */
-				*tex_UnitEnable(context, active) = flag;
-				tex_UpdateExtended(context);
+				/* Units 2 and 3 have their enable in TexUnit[] (texture.c).
+				 * ExtTexDraw is kept from the unit that changed. */
+				if (*en != flag)
+				{
+					*en = flag;
+					tex_UpdateExtendedUnit(context, active, flag);
+				}
 			}
 		break;
 		/* Texgen is per unit (GL 1.3; texcube.c): the ACTIVE unit's -- unit
@@ -5795,9 +5800,13 @@ void MGLSetState(GLcontext context, const GLenum cap, const GLboolean flag)
 			{
 				extern GLboolean *tex_GenOn(GLcontext context, int u, int c);
 				extern void       tex_UpdateExtended(GLcontext context);
+				GLboolean *on = tex_GenOn(context, active, (int)(cap - GL_TEXTURE_GEN_S));
 
-				*tex_GenOn(context, active, (int)(cap - GL_TEXTURE_GEN_S)) = flag;
-				tex_UpdateExtended(context);
+				if (*on != flag)
+				{
+					*on = flag;
+					tex_UpdateExtended(context);
+				}
 			}
 			break;
 		/* GL_ARB_texture_cube_map: the active unit's cube map, which takes
@@ -5807,8 +5816,11 @@ void MGLSetState(GLcontext context, const GLenum cap, const GLboolean flag)
 			{
 				extern void tex_UpdateExtended(GLcontext context);
 
-				context->TexUnit[active].EnabledCube = flag;
-				tex_UpdateExtended(context);
+				if (context->TexUnit[active].EnabledCube != flag)
+				{
+					context->TexUnit[active].EnabledCube = flag;
+					tex_UpdateExtended(context);
+				}
 			}
 			break;
 		/* GL 1.2's 3D texture, the active unit's: drawn through the
@@ -5817,8 +5829,11 @@ void MGLSetState(GLcontext context, const GLenum cap, const GLboolean flag)
 			{
 				extern void tex_UpdateExtended(GLcontext context);
 
-				context->TexUnit[active].Enabled3D = flag;
-				tex_UpdateExtended(context);
+				if (context->TexUnit[active].Enabled3D != flag)
+				{
+					context->TexUnit[active].Enabled3D = flag;
+					tex_UpdateExtended(context);
+				}
 			}
 			break;
 		case GL_FOG:

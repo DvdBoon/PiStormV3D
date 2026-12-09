@@ -570,6 +570,9 @@ typedef struct {
 
 static v3d_parked_mem s_park[V3D_TEX_PARK_MAX];
 static int s_park_count = 0;
+/* Blocks parked and released, and drains run, since the library opened: what
+ * glDeleteTextures' overflow report (v3d_texture_park_census) reads. */
+static ULONG s_parked_total, s_drained_total, s_drain_calls;
 
 /* Recycling pool, fed ONLY from the drain (never from the park -- a block still
  * in flight must not be handed back out). Keyed on exact requested size, which
@@ -636,6 +639,7 @@ static int tex_park(V3DDevice* device, v3d_mem* mem, v3d_u8 release)
     s_park[s_park_count].release = release;
     s_park[s_park_count].owner = device;
     s_park_count++;
+    s_parked_total++;
 
     /* The caller no longer owns the block; zeroing here makes a stray
      * v3d_mem_free on it a no-op rather than a double free. */
@@ -680,6 +684,7 @@ void v3d_texture_drain_parked(V3DDevice* device)
 {
     int i = 0;
 
+    s_drain_calls++;
     while (i < s_park_count)
     {
         /* Parked but NOT yet submitted: the CL naming it has not gone to the
@@ -699,7 +704,34 @@ void v3d_texture_drain_parked(V3DDevice* device)
         /* Swap-remove; do NOT advance i -- the element just moved into this
          * slot has not been tested yet. */
         s_park[i] = s_park[--s_park_count];
+        s_drained_total++;
     }
+}
+
+/* What the park list holds, for glDeleteTextures' report when it overflows:
+ * c[0] all blocks, c[1] this device's, c[2] of those submitted, c[3] of those
+ * deletes (released at the drain, never pooled), c[4] blocks parked, c[5]
+ * released and c[6] drains run since the library opened. Blocks of a device
+ * no longer alive are among c[0] - c[1]: nothing drains them. */
+void v3d_texture_park_census(V3DDevice* device, ULONG* c)
+{
+    int i;
+
+    c[0] = (ULONG)s_park_count;
+    c[1] = c[2] = c[3] = 0;
+    for (i = 0; i < s_park_count; i++)
+    {
+        if (s_park[i].owner != device)
+            continue;
+        c[1]++;
+        if (s_park[i].submitted)
+            c[2]++;
+        if (s_park[i].release)
+            c[3]++;
+    }
+    c[4] = s_parked_total;
+    c[5] = s_drained_total;
+    c[6] = s_drain_calls;
 }
 
 void v3d_texture_drain_parked_all(V3DDevice* device)
@@ -714,6 +746,7 @@ void v3d_texture_drain_parked_all(V3DDevice* device)
         {
             v3d_mem_free(device, &s_park[i].mem);
             s_park[i] = s_park[--s_park_count];
+            s_drained_total++;
             continue;
         }
         i++;
