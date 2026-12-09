@@ -239,6 +239,14 @@ mgl.lib/glColorSubTable
 mgl.lib/glGetColorTable
 mgl.lib/glGetColorTableParameteriv
 mgl.lib/glGetColorTableParameterfv
+mgl.lib/glRasterPos4f
+mgl.lib/glDrawPixels
+mgl.lib/glBitmap
+mgl.lib/glPixelZoom
+mgl.lib/glCompressedTexImage2D
+mgl.lib/glCompressedTexSubImage2D
+mgl.lib/glTexImage3D
+mgl.lib/glTexSubImage3D
 
     GLU and GLUT
 
@@ -373,8 +381,8 @@ mgl.lib/--info--
 	    glGetIntegerv, glGetDoublev and glGetPointerv.
 	  - Evaluators and NURBS: glMap*, glEvalCoord*, gluNurbs*.
 	  - Selection and feedback: glRenderMode, glSelectBuffer, glFeedbackBuffer.
-	  - Pixel and bitmap drawing: glDrawPixels, glCopyPixels, glBitmap,
-	    glRasterPos, glPixelZoom, glPixelTransfer, glPixelMap.
+	  - Pixel copies and pixel maps: glCopyPixels, glPixelTransfer,
+	    glPixelMap.
 	  - Display-list capture of state beyond glColor, glNormal3f and
 	    glBindTexture. A list records geometry, those three and glCallList
 	    -- see glNewList.
@@ -3272,8 +3280,8 @@ mgl.lib/glEnable
 		GL_ALPHA_TEST (selects an alpha-test fragment shader variant),
 		GL_BLEND, GL_TEXTURE_2D (per texture unit, the ACTIVE one),
 		GL_TEXTURE_GEN_S, GL_TEXTURE_GEN_T, GL_TEXTURE_GEN_R and
-		GL_TEXTURE_CUBE_MAP (the ACTIVE unit's; see glTexGeni and
-		glBindTexture), GL_FOG, GL_SCISSOR_TEST,
+		GL_TEXTURE_CUBE_MAP and GL_TEXTURE_3D (the ACTIVE unit's; see
+		glTexGeni and glBindTexture), GL_FOG, GL_SCISSOR_TEST,
 		GL_CULL_FACE, GL_DEPTH_TEST (also recomputes the early-Z direction),
 		GL_POLYGON_OFFSET_FILL, GL_LIGHTING, GL_LIGHT0 to GL_LIGHT7 (both
 		refold the light-times-material products), and MiniGL's own
@@ -3698,6 +3706,16 @@ mgl.lib/glGetBooleanv
 		mask. GL_MAX_ELEMENTS_VERTICES and GL_MAX_ELEMENTS_INDICES answer the
 		vertex buffer size; see glDrawRangeElements.
 
+		PIXEL RECTANGLES, COMPRESSED AND 3D TEXTURES:
+		GL_CURRENT_RASTER_POSITION, _COLOR and _TEXTURE_COORDS (four values
+		each), _POSITION_VALID and _DISTANCE answer glRasterPos's,
+		GL_CURRENT_RASTER_INDEX 0, GL_ZOOM_X and _Y glPixelZoom's.
+		GL_NUM_COMPRESSED_TEXTURE_FORMATS answers 4 and
+		GL_COMPRESSED_TEXTURE_FORMATS the four S3TC formats;
+		GL_MAX_3D_TEXTURE_SIZE 256; GL_UNPACK_IMAGE_HEIGHT,
+		GL_UNPACK_SKIP_IMAGES and their pack twins, GL_UNPACK_LSB_FIRST and
+		GL_UNPACK_SWAP_BYTES what glPixelStorei set.
+
 		SEEALSO
 		glGetIntegerv(), glGetFloatv(), glGetDoublev(), glGetPointerv(),
 		glIsEnabled()
@@ -3955,8 +3973,10 @@ mgl.lib/glGetString
 		GL_ARB_texture_border_clamp and GL_EXT_texture_filter_anisotropic
 		(see glTexParameteri), GL_ARB_texture_env_combine,
 		GL_ARB_texture_env_dot3 and GL_ARB_texture_env_crossbar (see
-		glTexEnvi), and GL_ARB_texture_cube_map and GL_EXT_texture_cube_map
-		(see glBindTexture).
+		glTexEnvi), GL_ARB_texture_cube_map and GL_EXT_texture_cube_map (see
+		glBindTexture), GL_ARB_texture_compression and
+		GL_EXT_texture_compression_s3tc (see glCompressedTexImage2D), and
+		GL_EXT_texture3D (see glTexImage3D).
 		THE MGL_ PREFIXES ARE DELIBERATE and
 		must stay: "GL_MGL_ARB_multitexture" contains
 		"GL_ARB_multitexture" as a substring, so strstr-based detection still
@@ -4072,8 +4092,9 @@ mgl.lib/glIsEnabled
 		palette matrix instead, as GL_ARB_matrix_palette specifies; only
 		glIsEnabled answers that name's enable.
 
-		GL_TEXTURE_2D, GL_TEXTURE_CUBE_MAP and GL_TEXTURE_GEN_S, _T and _R
-		answer for the ACTIVE texture unit only.
+		GL_TEXTURE_2D, GL_TEXTURE_CUBE_MAP, GL_TEXTURE_3D,
+		GL_TEXTURE_BINDING_3D and GL_TEXTURE_GEN_S, _T and _R answer for the
+		ACTIVE texture unit only.
 
 		GL_DEPTH_WRITEMASK answers glDepthMask's field, not the one
 		glEnable(GL_DEPTH_WRITEMASK) writes.
@@ -4406,8 +4427,11 @@ mgl.lib/glPixelStorei
 		INPUTS
 		pname - GL_UNPACK_ALIGNMENT, GL_UNPACK_ROW_LENGTH,
 		        GL_UNPACK_SKIP_PIXELS, GL_UNPACK_SKIP_ROWS,
+		        GL_UNPACK_SWAP_BYTES, GL_UNPACK_LSB_FIRST,
+		        GL_UNPACK_IMAGE_HEIGHT, GL_UNPACK_SKIP_IMAGES,
 		        GL_PACK_ALIGNMENT, GL_PACK_ROW_LENGTH, GL_PACK_SKIP_PIXELS,
-		        GL_PACK_SKIP_ROWS, GL_PACK_SWAP_BYTES or GL_PACK_LSB_FIRST
+		        GL_PACK_SKIP_ROWS, GL_PACK_SWAP_BYTES, GL_PACK_LSB_FIRST,
+		        GL_PACK_IMAGE_HEIGHT or GL_PACK_SKIP_IMAGES
 		param - the value
 
 		NOTES
@@ -4425,12 +4449,14 @@ mgl.lib/glPixelStorei
 		leaves the old one in place.
 
 		GL_UNPACK_SWAP_BYTES is stored per context and applied to the
-		multi-byte texel types of glTexImage2D, the only ones it can apply
-		to. GL_UNPACK_LSB_FIRST is a LEGAL GL NAME THAT IS SILENTLY IGNORED --
-		not stored, not applied, and deliberately not an error, since
-		refusing a legal name would be worse.
-		GL_PACK_LSB_FIRST is stored and answered but applies only to
-		GL_BITMAP, which this driver never reads.
+		multi-byte texel types of glTexImage2D, glTexImage3D and glDrawPixels.
+		GL_UNPACK_LSB_FIRST is glBitmap's bit order. GL_UNPACK_IMAGE_HEIGHT
+		(the rows of one slice, the image's height when 0) and
+		GL_UNPACK_SKIP_IMAGES (the slices skipped) are glTexImage3D's and
+		glTexSubImage3D's, and a negative one is GL_INVALID_VALUE; their pack
+		twins are stored and answered. GL_PACK_LSB_FIRST is stored and
+		answered but applies only to GL_BITMAP, which glReadPixels does not
+		take.
 
 		The alignment default is 4 for both, as GL specifies. Alignment pads a
 		ROW, so a row is not always the bytes its pixels occupy, and it bites
@@ -5480,9 +5506,12 @@ mgl.lib/glTexImage2D
 		Non-power-of-two sizes work. The limit is 4096, V3D 4.2's own, and it
 		is what glGetIntegerv(GL_MAX_TEXTURE_SIZE) reports.
 
-		GL_PROXY_TEXTURE_2D does not exist, and neither does glTexImage1D or
-		glTexImage3D. A target other than GL_TEXTURE_2D or a face is
-		GL_INVALID_ENUM.
+		GL_PROXY_TEXTURE_2D does not exist, and neither does glTexImage1D; a
+		3D texture is glTexImage3D's. A target other than GL_TEXTURE_2D or a
+		face is GL_INVALID_ENUM, and a name made for GL_TEXTURE_3D
+		GL_INVALID_OPERATION. Level 0 of a compressed texture
+		(glCompressedTexImage2D) makes it an RGBA8 texture again, at any size;
+		a level above 0 of one records GL_INVALID_OPERATION.
 
 		A CUBE MAP FACE goes into the cube map bound at the active unit. Faces
 		are square (GL_INVALID_VALUE otherwise); name 0 has no cube map to
@@ -5523,17 +5552,19 @@ mgl.lib/glTexParameteri
 		texture bound at the active unit.
 
 		INPUTS
-		target - GL_TEXTURE_CUBE_MAP for the active unit's cube map; any
-		         other value reaches its 2D texture
+		target - GL_TEXTURE_CUBE_MAP for the active unit's cube map,
+		         GL_TEXTURE_3D for its 3D texture; any other value
+		         reaches its 2D texture
 		pname - GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER,
 		        GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T, GL_TEXTURE_WRAP_R (a
-		        cube map), GL_TEXTURE_MAX_ANISOTROPY_EXT,
+		        cube map or a 3D texture), GL_TEXTURE_MAX_ANISOTROPY_EXT,
 		        GL_TEXTURE_BASE_LEVEL, GL_TEXTURE_MAX_LEVEL,
 		        GL_TEXTURE_MIN_LOD or GL_TEXTURE_MAX_LOD
 		param - the filter, wrap mode, level, LOD or anisotropy
 
 		NOTES
-		NINE PARAMETERS on a 2D texture, ten on a cube map, and no others.
+		NINE PARAMETERS on a 2D texture, ten on a cube map or a 3D texture,
+		and no others.
 		GL_TEXTURE_BORDER_COLOR takes four values, so glTexParameterfv and
 		glTexParameteriv set it and this call refuses it with GL_INVALID_ENUM,
 		as GL has it for the one-value forms; GL_TEXTURE_PRIORITY is refused
@@ -5548,9 +5579,9 @@ mgl.lib/glTexParameteri
 		texture as it was.
 
 		`target` GL_TEXTURE_CUBE_MAP reaches the cube map bound at the active
-		unit (nothing, with name 0 bound, though a wrong wrap, level or
-		anisotropy is still refused); every other value reaches the active
-		unit's 2D texture.
+		unit, GL_TEXTURE_3D its 3D texture (nothing, with name 0 bound, though
+		a wrong wrap, level or anisotropy is still refused); every other value
+		reaches the active unit's 2D texture.
 
 		THE WRAP MODES. GL_REPEAT maps to repeat; GL_CLAMP and
 		GL_CLAMP_TO_EDGE (GL_SGIS_texture_edge_clamp, 0x812F) both map to the
@@ -5651,7 +5682,10 @@ mgl.lib/glTexSubImage2D
 		row is not a multiple of it needs the alignment set to 1.
 
 		A target other than GL_TEXTURE_2D or a face is GL_INVALID_ENUM; a face
-		updates the active unit's cube map. The level must already exist.
+		updates the active unit's cube map. The level must already exist. A
+		compressed texture records GL_INVALID_OPERATION -- texels are not
+		compressed here; glCompressedTexSubImage2D updates its blocks -- and
+		so does a name made for GL_TEXTURE_3D.
 
 		SEEALSO
 		glTexImage2D(), glCopyTexSubImage2D(), glPixelStorei()
@@ -5897,13 +5931,13 @@ mgl.lib/glBindTexture
 		glActiveTextureARB selects. Name 0 is the default texture.
 		
 		INPUTS
-		target - GL_TEXTURE_2D or GL_TEXTURE_CUBE_MAP
+		target - GL_TEXTURE_2D, GL_TEXTURE_CUBE_MAP or GL_TEXTURE_3D
 		texture - texture object name, or 0 for the default texture
 		
 		NOTES
-		GL_TEXTURE_2D and GL_TEXTURE_CUBE_MAP are the targets. GL_TEXTURE_1D,
-		GL_PROXY_TEXTURE_2D and the rest are refused with GL_INVALID_ENUM and
-		the binding is left alone.
+		GL_TEXTURE_2D, GL_TEXTURE_CUBE_MAP and GL_TEXTURE_3D are the targets.
+		GL_TEXTURE_1D, GL_PROXY_TEXTURE_2D and the rest are refused with
+		GL_INVALID_ENUM and the binding is left alone.
 		
 		BINDING AN UNUSED NAME CREATES THE OBJECT, as GL 1.1 3.8.8 requires,
 		so a glTexParameteri between the bind and the upload reaches it --
@@ -5921,7 +5955,7 @@ mgl.lib/glBindTexture
 		glTexParameteri() and stay its own from then on.
 		
 		A NAME IS OF ONE TARGET (GL_ARB_texture_cube_map): its first bind
-		makes the object for that target, and binding it to the other records
+		makes the object for that target, and binding it to another records
 		GL_INVALID_OPERATION and leaves the binding alone. Each unit has a 2D
 		binding and a cube map binding. A cube map is complete once all six
 		faces have a level 0 (see glTexImage2D); one enabled
@@ -5929,6 +5963,12 @@ mgl.lib/glBindTexture
 		texture, and an incomplete one, or name 0 -- there is no default cube
 		map -- turns the unit off. A cube map draws as an extended draw (see
 		glTexEnvi).
+		
+		A 3D TEXTURE (GL 1.2) has a binding of its own on each unit too, with
+		the same rules -- a name of one target, no default object at name 0 --
+		and comes between the cube map and the 2D texture:
+		glEnable(GL_TEXTURE_3D) uses it when no cube map is enabled. It draws
+		as an extended draw, as a cube map does; see glTexImage3D.
 		
 		There are four units. Which one this call binds is the server active
 		unit, not the client active unit that glTexCoordPointer follows.
@@ -8262,7 +8302,8 @@ mgl.lib/glActiveTextureARB
 		
 		FUNCTION
 		Selects the server-side active texture unit: the unit glBindTexture,
-		glEnable(GL_TEXTURE_2D or GL_TEXTURE_CUBE_MAP), glTexEnv and glTexGen
+		glEnable(GL_TEXTURE_2D, GL_TEXTURE_CUBE_MAP or GL_TEXTURE_3D), glTexEnv
+		and glTexGen
 		address.
 		
 		INPUTS
@@ -8798,8 +8839,8 @@ mgl.lib/glFramebufferTexture2DEXT
 		An unknown target, attachment or textarget records GL_INVALID_ENUM;
 		GL_COLOR_ATTACHMENT1_EXT and above, or a level outside 0 to 12, record
 		GL_INVALID_VALUE. No object bound, a name with no texture object, a
-		cube map face, or a cube map texture named with GL_TEXTURE_2D records
-		GL_INVALID_OPERATION.
+		cube map face, a cube map or 3D texture named with GL_TEXTURE_2D, or
+		a compressed texture records GL_INVALID_OPERATION.
 		
 		SEEALSO
 		glBindFramebufferEXT(), glTexImage2D(), glCheckFramebufferStatusEXT()
@@ -9199,8 +9240,9 @@ mgl.lib/glGenerateMipmapEXT
 		the new levels at once.
 		
 		A target other than GL_TEXTURE_2D records GL_INVALID_ENUM. No texture
-		with a level 0 bound, or a call between glBegin and glEnd, records
-		GL_INVALID_OPERATION; a failed allocation records GL_OUT_OF_MEMORY.
+		with a level 0 bound, a compressed texture, or a call between glBegin
+		and glEnd, records GL_INVALID_OPERATION; a failed allocation records
+		GL_OUT_OF_MEMORY.
 		
 		SEEALSO
 		glTexImage2D(), glTexParameteri(), glBindFramebufferEXT()
@@ -9220,8 +9262,9 @@ mgl.lib/glTexParameterfv
 		values, or any parameter glTexParameteri takes from the first.
 
 		INPUTS
-		target - GL_TEXTURE_CUBE_MAP for the active unit's cube map; any
-		         other value reaches its 2D texture
+		target - GL_TEXTURE_CUBE_MAP for the active unit's cube map,
+		         GL_TEXTURE_3D for its 3D texture; any other value
+		         reaches its 2D texture
 		pname - GL_TEXTURE_BORDER_COLOR, or a glTexParameteri parameter
 		params - four values for the border colour, otherwise one
 
@@ -9271,8 +9314,9 @@ mgl.lib/glTexParameteriv
 		values, or any parameter glTexParameteri takes from the first.
 
 		INPUTS
-		target - GL_TEXTURE_CUBE_MAP for the active unit's cube map; any
-		         other value reaches its 2D texture
+		target - GL_TEXTURE_CUBE_MAP for the active unit's cube map,
+		         GL_TEXTURE_3D for its 3D texture; any other value
+		         reaches its 2D texture
 		pname - GL_TEXTURE_BORDER_COLOR, or a glTexParameteri parameter
 		params - four values for the border colour, otherwise one
 
@@ -10176,6 +10220,309 @@ mgl.lib/glGetColorTableParameterfv
 
 		SEEALSO
 		glGetColorTableParameteriv()
+
+mgl.lib/glRasterPos4f
+
+		NAME
+		glRasterPos4f
+
+		SYNOPSIS
+		glRasterPos4f( x, y, z, w )
+
+		glRasterPos4f( GLfloat, GLfloat, GLfloat, GLfloat )
+
+		FUNCTION
+		Sets the raster position, where glBitmap and glDrawPixels draw: the
+		point is transformed by the modelview and projection matrices and the
+		viewport, as a vertex is.
+
+		INPUTS
+		x, y, z, w - the position in object coordinates
+
+		NOTES
+		EVERY FORM IS THIS CALL: glRasterPos2, 3 and 4 with i, s, f or d, and
+		their v forms, z 0 and w 1 where the form has none. The v forms are
+		functions in the headers, so `v` is read once.
+
+		A point outside the view volume makes the raster position invalid
+		(GL_CURRENT_RASTER_POSITION_VALID GL_FALSE), and the rest of the
+		raster state is left as it was; glBitmap and glDrawPixels then draw
+		nothing.
+
+		The position is kept in window coordinates, y from the bottom and z in
+		the depth range, with the clip w; GL_CURRENT_RASTER_DISTANCE is the
+		distance from the eye. The raster colour is the current colour as it
+		is -- a lit application's is not lit -- and the texture coordinates
+		are unit 0's current ones.
+
+		A call between glBegin and glEnd records GL_INVALID_OPERATION.
+
+		SEEALSO
+		glBitmap(), glDrawPixels(), glGetFloatv()
+
+mgl.lib/glDrawPixels
+
+		NAME
+		glDrawPixels
+
+		SYNOPSIS
+		glDrawPixels( width, height, format, type, pixels )
+
+		glDrawPixels( GLsizei, GLsizei, GLenum, GLenum, const GLvoid * )
+
+		FUNCTION
+		Draws an image at the raster position, its first row the bottom one,
+		each pixel glPixelZoom's size.
+
+		INPUTS
+		width, height - the image's size
+		format, type - any glTexImage2D takes
+		pixels - the image, unpacked by glPixelStorei's state
+
+		NOTES
+		The image goes through glTexImage2D into the context's own texture, a
+		slot no texture name reaches, in tiles of at most 512 x 512, and each
+		tile is drawn as a quad in window space, nearest, GL_REPLACE, at the
+		raster position rounded to the nearest pixel and the raster depth. The
+		fragments go through the application's depth, alpha and scissor tests,
+		blending and masks; they are not lit, fogged or textured by the
+		application's units. glDrawPixels is not recorded into a display list.
+
+		GL_STENCIL_INDEX records GL_INVALID_OPERATION, there being no stencil
+		buffer; GL_DEPTH_COMPONENT and GL_COLOR_INDEX record GL_INVALID_ENUM
+		-- no depth writes or pixel maps to draw them with. A format or type
+		glTexImage2D refuses is refused with the same error. A negative size
+		is GL_INVALID_VALUE, a call between glBegin and glEnd
+		GL_INVALID_OPERATION. With the raster position invalid, nothing is
+		drawn.
+
+		SEEALSO
+		glRasterPos4f(), glPixelZoom(), glPixelStorei(), glTexImage2D()
+
+mgl.lib/glBitmap
+
+		NAME
+		glBitmap
+
+		SYNOPSIS
+		glBitmap( width, height, xorig, yorig, xmove, ymove, bitmap )
+
+		glBitmap( GLsizei, GLsizei, GLfloat, GLfloat, GLfloat, GLfloat, const
+		    GLubyte * )
+
+		FUNCTION
+		Draws a bitmap in the raster colour, its origin at the raster
+		position, then moves the raster position by (xmove, ymove).
+
+		INPUTS
+		width, height - the bitmap's size in bits
+		xorig, yorig - the origin within the bitmap
+		xmove, ymove - what is added to the raster position after
+		bitmap - the bits, or NULL to draw nothing and only move
+
+		NOTES
+		Unpacked as GL unpacks GL_BITMAP: rows padded to GL_UNPACK_ALIGNMENT
+		bytes, GL_UNPACK_ROW_LENGTH and the skips in bits, the first row the
+		bottom one, the most significant bit first unless GL_UNPACK_LSB_FIRST.
+		The lower-left corner is floor(raster position - origin), as MESA
+		places it.
+
+		Each run of set bits in a row is one quad in window space at the
+		raster depth, in the raster colour, through the application's depth,
+		alpha and scissor tests, blending and masks; not lit, fogged or
+		textured. glBitmap is not recorded into a display list.
+
+		With the raster position invalid, nothing is drawn and the position
+		does not move. A negative size is GL_INVALID_VALUE, a call between
+		glBegin and glEnd GL_INVALID_OPERATION.
+
+		SEEALSO
+		glRasterPos4f(), glPixelStorei()
+
+mgl.lib/glPixelZoom
+
+		NAME
+		glPixelZoom
+
+		SYNOPSIS
+		glPixelZoom( xfactor, yfactor )
+
+		glPixelZoom( GLfloat, GLfloat )
+
+		FUNCTION
+		Sets the size glDrawPixels draws each pixel at.
+
+		INPUTS
+		xfactor, yfactor - the zoom; 1 is GL's default, a negative one mirrors
+
+		NOTES
+		glBitmap is not zoomed. GL_ZOOM_X and GL_ZOOM_Y answer the two.
+
+		SEEALSO
+		glDrawPixels()
+
+mgl.lib/glCompressedTexImage2D
+
+		NAME
+		glCompressedTexImage2D
+
+		SYNOPSIS
+		glCompressedTexImage2D( target, level, internalformat, width, height,
+		    border, imageSize, data )
+
+		glCompressedTexImage2D( GLenum, GLint, GLenum, GLsizei, GLsizei,
+		    GLint, GLsizei, const GLvoid * )
+
+		FUNCTION
+		Specifies a level of the active unit's 2D texture from compressed
+		blocks (GL_ARB_texture_compression).
+
+		INPUTS
+		target - GL_TEXTURE_2D
+		level - 0, or a level of a compressed texture of the same format
+		internalformat - GL_COMPRESSED_RGB_S3TC_DXT1_EXT,
+		        GL_COMPRESSED_RGBA_S3TC_DXT1_EXT, _DXT3_EXT or _DXT5_EXT
+		width, height - the level's size in texels, up to 4096
+		border - 0
+		imageSize - the blocks' bytes: 8 (DXT1) or 16 a 4x4 block
+		data - the blocks, or NULL
+
+		NOTES
+		THE BLOCKS ARE KEPT AS THEY ARE: the four S3TC formats are the TMU's
+		BC1, BC2 and BC3, laid out in 4x4 blocks as MESA lays them out. DXT1
+		RGB reads alpha 1; DXT1 RGBA's transparent texels read alpha 0.
+		GL_COMPRESSED_TEXTURE_FORMATS lists the four.
+
+		Level 0 defines the texture at its size; a level above 0 must have
+		that level's size (GL_INVALID_VALUE otherwise) and makes the texture a
+		mip chain. glTexImage2D's level 0 makes it RGBA8 again;
+		glTexSubImage2D and glGenerateMipmapEXT refuse it, and so does
+		glFramebufferTexture2DEXT.
+
+		Another target or internalformat records GL_INVALID_ENUM; a wrong
+		imageSize, a border or a size out of range GL_INVALID_VALUE; a cube
+		map or 3D texture, or a level above 0 of a texture that is not
+		compressed in this format, GL_INVALID_OPERATION. A cube map face is
+		not a target here. glCompressedTexImage2DARB is the same call.
+
+		SEEALSO
+		glCompressedTexSubImage2D(), glTexImage2D(), glGetIntegerv()
+
+mgl.lib/glCompressedTexSubImage2D
+
+		NAME
+		glCompressedTexSubImage2D
+
+		SYNOPSIS
+		glCompressedTexSubImage2D( target, level, xoffset, yoffset, width,
+		    height, format, imageSize, data )
+
+		glCompressedTexSubImage2D( GLenum, GLint, GLint, GLint, GLsizei,
+		    GLsizei, GLenum, GLsizei, const GLvoid * )
+
+		FUNCTION
+		Replaces a rectangle of whole blocks of a compressed texture's level.
+
+		INPUTS
+		target - GL_TEXTURE_2D
+		level - a level the texture has
+		xoffset, yoffset - multiples of 4
+		width, height - multiples of 4, or reaching the level's edge
+		format - the texture's own S3TC format
+		imageSize - the blocks' bytes
+		data - the blocks
+
+		NOTES
+		The rectangle must be block-aligned, as
+		GL_EXT_texture_compression_s3tc requires, and of the texture's own
+		format, DXT1 RGB and RGBA kept apart: anything else records
+		GL_INVALID_OPERATION, as does a level not yet specified. A rectangle
+		outside the level or a wrong imageSize is GL_INVALID_VALUE, another
+		target or format GL_INVALID_ENUM. A texture drawn earlier in the frame
+		is drawn with its old blocks there. glCompressedTexSubImage2DARB is
+		the same call.
+
+		SEEALSO
+		glCompressedTexImage2D()
+
+mgl.lib/glTexImage3D
+
+		NAME
+		glTexImage3D
+
+		SYNOPSIS
+		glTexImage3D( target, level, internalformat, width, height, depth,
+		    border, format, type, pixels )
+
+		glTexImage3D( GLenum, GLint, GLint, GLsizei, GLsizei, GLsizei, GLint,
+		    GLenum, GLenum, const GLvoid * )
+
+		FUNCTION
+		Specifies a level of the 3D texture bound at the active unit (GL 1.2).
+
+		INPUTS
+		target - GL_TEXTURE_3D
+		level - 0, or a level of the texture's chain
+		internalformat - as glTexImage2D takes it
+		width, height, depth - the level's size, each up to 256
+		border - 0
+		format, type - as glTexImage2D takes them
+		pixels - depth slices of height rows, or NULL
+
+		NOTES
+		Each slice is converted as glTexImage2D converts an image, with
+		GL_UNPACK_IMAGE_HEIGHT rows a slice and GL_UNPACK_SKIP_IMAGES slices
+		skipped, and stored as RGBA8 slices laid out as MESA lays out a 3D
+		texture. GL_MAX_3D_TEXTURE_SIZE answers 256.
+
+		A unit with GL_TEXTURE_3D enabled, and no cube map enabled, samples
+		the texture at s, t and r through the extended draw (see glTexEnvi), r
+		from glTexCoord3f or glTexCoord4f and through unit 0's texture matrix
+		as a cube map's; GL_TEXTURE_WRAP_R applies (glTexParameteri).
+
+		Level 0 defines the texture at its size; a level above 0 must have
+		that level's size (GL_INVALID_VALUE otherwise) and makes the texture a
+		mip chain. glGenerateMipmapEXT does not make a 3D texture's levels.
+
+		Name 0 bound (there is no default 3D texture) records
+		GL_INVALID_OPERATION; another target, format or type GL_INVALID_ENUM;
+		a size out of range or a border GL_INVALID_VALUE. glTexImage3DEXT is
+		the same call.
+
+		SEEALSO
+		glTexSubImage3D(), glBindTexture(), glPixelStorei(), glTexParameteri()
+
+mgl.lib/glTexSubImage3D
+
+		NAME
+		glTexSubImage3D
+
+		SYNOPSIS
+		glTexSubImage3D( target, level, xoffset, yoffset, zoffset, width,
+		    height, depth, format, type, pixels )
+
+		glTexSubImage3D( GLenum, GLint, GLint, GLint, GLint, GLsizei, GLsizei,
+		    GLsizei, GLenum, GLenum, const GLvoid * )
+
+		FUNCTION
+		Replaces a box of a level of the 3D texture bound at the active unit.
+
+		INPUTS
+		target - GL_TEXTURE_3D
+		level - a level the texture has
+		xoffset, yoffset, zoffset - the box's corner
+		width, height, depth - the box's size
+		format, type - as glTexImage2D takes them
+		pixels - the box, unpacked as glTexImage3D unpacks
+
+		NOTES
+		A box outside the level is GL_INVALID_VALUE; no 3D texture with that
+		level bound GL_INVALID_OPERATION; another target, format or type
+		GL_INVALID_ENUM. A texture drawn earlier in the frame is drawn with
+		its old texels there. glTexSubImage3DEXT is the same call.
+
+		SEEALSO
+		glTexImage3D()
 
 mgl.lib/gluLookAt
 

@@ -22,7 +22,7 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
-	1.27 (20261209) - 4 AREAS, one revision for the day.
+	1.27 (20261209) - 5 AREAS, one revision for the day.
 	
 	                  THE LOCAL VIEWER. GL_LIGHT_MODEL_LOCAL_VIEWER is acted on: with it GL_TRUE, a lit draw
 	                  with any light on takes the view direction at each vertex, towards the eye, through
@@ -51,6 +51,15 @@ mgl.lib/--changelog--
 	                  GL_INVALID_OPERATION. glDrawRangeElements draws through glDrawElements.
 	                  glColorSubTable replaces palette entries, and glGetColorTable,
 	                  glGetColorTableParameteriv and glGetColorTableParameterfv read the palette back.
+	
+	                  PIXEL RECTANGLES, COMPRESSED AND 3D TEXTURES. glRasterPos (every form through
+	                  glRasterPos4f), glBitmap, glDrawPixels and glPixelZoom draw in window space at the
+	                  raster position, through the fragment operations. glCompressedTexImage2D and
+	                  glCompressedTexSubImage2D keep the four S3TC formats as the TMU's own BC1, BC2 and BC3
+	                  blocks. glTexImage3D and glTexSubImage3D give each unit a GL_TEXTURE_3D binding, drawn
+	                  as a cube map is. glPixelStorei takes GL_UNPACK_LSB_FIRST and the image height and
+	                  skip; GL_EXTENSIONS lists GL_ARB_texture_compression, GL_EXT_texture_compression_s3tc
+	                  and GL_EXT_texture3D.
 	
 	1.26 (20261208) - 25 AREAS, one revision for the day.
 	
