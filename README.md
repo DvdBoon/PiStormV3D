@@ -4,9 +4,8 @@
 V3D 4.2 GPU of a Raspberry Pi 4 acting as the graphics back end for a 68k Amiga
 over PiStorm.
 
-The driver is MiniGLV3D, Hyperion's MiniGL rebuilt for that GPU. It keeps
-MiniGL's API and ships as one shared library, `minigl.library`, which a
-program opens at run time.
+The driver is MiniGLV3D. It keeps MiniGL's API and ships as one shared
+library, `minigl.library`, which a program opens at run time.
 
 ## What it does
 
@@ -20,7 +19,18 @@ table. There is no separate `glu.library` or `glut.library`.
 | **GLU** | Part of GLU: the two matrix helpers, the mipmap builder, the error strings and the quadrics. |
 | **GLUT** | Enough GLUT for a single-window or fullscreen program: the lifecycle, four callbacks, game mode and the five solids. |
 
-Beyond GL 1.1 it has two extensions:
+Beyond GL 1.1, `glGetString(GL_EXTENSIONS)` names these: `GL_MGL_ARB_multitexture`,
+`GL_EXT_compiled_vertex_array`, `GL_MGL_packed_pixels`, `GL_EXT_color_table`,
+`GL_EXT_paletted_texture`, `GL_EXT_shared_texture_palette`,
+`GL_ARB_vertex_buffer_object`, `GL_EXT_framebuffer_object`,
+`GL_EXT_texture_env_add`, `GL_SGIS_texture_edge_clamp`,
+`GL_EXT_texture_edge_clamp`, `GL_EXT_bgra`, `GL_EXT_rescale_normal`,
+`GL_SGIS_texture_lod`, `GL_EXT_separate_specular_color`,
+`GL_ARB_texture_border_clamp`, `GL_EXT_texture_filter_anisotropic`,
+`GL_ARB_texture_env_combine`, `GL_ARB_texture_env_dot3`,
+`GL_ARB_texture_env_crossbar`, `GL_ARB_texture_cube_map`,
+`GL_EXT_texture_cube_map`, `GL_ARB_texture_compression`,
+`GL_EXT_texture_compression_s3tc` and `GL_EXT_texture3D`. Among them:
 
 - **Buffer objects**, `GL_ARB_vertex_buffer_object`: `glGenBuffers`,
   `glDeleteBuffers`, `glIsBuffer`, `glBindBuffer`, `glBufferData`,
@@ -30,21 +40,29 @@ Beyond GL 1.1 it has two extensions:
   under their EXT names, `glGenerateMipmapEXT` among them. A program can render
   into a texture, with a depth renderbuffer if it wants one, or into a colour
   renderbuffer.
+- **Compressed textures**, `GL_ARB_texture_compression` and
+  `GL_EXT_texture_compression_s3tc`: the four S3TC formats are kept as the
+  GPU's own BC1, BC2 and BC3 blocks.
+- **3D textures**, `GL_EXT_texture3D`: `glTexImage3D` and `glTexSubImage3D`,
+  drawn as a cube map is.
 
-Display lists record geometry only, not state.
+Display lists record `glBegin`/`glEnd` geometry and, outside a block,
+`glColor`, `glNormal3f`, `glBindTexture`, `glCallList`, `glRasterPos`,
+`glPixelZoom`, `glBitmap` and `glDrawPixels`. Every other call made while a
+list is compiled runs at once and is not replayed.
 
 ### What it does not have
 
-These are absent, not partial:
-
-- the accumulation buffer, the stencil buffer and user clip planes
+- the accumulation buffer and the stencil buffer: their calls keep GL's state
+  for `glGet`, the stencil test passes and `glAccum` records
+  `GL_INVALID_OPERATION`
+- user clip planes
 - logic ops, line and polygon stipple, and the attribute stacks
 - 1D textures, and the texture queries other than `glGetTexParameter*`:
   `glGetTexImage`, `glGetTexLevelParameter*`, `glGetTexGen*`, `glGetTexEnv*`
 - evaluators and NURBS, selection and feedback
-- pixel and bitmap drawing: `glDrawPixels`, `glCopyPixels`, `glBitmap`,
-  `glRasterPos`, `glPixelZoom`, `glPixelTransfer` and `glPixelMap`
-- `GL_NORMALIZE` and `GL_RESCALE_NORMAL`
+- `glCopyPixels`, `glPixelTransfer` and `glPixelMap`
+- `GL_NORMALIZE` and `GL_RESCALE_NORMAL`: both are accepted and have no effect
 
 ## Using it from a program
 
@@ -57,11 +75,17 @@ These are absent, not partial:
 `lib/libminigl_dispatch.a` (built below).
 
 A program built with these headers needs a minigl.library 31.0 with the
-251-slot table: MiniGLOpen refuses one with fewer (an earlier 31.0 had 232).
-The dispatch table has 251 slots and the dispatch ABI is 5. The first 215
-slots match the Amiberry MiniGL 30.4 SDK, including `glTexParameterf`;
-233-236 are `glTexParameterfv`/`iv` and `glGetTexParameterfv`/`iv`, and
-237-251 the GL_ARB_vertex_blend and GL_ARB_matrix_palette calls.
+270-slot table: MiniGLOpen refuses one with fewer (earlier 31.0 libraries had
+231, 232 or 251). The dispatch table has 270 slots and the dispatch ABI is 5.
+The first 215 slots match the Amiberry MiniGL 30.4 SDK, including
+`glTexParameterf`; 216-232 are the framebuffer-object calls, 233-236
+`glTexParameterfv`/`iv` and `glGetTexParameterfv`/`iv`, 237-251 the
+GL_ARB_vertex_blend and GL_ARB_matrix_palette calls, 252-262 `glStencilFunc`,
+`glStencilOp`, `glStencilMask`, `glClearStencil`, `glAccum`, `glClearAccum`,
+`glDrawRangeElements`, `glColorSubTable` and the three colour-table queries,
+and 263-270 `glRasterPos4f` (every `glRasterPos` form goes through it),
+`glDrawPixels`, `glBitmap`, `glPixelZoom`, `glCompressedTexImage2D`,
+`glCompressedTexSubImage2D`, `glTexImage3D` and `glTexSubImage3D`.
 On PiStorm, `glTexParameterf` accepts the same parameters as
 `glTexParameteri` (filters, wraps, the base/max level, the min/max LOD, the
 anisotropy), as whole numbers; `glTexParameterfv`/`iv` also take
@@ -70,13 +94,12 @@ anisotropy), as whole numbers; `glTexParameterfv`/`iv` also take
 border colour. Programs built with the 29.x or 30.0 SDK still run on 31.0.
 
 The other way in is to link the driver archive, `libminiglv3d.a`, statically.
-Then `MiniGLOpen()` is not used and `MGLInit()` is the first call, as with the
-original MiniGL.
+Then `MiniGLOpen()` is not used and `MGLInit()` is the first call.
 
 ## Requirements
 
 - A 68k Amiga with a PiStorm on a Raspberry Pi 4. The driver reaches the GPU
-  through `devicetree.resource` and its registers directly; there is no Warp3D.
+  through `devicetree.resource` and its registers directly.
 - `cybergraphics.library`: the driver renders into a cybergraphics bitmap.
 - A stack of 128000 bytes for the program; `MGLInit()` warns below that.
 
