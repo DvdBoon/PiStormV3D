@@ -22,13 +22,26 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
-	1.27 (20261209) - THE INTEGER LIGHTING CALLS, one revision for the day.
+	1.27 (20261209) - 3 AREAS, one revision for the day.
+	
+	                  THE LOCAL VIEWER. GL_LIGHT_MODEL_LOCAL_VIEWER is acted on: with it GL_TRUE, a lit draw
+	                  with any light on takes the view direction at each vertex, towards the eye, through
+	                  the local-viewer twins of the multi-light shaders, which apply every enabled light's
+	                  attenuation and spot factor too, and so does an extended draw. GL_COLOR_MATERIAL keeps
+	                  the one-light shader and the viewer at infinity.
 	
 	                  GLLIGHTI, GLMATERIALI AND GLLIGHTMODELI REACH A LIBRARY CLIENT.
 	                  <libraries/minigl_dispatch.h> defines them onto the GLLightf, GLMaterialf and
 	                  GLLightModelf slots, the parameter converted to GLfloat, as <mgl/gl.h> does onto the
 	                  float entry points; none of the three has a slot of its own. glLightf, glMaterialf and
 	                  glLightModelf say so.
+	
+	                  SEVERAL LIGHTS FOR MULTITEXTURE AND A REAL W. A two-unit multitextured lit draw and
+	                  one with w other than 1 take the multi-light shaders as an untextured or textured one
+	                  does: every enabled light, attenuated, with its spot cone, and the local viewer. A
+	                  draw with w other than 1 lights from its position divided by w, GL 1.1 2.13.1, so a
+	                  single point light takes them there too. A multitextured draw lit by them takes the
+	                  material's diffuse alpha.
 	
 	1.26 (20261208) - 25 AREAS, one revision for the day.
 	
