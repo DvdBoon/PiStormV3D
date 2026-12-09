@@ -22,6 +22,14 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
+	1.27 (20261209) - THE INTEGER LIGHTING CALLS, one revision for the day.
+	
+	                  GLLIGHTI, GLMATERIALI AND GLLIGHTMODELI REACH A LIBRARY CLIENT.
+	                  <libraries/minigl_dispatch.h> defines them onto the GLLightf, GLMaterialf and
+	                  GLLightModelf slots, the parameter converted to GLfloat, as <mgl/gl.h> does onto the
+	                  float entry points; none of the three has a slot of its own. glLightf, glMaterialf and
+	                  glLightModelf say so.
+	
 	1.26 (20261208) - 25 AREAS, one revision for the day.
 	
 	                  MULTITEXTURE TAKES THE PRIMARY COLOUR, AND THE GL_GREATER ALPHA TEST. With

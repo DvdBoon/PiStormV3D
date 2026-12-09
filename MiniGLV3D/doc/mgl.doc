@@ -270,7 +270,7 @@ mgl.lib/glutSolidDodecahedron
 
 mgl.lib/--info--
 
-	$VER: 1.26 (20261208)
+	$VER: 1.27 (20261209)
 
 	THE CHANGELOG IS NOT HERE. It is mgl.lib/--changelog-- in doc/mgl_changes.doc, its
 	own AutoDoc.
@@ -7038,8 +7038,9 @@ mgl.lib/glLightModelf
 		GL_LIGHT_MODEL_AMBIENT is a four-component parameter and is NOT
 		accepted here; it flags GL_INVALID_ENUM. Use glLightModelfv.
 		
-		glLightModeli is a macro onto this function. glLightModeliv does not
-		exist.
+		<mgl/gl.h> and <libraries/minigl_dispatch.h> both define glLightModeli
+		onto this function, converting its parameter to GLfloat; it has no
+		dispatch slot of its own. glLightModeliv does not exist.
 		
 		SEEALSO
 		glLightModelfv(), glLightfv(), glMaterialfv()
@@ -7136,7 +7137,9 @@ mgl.lib/glLightf
 		as GL specifies. A light name outside GL_LIGHT0..GL_LIGHT7 flags
 		GL_INVALID_ENUM.
 		
-		glLighti is a macro onto this function. glLightiv does not exist.
+		<mgl/gl.h> and <libraries/minigl_dispatch.h> both define glLighti onto
+		this function, converting its parameter to GLfloat; it has no dispatch
+		slot of its own. glLightiv does not exist.
 		
 		SEEALSO
 		glLightfv(), glGetLightfv(), glMaterialf()
@@ -7370,8 +7373,9 @@ mgl.lib/glMaterialf
 		Any pname other than GL_SHININESS flags GL_INVALID_ENUM; everything
 		else on the material is a four-component parameter.
 		
-		glMateriali is a macro onto this function. glMaterialiv does not
-		exist.
+		<mgl/gl.h> and <libraries/minigl_dispatch.h> both define glMateriali
+		onto this function, converting its parameter to GLfloat; it has no
+		dispatch slot of its own. glMaterialiv does not exist.
 		
 		SEEALSO
 		glMaterialfv(), glGetMaterialfv(), glLightfv()

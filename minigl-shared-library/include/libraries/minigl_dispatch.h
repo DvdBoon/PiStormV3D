@@ -2025,6 +2025,13 @@ static __inline__ void MGLD_glLightfv(GLenum light, GLenum pname, const GLfloat 
 #undef glLightfv
 #define glLightfv MGLD_glLightfv
 
+static __inline__ void MGLD_glLighti(GLenum light, GLenum pname, GLint param)
+{
+    MiniGLDispatch->GLLightf(MGLD_CTX, light, pname, (GLfloat)param);
+}
+#undef glLighti
+#define glLighti MGLD_glLighti
+
 static __inline__ void MGLD_glMaterialf(GLenum face, GLenum pname, GLfloat param)
 {
     MiniGLDispatch->GLMaterialf(MGLD_CTX, face, pname, param);
@@ -2039,6 +2046,13 @@ static __inline__ void MGLD_glMaterialfv(GLenum face, GLenum pname, const GLfloa
 #undef glMaterialfv
 #define glMaterialfv MGLD_glMaterialfv
 
+static __inline__ void MGLD_glMateriali(GLenum face, GLenum pname, GLint param)
+{
+    MiniGLDispatch->GLMaterialf(MGLD_CTX, face, pname, (GLfloat)param);
+}
+#undef glMateriali
+#define glMateriali MGLD_glMateriali
+
 static __inline__ void MGLD_glLightModelf(GLenum pname, GLfloat param)
 {
     MiniGLDispatch->GLLightModelf(MGLD_CTX, pname, param);
@@ -2052,6 +2066,13 @@ static __inline__ void MGLD_glLightModelfv(GLenum pname, const GLfloat *params)
 }
 #undef glLightModelfv
 #define glLightModelfv MGLD_glLightModelfv
+
+static __inline__ void MGLD_glLightModeli(GLenum pname, GLint param)
+{
+    MiniGLDispatch->GLLightModelf(MGLD_CTX, pname, (GLfloat)param);
+}
+#undef glLightModeli
+#define glLightModeli MGLD_glLightModeli
 
 static __inline__ void MGLD_glGetLightfv(GLenum light, GLenum pname, GLfloat *params)
 {
