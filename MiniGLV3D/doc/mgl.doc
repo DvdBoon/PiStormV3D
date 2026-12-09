@@ -305,9 +305,8 @@ mgl.lib/--info--
 
 	This is MiniGLV3D: MiniGL rebuilt on the Broadcom VideoCore IV (V3D 4.2) of a
 	Raspberry Pi acting as the graphics back end for a 68k Amiga over PiStorm. It
-	is a fork of Hyperion's MiniGL and keeps its API, so as in the original only
-	the DIFFERENCES from OpenGL(tm) are described here. Where this document and
-	the source disagree, the source is right.
+	keeps MiniGL's API, and only the DIFFERENCES from OpenGL(tm) are described
+	here. Where this document and the source disagree, the source is right.
 
 	Four families of entry point, and this document is grouped by them:
 
@@ -335,7 +334,7 @@ mgl.lib/--info--
 
 	THE STATIC ARCHIVE IS THE OTHER WAY IN. Everything here is equally available
 	by linking miniglv3d_gcc_nolog.a instead, in which case MiniGLOpen() is not
-	used and MGLInit() is the first call, exactly as in the original MiniGL.
+	used and MGLInit() is the first call.
 
 	THE DISPLAY LOCK, AND WHAT IS UNSAFE WHILE A CONTEXT IS OPEN. Rendering needs
 	a cybergraphics.library bitmap lock on the render target, because that is what
@@ -398,15 +397,14 @@ mgl.lib/--info--
 	How to read an entry
 	--------------------
 
-	Entries are in the AutoDoc form the original used. The name is the spelling an
-	APPLICATION writes: the library exports GLLightfv, but <mgl/gl.h> and
+	Entries are in AutoDoc form. The name is the spelling an APPLICATION writes:
+	the library exports GLLightfv, but <mgl/gl.h> and
 	<libraries/minigl_dispatch.h> both macro glLightfv onto it, so glLightfv is
 	what appears here.
 
 	SYNOPSIS gives the call twice, once with argument names and once with their
-	types, as the original does. A field is omitted rather than filled with
-	"none", so a function with no INPUTS has no INPUTS line and a void function
-	has no RESULT.
+	types. A field is omitted rather than filled with "none", so a function
+	with no INPUTS has no INPUTS line and a void function has no RESULT.
 
 	NOTES is the field to read. It carries the defaults, and above all what this
 	implementation does not do that GL 1.1 requires.
@@ -436,8 +434,8 @@ mgl.lib/MGLInit
 		NOTES
 		This MUST be the first MGL call.
 		
-		No Warp3D library is opened, because there is none to open: V3D
-		is not an AmigaOS library. The hardware is reached through
+		The V3D driver is built into minigl.library, so MGLInit opens no
+		further library for the GPU. The hardware is reached through
 		devicetree.resource plus direct MMIO register access, and that
 		happens in v3d_init() inside MGLCreateContext, not here. MGLInit
 		therefore returns GL_TRUE on a machine with no usable V3D; the
@@ -519,8 +517,7 @@ mgl.lib/MGLClearPointer
 		mglClearPointer(), which supplies the current context.
 		
 		NOTES
-		This is not part of base MiniGL. It is one of mglq3's two pointer
-		extensions, kept with mglq3's own signature.
+		A MiniGL extension with no OpenGL counterpart.
 		
 		It acts on the INPUT window, the one MGLGetInputWindowHandle
 		returns -- the rendering window when windowed, and the backdrop
@@ -561,9 +558,8 @@ mgl.lib/MGLCreateContext
 		context - Pointer to the created context, or NULL on failure.
 		
 		NOTES
-		offx/offy are NOT ignored here, unlike in base MiniGL: they
-		become the initial glViewport origin. Pass 0,0 unless you want a
-		viewport inset from the display.
+		offx/offy become the initial glViewport origin. Pass 0,0 unless
+		you want a viewport inset from the display.
 		
 		FULLSCREEN NEEDS AN EXACT MATCH. The whole display database is
 		walked for a mode that is PIXFMT_BGRA32 at exactly w x h. There
@@ -873,34 +869,22 @@ mgl.lib/MGLDrawMultitexBuffer
 		1's bound texture.
 		
 		NOTES
-		NOTHING IS DRAWN AND NOTHING IS FLUSHED. The name is the
-		original's. In base MiniGL this call drew a whole accumulated
-		polygon buffer in two Warp3D passes -- TMU0 unblended, then TMU1
-		blended with the arguments given here -- and then reset the
-		buffer and restored the previous blend state. Multitexturing here
-		is one shader that samples both units and combines them in a
-		single pass, dispatched at glEnd, so there is no buffer to flush.
+		NOTHING IS DRAWN AND NOTHING IS FLUSHED. Multitexturing here is
+		one shader that samples both units and combines them in a single
+		pass, dispatched at glEnd, so there is no buffer to flush.
 		
-		THE CALL ORDER IS THEREFORE REVERSED. Because there is no
-		deferred buffer, this cannot retroactively affect geometry an
-		earlier glEnd already submitted. The blend function and unit-1
-		texenv set here persist forward as ordinary GL state. Call it
-		BEFORE the glBegin/glEnd pair it is meant to affect, not after
-		it as the original's buffered model allowed. Nothing is restored
-		afterwards either.
+		CALL IT BEFORE THE DRAW IT AFFECTS. Because there is no deferred
+		buffer, this cannot retroactively affect geometry an earlier
+		glEnd already submitted. The blend function and unit-1 texenv
+		set here persist forward as ordinary GL state. Call it BEFORE
+		the glBegin/glEnd pair it is meant to affect. Nothing is
+		restored afterwards either.
 		
 		A MIS-ORDERED CALL IS DETECTED. Reaching this call again with no
 		multitextured draw in between means nothing was drawn for the state the
-		previous call set, which is base MiniGL's order, and one line says so on
-		the serial port once per run. A program that calls this exactly once is
-		not caught; the pattern detected is the per-frame one both the mtex demo
-		and glquake use.
-		
-		THE BUFFERED MODEL IS NOT COMING BACK, and that is a decision
-		rather than a gap: there is no second pass for BSrc/BDst to
-		drive, the original's own early-out is `polypointer == 0` and
-		there is no polypointer, so restoring it would mean adding a
-		deferral buffer purely to honour a call-order convention.
+		previous call set, and one line says so on the serial port once per run.
+		A program that calls this exactly once is not caught; the pattern
+		detected is the per-frame one.
 		
 		A TexEnv other than the three named above is REFUSED with GL_INVALID_ENUM
 		and nothing is changed, not even the blend function. GL_ADD on unit 1 is
@@ -1169,12 +1153,10 @@ mgl.lib/MGLLockBack
 		buffer.
 		
 		NOTES
-		THERE IS NO HARDWARE LOCK BEHIND THIS. Warp3D's "lock the
-		hardware, get a framebuffer pointer, unlock" model has no
-		counterpart in this backend, where the only hardware-touching
-		primitive is submitting a whole binning and render command list.
-		What this call takes is the cybergraphics.library bitmap lock that
-		makes base_address valid, and nothing more.
+		THERE IS NO HARDWARE LOCK BEHIND THIS. The only hardware-touching
+		primitive in this library is submitting a whole binning and render
+		command list. What this call takes is the cybergraphics.library
+		bitmap lock that makes base_address valid, and nothing more.
 		
 		depth is 32 and pixel_format 0, meaning RGBA8, on every lock it
 		grants.
@@ -1215,8 +1197,8 @@ mgl.lib/MGLLockDisplay
 		GLboolean = MGLLockDisplay( GLcontext )
 		
 		FUNCTION
-		In base MiniGL this locks the hardware for rendering and must be
-		called before rendering anything.
+		Sets the context's display-lock flag; rendering does not need
+		it.
 		
 		INPUTS
 		context - the rendering context. gl.h also defines
@@ -1226,9 +1208,8 @@ mgl.lib/MGLLockDisplay
 		gotHW - always GL_TRUE.
 		
 		NOTES
-		A STATE-ONLY STUB. It sets one flag and cannot fail, so the
-		original's "lock failed" branch has no counterpart here. Nothing
-		in the driver reads the flag; it is kept for callers that do.
+		A STATE-ONLY STUB. It sets one flag and cannot fail. Nothing in
+		the driver reads the flag; it is kept for callers that do.
 		
 		Rendering works without ever calling it. The bitmap lock rendering
 		actually needs is taken on the calling task when the frame is
@@ -1277,9 +1258,7 @@ mgl.lib/MGLLockMode
 		
 		MGL_LOCK_SMART is not implemented as a MODE. The driver bounds its
 		own render lock on a timer regardless, releasing it within a few
-		milliseconds of the render completing, so the guarantee the
-		original's timer-based lock offered holds here with no mode to
-		select.
+		milliseconds of the render completing, whatever the mode.
 		
 		This entry point exists only when the library is built with
 		AUTOMATIC_LOCKING_ENABLE defined, which mgl/config.h does. When
@@ -1372,8 +1351,7 @@ mgl.lib/MGLMinTriArea
 		MGLMinTriArea( GLcontext, GLfloat )
 		
 		FUNCTION
-		In base MiniGL, sets the minimal screen area a triangle must
-		cover to be drawn.
+		Stores a minimal triangle area. Nothing reads it.
 		
 		INPUTS
 		context - the rendering context. gl.h also defines
@@ -1584,8 +1562,7 @@ mgl.lib/MGLSetPointer
 		mglSetPointer().
 		
 		NOTES
-		This is not part of base MiniGL. It is one of mglq3's two pointer
-		extensions, kept with mglq3's own signature.
+		A MiniGL extension with no OpenGL counterpart.
 		
 		It acts on the INPUT window, the one MGLGetInputWindowHandle
 		returns -- the rendering window when windowed, and the backdrop
@@ -1690,22 +1667,21 @@ mgl.lib/MGLSetZOffset
 		It takes effect only while MGL_Z_OFFSET is enabled with
 		glEnable. The context default is 0.
 		
-		IT IS NOT glPolygonOffset AND NOT THE SAME QUANTITY. This
-		offset is a direct delta in normalised depth, the Warp3D-era
-		convention. glPolygonOffset's units are multiples of the minimum
-		resolvable depth difference, which is what the hardware's own
-		depth-offset field means. The two are tracked in separate fields
-		and the draw path converts this one; passing a value like 0.0009
-		to glPolygonOffset as if it were this one makes it vanish.
+		IT IS NOT glPolygonOffset AND NOT THE SAME QUANTITY. This offset
+		is a direct delta in normalised depth. glPolygonOffset's units
+		are multiples of the minimum resolvable depth difference, which
+		is what the hardware's own depth-offset field means. The two are
+		tracked in separate fields and the draw path converts this one;
+		passing a value like 0.0009 to glPolygonOffset as if it were
+		this one makes it vanish.
 		
 		THE CONVERSION IS CALIBRATED, NOT DIMENSIONAL, and the difference
-		matters if you are choosing a value. -0.0009 is the magnitude the
-		Warp3D convention uses, and the driver maps it onto -2.0
-		glPolygonOffset units -- the smallest magnitude that reliably wins
-		a depth tie on this hardware. Treat this as a knob where -0.0009
-		means "nudge it just enough" rather than as a depth delta you
-		compute: the dimensional conversion of that same number is some
-		7500 times larger and peels surfaces apart.
+		matters if you are choosing a value. The driver maps -0.0009 onto
+		-2.0 glPolygonOffset units -- the smallest magnitude that reliably
+		wins a depth tie on this hardware. Treat this as a knob where
+		-0.0009 means "nudge it just enough" rather than as a depth delta
+		you compute: the dimensional conversion of that same number is
+		some 7500 times larger and peels surfaces apart.
 		
 		Either MGL_Z_OFFSET or GL_POLYGON_OFFSET_FILL enables the same
 		hardware mechanism, and with both enabled GL_POLYGON_OFFSET_FILL
@@ -1952,9 +1928,8 @@ mgl.lib/mglChooseGuardBand
 		mglChooseGuardBand( GLboolean )
 		
 		FUNCTION
-		In base MiniGL, enables guard-band clipping: primitives that fall
-		outside the viewport but inside a larger guard band are left to
-		the rasteriser instead of being clipped on the CPU.
+		Stores a guard-band flag for the next context. It has no effect:
+		V3D clips every edge in hardware.
 		
 		INPUTS
 		flag - GL_TRUE to enable, GL_FALSE to disable. The default is
@@ -1986,8 +1961,8 @@ mgl.lib/mglChooseMtexBufferSize
 		mglChooseMtexBufferSize( GLint )
 		
 		FUNCTION
-		In base MiniGL, sets the size of the buffer that accumulates
-		vertices for the deferred two-pass multitexture flush.
+		Stores a multitexture buffer size for the next context.
+		Nothing is allocated.
 		
 		INPUTS
 		size - number of vertices of storage. Rounded UP to a multiple of
@@ -1997,10 +1972,9 @@ mgl.lib/mglChooseMtexBufferSize
 		NOTES
 		NOTHING IS ALLOCATED. The value is stored and passed to the
 		allocator at context creation, and that allocator is an empty
-		function returning success: the original's buffer is a
-		Warp3D-vertex-typed array this backend has no use for.
-		Multitexturing here is a single shader pass with no accumulation
-		buffer -- see MGLDrawMultitexBuffer.
+		function returning success. Multitexturing here is a single
+		shader pass with no accumulation buffer -- see
+		MGLDrawMultitexBuffer.
 		
 		So the setting costs nothing and buys nothing, whatever size is
 		asked for.
@@ -2027,7 +2001,7 @@ mgl.lib/mglChooseNumberOfBuffers
 		vsync.
 		
 		NOTES
-		THE DEFAULT IS 1, not the 2 base MiniGL's documentation states.
+		THE DEFAULT IS 1.
 		
 		3 MEANS 2. A third buffer would bring nothing on this RTG stack,
 		where ChangeScreenBuffer itself waits about one refresh.
@@ -2059,17 +2033,18 @@ mgl.lib/mglChoosePixelDepth
 		mglChoosePixelDepth( GLint )
 		
 		FUNCTION
-		In base MiniGL, sets the screen's bits per pixel.
+		Accepts a screen depth in bits per pixel and
+		ignores it.
 		
 		INPUTS
 		depth - Bits per pixel wanted.
 		
 		NOTES
-		The default is 24, not the 15 base MiniGL's documentation states.
+		The default is 24.
 		
 		ACCEPTED AND IGNORED. V3D always renders 32-bit RGBA8, so there
-		is nothing to choose, and the value is kept only so existing
-		callers still link and do not see an error.
+		is nothing to choose, and the value is kept only so callers
+		still link and do not see an error.
 		
 		The screen's own SA_Depth deliberately does not come from here.
 		The fullscreen path reads the real depth of the PIXFMT_BGRA32
@@ -2102,8 +2077,7 @@ mgl.lib/mglChooseTextureBufferSize
 		size - number of texture objects.
 		
 		NOTES
-		The default is 4096, not the 2048 base MiniGL's documentation
-		states. Quake 2's own texture names run past 2048.
+		The default is 4096.
 		
 		IT IS A CEILING ON THE TEXTURE NAME, NOT A MEMORY BUDGET. The
 		name from glGenTextures indexes two arrays of exactly this many
@@ -2150,11 +2124,10 @@ mgl.lib/mglChooseVertexBufferSize
 		glVertex latches.
 		
 		NOTES
-		THE DEFAULT IS 1024, not the 30 or 40 base MiniGL's documentation
-		states. It is sized for the clipping headroom that batching needs,
-		and 1024 is where a larger value stops helping the gather:
-		chunk_cap is min(VertexBufferSize, MGL_MAXVERTS). Above it a larger
-		start only spares the buffers growing.
+		THE DEFAULT IS 1024. It is sized for the clipping headroom that
+		batching needs, and 1024 is where a larger value stops helping the
+		gather: chunk_cap is min(VertexBufferSize, MGL_MAXVERTS). Above it
+		a larger start only spares the buffers growing.
 		
 		THE BUFFERS GROW WITH THE BLOCK. When a glBegin/glEnd block reaches
 		the end, the vertex buffer and every buffer sized with it double, up
@@ -2316,21 +2289,19 @@ mgl.lib/mglProhibitAlphaFallback
 		mglProhibitAlphaFallback( GLboolean )
 		
 		FUNCTION
-		In base MiniGL, forbids the substitution of a supported blend
-		mode when the application asks for one the hardware cannot do.
+		Stores a flag that forbids blend-mode substitution. No blend
+		mode is ever substituted, so it has no effect.
 		
 		INPUTS
 		flag - GL_TRUE to forbid the substitution, GL_FALSE to allow it.
 		The default is GL_FALSE.
 		
 		NOTES
-		STORED AND READ BY NOTHING, because there is no fallback left to
-		forbid. The original's fallback existed because Warp3D could
-		refuse a blend mode, and MiniGL then substituted
-		SRC_ALPHA/ONE_MINUS_SRC_ALPHA and set a flag to say so. Every GL
-		blend factor maps onto a real V3D factor here and glBlendFunc
-		makes no hardware call that can fail, so no substitution is ever
-		made and the "alpha fell back" flag is unconditionally false.
+		STORED AND READ BY NOTHING, because there is no fallback to
+		forbid. Every GL blend factor maps onto a real V3D factor and
+		glBlendFunc makes no hardware call that can fail, so
+		SRC_ALPHA/ONE_MINUS_SRC_ALPHA is never substituted for a blend
+		mode and the "alpha fell back" flag is unconditionally false.
 		
 		Read at context creation, so call it before MGLCreateContext if
 		you call it at all.
@@ -2349,8 +2320,8 @@ mgl.lib/mglProhibitMipMapping
 		mglProhibitMipMapping( GLboolean )
 		
 		FUNCTION
-		In base MiniGL, controls whether glTexImage2D assembles the
-		application's supplied levels into a mipmapped texture object.
+		Stores a mipmapping flag for the next context. Nothing reads
+		it.
 		
 		INPUTS
 		flag - GL_TRUE prohibits mipmapping, GL_FALSE allows it. The
@@ -2366,16 +2337,9 @@ mgl.lib/mglProhibitMipMapping
 		glTexParameteri. It works whatever this flag says, which is why
 		the default of GL_TRUE does not disable it.
 		
-		Note what "allowed" never meant, in the original either: the
-		driver does not GENERATE a pyramid. It assembles the levels the
-		application supplies. A level above 0 on a texture with no chain
-		is refused with GL_INVALID_VALUE.
-		
-		One capability of base MiniGL's mipmapping branch is deliberately
-		not ported: it inferred a texture's base size by upscaling by
-		2^level, so a first call at level 2 could allocate the whole
-		chain. That is not portable to this tiled layout, and GL requires
-		level 0 to define the texture in any case.
+		The driver does not GENERATE a pyramid. It assembles the levels
+		the application supplies. A level above 0 on a texture with no
+		chain is refused with GL_INVALID_VALUE.
 		
 		SEEALSO
 		glTexImage2D(), glTexParameteri(), gluBuild2DMipmaps()
@@ -2782,9 +2746,9 @@ mgl.lib/glColorMask
 		alpha - GL_TRUE to allow writes to the alpha channel
 
 		NOTES
-		Fully implemented. Base MiniGL has no glColorMask at all. The four
-		booleans are stored and read fresh by every draw call, so the mask
-		may change between draws inside one frame.
+		Fully implemented. The four booleans are stored and read fresh by
+		every draw call, so the mask may change between draws inside one
+		frame.
 
 		It APPLIES to glClear, as GL 1.1 4.2.2 requires. A colour buffer
 		masked off entirely is not cleared at all, and a partially masked
@@ -2829,9 +2793,8 @@ mgl.lib/glColorTable
 		There is ONE palette per context, shared by every texture -- the
 		GL_EXT_shared_texture_palette semantics, not
 		GL_EXT_paletted_texture's per-texture palettes, although both names
-		are advertised by glGetString(GL_EXTENSIONS) because Quake 2 requires
-		both before it will use the shared path. All three targets write that
-		one palette; GL_TEXTURE_2D is accepted because it is
+		are advertised by glGetString(GL_EXTENSIONS). All three targets write
+		that one palette; GL_TEXTURE_2D is accepted because it is
 		GL_EXT_paletted_texture's own target and refusing it leaves a client
 		using the advertised extension with a sticky GL_INVALID_OPERATION.
 
@@ -2843,10 +2806,7 @@ mgl.lib/glColorTable
 		uploaded again.
 
 		DELIBERATE DEVIATION FROM THE SPEC: for format GL_RGBA the source is
-		read as A,R,G,B, where GL defines R,G,B,A. This is base MiniGL's own
-		order and it is kept on purpose -- changing it would silently alter
-		existing callers' palettes. Every in-tree game passes GL_RGB, so
-		none of them sees it.
+		read as A,R,G,B, where GL defines R,G,B,A.
 
 		A palette wider than 256 entries, a negative width, a target that is
 		not one of the three, an unaccepted internalformat/format/type, or a
@@ -3433,11 +3393,9 @@ mgl.lib/glFogf
 		param - the value; for GL_FOG_MODE, GL_LINEAR, GL_EXP or GL_EXP2
 
 		NOTES
-		Implemented as pure state. Base MiniGL committed fog to Warp3D's
-		hardware fog unit through a formula that remapped eye-space distance
-		into Warp3D's own Z interpolant domain; V3D has no such register, so
-		there is no remapping here -- the GL state is copied into the backend
-		and the fog fragment uniforms are built from it on every draw.
+		Implemented as pure state. The GL state is copied into the backend
+		and the fog fragment uniforms are built from it on every draw; eye-
+		space distance is not remapped.
 
 		The fog distance is the eye-space |z|, as Mesa takes it by default:
 		derived from the clip w under a perspective projection and from the
@@ -3838,8 +3796,7 @@ mgl.lib/glGetFloatv
 		program inherits from a preceding glut or glu shape is a current
 		normal, and sphere-map texgen reads it.
 
-		GL_MAX_TEXTURE_SIZE answers 4096, V3D 4.2's own limit, where base
-		MiniGL answers 256.
+		GL_MAX_TEXTURE_SIZE answers 4096, V3D 4.2's own limit.
 
 		SEEALSO
 		glGetBooleanv(), glGetIntegerv(), glGetDoublev()
@@ -3957,9 +3914,6 @@ mgl.lib/glGetString
 
 		GL_RENDERER is "MiniGLV3D/Broadcom V3D 4.2 b<build>" followed by the
 		compile date and time, and GL_VENDOR is "Hyperion / MiniGLV3D port".
-		The build number is there on purpose: Quake 2-derived engines print
-		GL_RENDERER at init, so every build names itself in the game console
-		and matches the minigl_b<build>.library it was handed out as.
 
 		GL_EXTENSIONS lists GL_MGL_ARB_multitexture,
 		GL_EXT_compiled_vertex_array, GL_MGL_packed_pixels,
@@ -3983,8 +3937,7 @@ mgl.lib/glGetString
 		finds it, while an exact-match test does not.
 
 		GL_EXT_paletted_texture is listed although the palette is per CONTEXT,
-		not per texture: Quake 2 requires both palette names before it will
-		use the shared path. glColorTable accepts that extension's own
+		not per texture. glColorTable accepts that extension's own
 		GL_TEXTURE_2D target, and a program that sets its palette before each
 		upload gets a per-texture result, because the indices are expanded
 		through the palette current at upload time. What the advertisement
@@ -4131,10 +4084,9 @@ mgl.lib/glIsTexture
 		GL_TRUE or GL_FALSE.
 
 		NOTES
-		Fully implemented, and ahead of base MiniGL, which had no
-		glIsTexture. Name 0, a name beyond the table, and a name that was
-		never generated all answer GL_FALSE, and no error is recorded -- as
-		GL specifies.
+		Fully implemented. Name 0, a name beyond the table, and a name that
+		was never generated all answer GL_FALSE, and no error is recorded
+		-- as GL specifies.
 
 		The range test is UNSIGNED, so a name at or above 2^31 is rejected
 		rather than read as negative.
@@ -4162,8 +4114,7 @@ mgl.lib/glLineWidth
 		width - the width; the default is 1.0
 
 		NOTES
-		Implemented and ahead of base MiniGL, which emitted a literal width
-		of 1.0.
+		Implemented.
 
 		Applied PER DRAW, as GL requires: a width set between two draws
 		applies to the second. It is dirty-cached, so a program that sets the
@@ -4289,9 +4240,8 @@ mgl.lib/glMatrixMode
 		       GL_MATRIX_PALETTE_ARB
 
 		NOTES
-		All three GL 1.1 modes have real storage, including GL_TEXTURE, which
-		base MiniGL does not have at all. GL_COLOR, from the imaging subset,
-		is not implemented.
+		All three GL 1.1 modes have real storage, including GL_TEXTURE.
+		GL_COLOR, from the imaging subset, is not implemented.
 
 		A mode other than these is REJECTED with GL_INVALID_ENUM and
 		the current mode is left alone. Storing it would send every later
@@ -4599,9 +4549,9 @@ mgl.lib/glPolygonOffset
 		        difference
 
 		NOTES
-		Fully implemented in hardware, and ahead of base MiniGL, which had no
-		glPolygonOffset. Both values reach the depth-offset packet unchanged,
-		because `units` already speaks that packet's language.
+		Fully implemented in hardware. Both values reach the depth-offset
+		packet unchanged, because `units` already speaks that packet's
+		language.
 
 		Only GL_POLYGON_OFFSET_FILL drives it. GL_POLYGON_OFFSET_LINE and
 		GL_POLYGON_OFFSET_POINT are stored and read by nothing: a line- or
@@ -4799,10 +4749,10 @@ mgl.lib/glReadPixels
 		pixels - the destination buffer
 
 		NOTES
-		A real read, not a stub, and ahead of base MiniGL. All eight colour
-		formats and all seven non-bitmap types are converted by GL 1.1's own
-		conversion table, and GL_PACK_ALIGNMENT, GL_PACK_ROW_LENGTH, the two
-		pack skips and GL_PACK_SWAP_BYTES are all applied.
+		All eight colour formats and all seven non-bitmap types are
+		converted by GL 1.1's own conversion table, and GL_PACK_ALIGNMENT,
+		GL_PACK_ROW_LENGTH, the two pack skips and GL_PACK_SWAP_BYTES are
+		all applied.
 
 		SIZE THE DESTINATION FROM THE PADDED ROW, not width*height*components.
 		GL_PACK_ALIGNMENT -- 4 unless changed -- rounds every row UP to a
@@ -4933,10 +4883,9 @@ mgl.lib/glRotatefEXT
 		      GLROT_001 for the z axis
 
 		NOTES
-		THIS IS NOT AN OPENGL FUNCTION. It is a MiniGL extension inherited
-		from Hyperion's MiniGL and will not exist on any other GL
-		implementation -- code that uses it does not port. Use glRotatef()
-		where portability matters.
+		THIS IS NOT AN OPENGL FUNCTION. It is a MiniGL extension and will
+		not exist on any other GL implementation -- code that uses it does
+		not port. Use glRotatef() where portability matters.
 
 		The saving is twofold: no axis normalisation and no general 4x4
 		multiply, because the axis tag is passed to the concatenation code as
@@ -4974,9 +4923,8 @@ mgl.lib/glRotatefEXTs
 		xyz - GLROT_100, GLROT_010 or GLROT_001
 
 		NOTES
-		THIS IS NOT AN OPENGL FUNCTION. It is a MiniGL extension inherited
-		from Hyperion's MiniGL and exists nowhere else -- code that uses it
-		does not port.
+		THIS IS NOT AN OPENGL FUNCTION. It is a MiniGL extension and exists
+		nowhere else -- code that uses it does not port.
 
 		It is glRotatefEXT() with the two trigonometric calls lifted out, for
 		a caller that already has the sine and cosine, or that is animating a
@@ -5102,8 +5050,7 @@ mgl.lib/glScissor
 		flipped: its row 0 is GL's row 0.
 
 		Written unconditionally, whether or not the test is currently
-		enabled, unlike base MiniGL's enabled-versus-stashed pair of
-		destinations.
+		enabled.
 
 		A negative width or height records GL_INVALID_VALUE and leaves the
 		rectangle alone, so a refused call changes nothing rather than
@@ -5512,8 +5459,7 @@ mgl.lib/glTexImage2D
 		exist already (GL_INVALID_OPERATION otherwise) and its size must be
 		exactly the base size shifted right by the level, floored at 1
 		(GL_INVALID_VALUE otherwise). mglProhibitMipMapping does not ask the
-		driver to build a pyramid, and base MiniGL's trick of inferring the
-		base size from a lone upper level is deliberately not ported.
+		driver to build a pyramid.
 
 		Non-power-of-two sizes work. The limit is 4096, V3D 4.2's own, and it
 		is what glGetIntegerv(GL_MAX_TEXTURE_SIZE) reports.
@@ -5791,11 +5737,10 @@ mgl.lib/glViewport
 
 		The vertical origin is taken from the window's inner area if there is
 		a window, else the screen, else the RENDER TARGET's height -- a
-		context created from a bitmap has neither a window nor a screen, and
-		base MiniGL always reads the window. A framebuffer object is not
-		flipped: its row 0 is GL's row 0. A viewport that lands wholly above
-		or below the render target collapses the clip window to zero height
-		and silently discards every primitive.
+		context created from a bitmap has neither a window nor a screen. A
+		framebuffer object is not flipped: its row 0 is GL's row 0. A
+		viewport that lands wholly above or below the render target collapses
+		the clip window to zero height and silently discards every primitive.
 
 		NEITHER WIDTH NOR HEIGHT IS CHECKED. GL requires GL_INVALID_VALUE for
 		a negative one, and this records nothing.
@@ -5906,14 +5851,6 @@ mgl.lib/glBegin
 		concavity would cost a per-polygon test on the path the games draw
 		every world surface through.
 		
-		MGL_FLATFAN and MGL_FLATSTRIP NO LONGER EXIST. They were MiniGL modes,
-		not GL, and took device coordinates with the matrices and viewport
-		bypassed. <mgl/gl.h> does not define them and this call records
-		GL_INVALID_ENUM for their old values. Use GL_TRIANGLE_FAN or
-		GL_TRIANGLE_STRIP, and for 2D work set a window-space projection --
-		glOrtho(0, width, height, 0, -1, 1) over an identity modelview puts a
-		vertex at the pixel it names.
-		
 		Nesting is not detected. GL requires GL_INVALID_OPERATION for a
 		glBegin inside a glBegin, and there is no such check.
 		
@@ -5952,9 +5889,8 @@ mgl.lib/glBindTexture
 		GL_INVALID_ENUM and the binding is left alone.
 		
 		BINDING AN UNUSED NAME CREATES THE OBJECT, as GL 1.1 3.8.8 requires,
-		so a glTexParameteri between the bind and the upload reaches it --
-		the ordering every Quake engine's lightmap setup uses. The object
-		tables are a fixed size, chosen at context creation by
+		so a glTexParameteri between the bind and the upload reaches it. The
+		object tables are a fixed size, chosen at context creation by
 		mglChooseTextureBufferSize, so a name at or past that count is still
 		refused with GL_INVALID_VALUE and nothing changes. Use glGenTextures,
 		or a bigger table.
@@ -6328,8 +6264,6 @@ mgl.lib/glColorMaterial
 		Queryable as GL_COLOR_MATERIAL_FACE and GL_COLOR_MATERIAL_PARAMETER, and
 		the capability as GL_COLOR_MATERIAL.
 		
-		There is no colour material in base MiniGL.
-		
 		SEEALSO
 		glColor4f(), glMaterialfv(), glLightfv(), glEnable()
 
@@ -6361,8 +6295,8 @@ mgl.lib/glColorPointer
 		refused here with GL_INVALID_ENUM.
 		
 		MGL_UBYTE_ARGB and MGL_UBYTE_BGRA are MiniGL types, not GL. ARGB must
-		be size 4. BGRA follows the original's convention, where size 3 means
-		BGR and size 4 means BGRA.
+		be size 4. For MGL_UBYTE_BGRA, size 3 means BGR and size 4 means
+		BGRA.
 		
 		A REFUSED CALL FAILS CLOSED: the colour pointer is set to NULL rather
 		than left pointing at the previous array. Applications rarely check
@@ -6370,8 +6304,6 @@ mgl.lib/glColorPointer
 		free its buffer and have the next draw read freed memory. The
 		GL_COLOR_ARRAY enable bit is deliberately NOT cleared, so a later good
 		call restores drawing without the application having to re-enable it.
-		Base MiniGL stored the refused pointer anyway, which is worse: the
-		gather would then read an unsupported layout as a supported one.
 		
 		When no colour array is bound, or a refused call left it NULL, each
 		gathered vertex takes the current colour instead.
@@ -7364,8 +7296,6 @@ mgl.lib/glLightfv
 		
 		A bad light name, a bad pname or a NULL params flags GL_INVALID_ENUM.
 		
-		There is no lighting at all in base MiniGL.
-		
 		SEEALSO
 		glLightf(), glGetLightfv(), glMaterialfv(), glLightModelfv(),
 		glNormal3f()
@@ -7392,10 +7322,8 @@ mgl.lib/glLockArrays
 		count - how many elements
 		
 		NOTES
-		NO PRE-TRANSFORM HAPPENS HERE. Base MiniGL's implementation was a CPU
-		pre-transform-and-project cache written into Warp3D's own vertex
-		pointer fields, none of which exist in this port. The saving here is
-		the packed position buffer, not a transform cache.
+		NO PRE-TRANSFORM HAPPENS HERE. The saving is the packed position
+		buffer, not a transform cache.
 		
 		Flags GL_INVALID_OPERATION when GL_VERTEX_ARRAY is not enabled.
 
@@ -8062,12 +7990,6 @@ mgl.lib/glTexCoordPointer
 		stored, but the gather reads two components and forces q to 1.0, so
 		the r and q of a larger array have no effect on the draw.
 
-		THIS IS DELIBERATE AND MUST NOT BE "FIXED" BY REFUSING SIZE 3 OR 4.
-		glquake binds a 3-component texture coordinate array in its aliasmodel
-		path and relies on the third component being ignored; since a refused
-		call fails closed, refusing would NULL that pointer and the draw would
-		lose its texture entirely.
-
 		What r and q would cost, for whoever picks this up: the texture
 		coordinate attribute record carries two components, and no fragment
 		shader divides a texture coordinate by anything. The only perspective
@@ -8110,9 +8032,7 @@ mgl.lib/glUnlockArrays
 		packed for it.
 		
 		NOTES
-		Flags GL_INVALID_OPERATION when no lock is held, matching base
-		MiniGL's checks so that an application calling glGetError around these
-		sees the same behaviour.
+		Records GL_INVALID_OPERATION when no lock is held.
 		
 		glUnlockArraysEXT is defined as an alias onto this call.
 		
@@ -8273,9 +8193,8 @@ mgl.lib/glVertexPointer
 		stride and size are stored and a new array lock epoch begins, retiring
 		any positions packed for a previous lock.
 		
-		Nothing is pushed to the hardware here. Base MiniGL fed Warp3D's own
-		array-pointer interface at this point; V3D has no such interface in
-		this port, so the gather happens at draw time instead.
+		Nothing is pushed to the hardware here: the gather happens at draw
+		time.
 		
 		INPUTS
 		size - 2, 3 or 4 components
@@ -8290,15 +8209,12 @@ mgl.lib/glVertexPointer
 		GL_INVALID_VALUE.
 		
 		GL_INT means PLAIN INTEGER COORDINATES, converted with a float cast at
-		gather time. It is not a fixed-point format, despite base MiniGL
-		routing it through a fixed-point matrix: the value semantics there were
-		the same cast.
+		gather time. It is not a fixed-point format.
 		
 		A REFUSED CALL FAILS CLOSED: the position pointer becomes NULL, and
 		glDrawArrays and glDrawElements then drop the draw rather than gather
 		from an array the application may have freed. The GL_VERTEX_ARRAY
-		enable bit is deliberately left alone. Base MiniGL stored the refused
-		pointer anyway.
+		enable bit is deliberately left alone.
 		
 		A 4-component position array routes the draw through the real-w shader
 		pair and disqualifies it from the lock fast path and from being lit.

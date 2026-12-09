@@ -22,7 +22,7 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
-	1.27 (20261209) - 6 AREAS, one revision for the day.
+	1.27 (20261209) - 7 AREAS, one revision for the day.
 	
 	                  THE LOCAL VIEWER. GL_LIGHT_MODEL_LOCAL_VIEWER is acted on: with it GL_TRUE, a lit draw
 	                  with any light on takes the view direction at each vertex, towards the eye, through
@@ -70,6 +70,14 @@ mgl.lib/--changelog--
 	                  GL_COMPRESSED_RGB_S3TC_DXT1_EXT without alpha, and store it uncompressed; <mgl/gl.h>
 	                  defines the GL_COMPRESSED_*_ARB formats and GL_TEXTURE_COMPRESSION_HINT_ARB, which
 	                  glHint accepts.
+	
+	                  MGLINIT, AND THE ENTRIES STAND ON THEIR OWN. MGLInit's NOTES say the V3D driver is
+	                  built into minigl.library, so MGLInit opens no further library for the GPU. The
+	                  entries describe what each function does and where it departs from OpenGL: the
+	                  comparisons with Warp3D, base MiniGL and Hyperion's MiniGL, and the games given as
+	                  reasons, are taken out, and the FUNCTION of MGLLockDisplay, MGLMinTriArea,
+	                  mglChooseGuardBand, mglChooseMtexBufferSize, mglChoosePixelDepth,
+	                  mglProhibitAlphaFallback and mglProhibitMipMapping says what the call does here.
 	
 	1.26 (20261208) - 25 AREAS, one revision for the day.
 	

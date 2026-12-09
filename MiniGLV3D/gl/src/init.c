@@ -20,9 +20,10 @@
 /*
  * MiniGLV3D fork of MiniGL/src/init.c.
  *
- * MGLInit opens no Warp3D library: V3D has no AmigaOS library to open.
- * v3d_init() (backend/hw/v3d_device.c) reaches the hardware through
- * devicetree.resource plus direct MMIO register access instead.
+ * The V3D driver is built into minigl.library, so MGLInit opens no
+ * further library for the GPU. v3d_init() (backend/hw/v3d_device.c), at
+ * context creation, reaches the hardware through devicetree.resource
+ * plus direct MMIO register access.
  * The original's __PPC__ branches are not carried over: this library
  * is built for 68k only.
  */
