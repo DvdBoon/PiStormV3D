@@ -696,10 +696,6 @@ void GLTexCoord2f(GLcontext context, GLfloat s, GLfloat t)
 	context->CurTexU0 = s;
 	context->CurTexV0 = t;
 	context->CurTexQ0 = 1.0f;
-	/* And r 0, as GL says (a cube map reads it: context.h, ExtTexR). One
-	 * test of its bits; only a glTexCoord3f/4f r before it costs more. */
-	if (*(const ULONG *)&context->CurTexR[0] != 0UL)
-		vb_SetR(context, 0, 0.0f);
 
 	/* CurrentTexS/CurrentTexT are what GatherVertexFromIndex/
 	 * GatherVertexFromArray (vertexelements.c/vertexarray.c) use when no
@@ -710,6 +706,13 @@ void GLTexCoord2f(GLcontext context, GLfloat s, GLfloat t)
 	 * on this. */
 	context->CurrentTexS = s;
 	context->CurrentTexT = t;
+
+	/* And r 0, as GL says (a cube map reads it: context.h, ExtTexR). One
+	 * test of its bits; only a glTexCoord3f/4f r before it costs more. Last,
+	 * so nothing is live across the call and the common path saves no
+	 * registers for it. */
+	if (*(const ULONG *)&context->CurTexR[0] != 0UL)
+		vb_SetR(context, 0, 0.0f);
 }
 
 void GLTexCoord2fv(GLcontext context, GLfloat *v)
@@ -891,12 +894,12 @@ void vb_ExtTexFill(GLcontext context, int upto)
  * parallel to the vertex buffer (context.h, ExtTexCoords), so no other draw
  * pays for them. An out-of-range unit is refused with GL_INVALID_ENUM.
  */
-void GLMultiTexCoord2fARB(GLcontext context, GLenum unit, GLfloat s, GLfloat t)
+/* Units 2 and 3, and an out-of-range unit: out of line, so units 0 and 1
+ * save no registers for them. */
+static __attribute__((noinline)) void vb_MultiTexCoordExt(GLcontext context, ULONG u, GLfloat s, GLfloat t)
 {
-	int u = unit - GL_TEXTURE0_ARB;
-
 	/* `>=`, not `>`: unit MGL_TEXUNITS is already out of range. */
-	if (u < 0 || u >= MGL_TEXUNITS)
+	if (u >= MGL_TEXUNITS)
 	{
 		GLFlagError(context, 1, GL_INVALID_ENUM);
 		return;
@@ -904,16 +907,25 @@ void GLMultiTexCoord2fARB(GLcontext context, GLenum unit, GLfloat s, GLfloat t)
 
 	/* r 0 (GL: glMultiTexCoord2f's r), the vertices since keeping theirs. */
 	if (*(const ULONG *)&context->CurTexR[u] != 0UL)
-		vb_SetR(context, u, 0.0f);
+		vb_SetR(context, (int)u, 0.0f);
 
-	/* Units 2 and 3: the vertices since their last change take the pair
-	 * current until now, then the new pair is current (the draw gives the
-	 * rest of the block the current one -- vb_ExtTexFill). */
+	/* The vertices since the pair's last change take the pair current until
+	 * now, then the new pair is current (the draw gives the rest of the
+	 * block the current one -- vb_ExtTexFill). */
+	vb_ExtTexFill(context, context->VertexBufferPointer);
+	context->CurTexST23[u - MAX_TEXUNIT][0] = s;
+	context->CurTexST23[u - MAX_TEXUNIT][1] = t;
+}
+
+void GLMultiTexCoord2fARB(GLcontext context, GLenum unit, GLfloat s, GLfloat t)
+{
+	/* Unsigned, so a unit below GL_TEXTURE0_ARB wraps high: one compare
+	 * keeps units 0 and 1 here. */
+	ULONG u = (ULONG)(unit - GL_TEXTURE0_ARB);
+
 	if (u >= MAX_TEXUNIT)
 	{
-		vb_ExtTexFill(context, context->VertexBufferPointer);
-		context->CurTexST23[u - MAX_TEXUNIT][0] = s;
-		context->CurTexST23[u - MAX_TEXUNIT][1] = t;
+		vb_MultiTexCoordExt(context, u, s, t);
 		return;
 	}
 
@@ -935,6 +947,11 @@ void GLMultiTexCoord2fARB(GLcontext context, GLenum unit, GLfloat s, GLfloat t)
 		context->CurrentTexS = s;
 		context->CurrentTexT = t;
 	}
+
+	/* r 0 (GL: glMultiTexCoord2f's r), the vertices since keeping theirs.
+	 * Last, as in GLTexCoord2f. */
+	if (*(const ULONG *)&context->CurTexR[u] != 0UL)
+		vb_SetR(context, (int)u, 0.0f);
 }
 
 void GLMultiTexCoord2fvARB(GLcontext context, GLenum unit, GLfloat *v)

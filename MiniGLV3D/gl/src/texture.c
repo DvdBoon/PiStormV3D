@@ -1738,21 +1738,19 @@ void GLBindTexture(GLcontext context, GLenum target, GLuint texture)
 	if (g_mglv3d_dl_record)
 		dl_RecordBindTexture(context, target, texture);
 
-	/* GL_TEXTURE_CUBE_MAP: the active unit's cube map binding (stage C). */
-	if (target == GL_TEXTURE_CUBE_MAP)
+	/* GL_TEXTURE_2D in one compare; GL_TEXTURE_CUBE_MAP and GL_TEXTURE_3D
+	 * bind the active unit's binding for their target (stage C), and any
+	 * other target is refused with the binding left alone. */
+	if (target != GL_TEXTURE_2D)
 	{
-		tex_BindCube(context, texture);
+		if (target == GL_TEXTURE_CUBE_MAP)
+			tex_BindCube(context, texture);
+		else if (target == GL_TEXTURE_3D)
+			tex_Bind3D(context, texture);
+		else
+			GLFlagError(context, 1, GL_INVALID_ENUM);
 		return;
 	}
-	if (target == GL_TEXTURE_3D)
-	{
-		tex_Bind3D(context, texture);
-		return;
-	}
-
-	/* GL_TEXTURE_2D is the last target this driver has; any other one is
-	 * refused, and the binding is left alone. */
-	if (target != GL_TEXTURE_2D) { GLFlagError(context, 1, GL_INVALID_ENUM); return; }
 
 	/* A name past the end of the tables is refused, not indexed.
 	 *
@@ -1793,17 +1791,23 @@ void GLBindTexture(GLcontext context, GLenum target, GLuint texture)
 
    active = context->ActiveTexture;
 
-   /* Units 2 and 3: the name only. The backend caches no pointer for them --
-    * the extended draw resolves their names at each draw (drawext.c). */
-   if (active >= MAX_TEXUNIT)
+   /* Unit 0 first: one test for the common bind. */
+   if (active == 0)
    {
-	context->TexUnit[active].Binding = texture;
+	context->CurrentBinding = texture;
+	/* The backend's own per-unit binding (context.h), resolved through
+	 * CurrentBinding exactly as the GL-side state around it is. */
+	context->backend.bound_texture[0] = context->textureObjects[context->CurrentBinding];
+
+	/* BINDING CHANGES NO ENVIRONMENT. GL 1.1 3.8.9 makes the environment
+	 * per UNIT, so a unit set to GL_REPLACE stays GL_REPLACE whatever texture
+	 * arrives on it. Filter and wrap are untouched for the matching reason --
+	 * see the unit-1 branch below. */
    }
-   else if(active)
+   else if (active < MAX_TEXUNIT)
    {
 	context->VirtualBinding = texture;
-	/* The backend's own per-unit binding (context.h), resolved through
-	 * VirtualBinding exactly as the GL-side state around it is. */
+	/* See the bound_texture[0] comment in the unit-0 branch above. */
 	context->backend.bound_texture[1] = context->textureObjects[context->VirtualBinding];
 
 	/* A BIND CHANGES NO FILTER OR WRAP. Both are per-object state living on
@@ -1813,14 +1817,9 @@ void GLBindTexture(GLcontext context, GLenum target, GLuint texture)
    }
    else
    {
-	context->CurrentBinding = texture;
-	/* See the bound_texture[1] comment in the active-unit branch above. */
-	context->backend.bound_texture[0] = context->textureObjects[context->CurrentBinding];
-
-	/* BINDING CHANGES NO ENVIRONMENT. GL 1.1 3.8.9 makes the environment
-	 * per UNIT, so a unit set to GL_REPLACE stays GL_REPLACE whatever texture
-	 * arrives on it. Filter and wrap are untouched for the matching reason --
-	 * see the unit-1 branch above. */
+	/* Units 2 and 3: the name only. The backend caches no pointer for them --
+	 * the extended draw resolves their names at each draw (drawext.c). */
+	context->TexUnit[active].Binding = texture;
    }
 }
 

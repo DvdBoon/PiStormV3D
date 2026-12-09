@@ -821,6 +821,9 @@ typedef char g_shader_variant_count_check[(sizeof(g_shader_variant) == V3D_MAX_S
  * at another shader once a second append lands first, a name cannot.
  * gl_EnsureShaders checks the correspondence once, before anything uses it. */
 #define V3D_SLOT(variant) (variant)
+/* The skinned twin of the smooth vertex shader (slot 3) or its textured one (5). */
+#define d_SKIN_SLOT(tex) ((tex) ? V3D_SLOT(V3D_SHADER_VARIANT_VERTEX_SMOOTH_TEXTURED_SKIN) \
+                                : V3D_SLOT(V3D_SHADER_VARIANT_VERTEX_SMOOTH_SKIN))
 
 static ULONG g_shader_offset[V3D_MAX_SHADER_VARIANTS];   /* byte offset of each shader */
 
@@ -1652,14 +1655,18 @@ static inline d_texcache_entry* d_TexCacheSlot(const V3DTexture* tex)
 
 static inline int d_TexCacheHit(const d_texcache_entry* e, const V3DTexture* tex, const v3d_u8* sb_start, ULONG fpcr)
 {
-	return e->tex == tex && e->gen == g_v3d_cl_generation && e->sb_start == sb_start && e->fpcr == fpcr &&
-	       e->hostptr == tex->texture_mem.hostptr && e->level0_offset == tex->levels[0].offset &&
-	       e->width == tex->width && e->height == tex->height &&
-	       e->max_level_uploaded == tex->max_level_uploaded && e->tiling_format == tex->tiling_format &&
-	       e->ub_pad == tex->ub_pad && e->min_filter == tex->min_filter && e->mag_filter == tex->mag_filter &&
-	       e->mip_filter_nearest == tex->mip_filter_nearest && e->wrap_s == tex->wrap_s && e->wrap_t == tex->wrap_t &&
-	       e->lod_key == tex->lod_key && e->border_key == tex->border_key &&
-	       e->max_aniso == tex->max_aniso && e->no_alpha == tex->no_alpha;
+	/* Every field XORed and ORed into one word, so a hit costs one branch
+	 * rather than one per field. */
+	return (((ULONG)e->tex ^ (ULONG)tex) | (e->gen ^ g_v3d_cl_generation) |
+	        ((ULONG)e->sb_start ^ (ULONG)sb_start) | (e->fpcr ^ fpcr) |
+	        ((ULONG)e->hostptr ^ (ULONG)tex->texture_mem.hostptr) | (e->level0_offset ^ tex->levels[0].offset) |
+	        (ULONG)(e->width ^ tex->width) | (ULONG)(e->height ^ tex->height) |
+	        (ULONG)(e->max_level_uploaded ^ tex->max_level_uploaded) | (ULONG)(e->tiling_format ^ tex->tiling_format) |
+	        (ULONG)(e->ub_pad ^ tex->ub_pad) | (ULONG)(e->min_filter ^ tex->min_filter) |
+	        (ULONG)(e->mag_filter ^ tex->mag_filter) | (ULONG)(e->mip_filter_nearest ^ tex->mip_filter_nearest) |
+	        (ULONG)(e->wrap_s ^ tex->wrap_s) | (ULONG)(e->wrap_t ^ tex->wrap_t) |
+	        (e->lod_key ^ tex->lod_key) | (e->border_key ^ tex->border_key) |
+	        (ULONG)(e->max_aniso ^ tex->max_aniso) | (ULONG)(e->no_alpha ^ tex->no_alpha)) == 0;
 }
 
 /* After v3d_texture_emit_state: sb_start is read now, so a claim that grew
@@ -2643,8 +2650,9 @@ typedef struct
  * its only writer and bumps it), use_clip_space, sx, sy, sz, az and FPCR
  * (sx*2.0f rounds only on overflow, but it is an FPU result).
  *
- * A LIT draw appends a 16-float tail, so the key carries three more terms: `lit`
- * (the block sizes differ), `light_serial` (bumped by every lighting call --
+ * A LIT draw appends a 16-float tail, so the key carries three more terms:
+ * `lit_key` (lit, lit_n and lit_spot in one word, so one compare: the block
+ * sizes and the tail's layout differ), `light_serial` (bumped by every lighting call --
  * without it a second lit draw in one frame reuses the first's block, every other
  * term still matching) and `light_mask` SEPARATELY, because the tail is compacted
  * so which light lands in it depends on the mask. No new matrix term:
@@ -2661,7 +2669,7 @@ typedef struct
 	ULONG   serial, fpcr, sx, sy, sz, az;
 	ULONG   vu, cu;
 	ULONG   light_serial, light_mask;
-	int     clip, lit, lit_n, lit_spot, valid;
+	int     clip, lit_key, valid;
 } d_vu_memo;
 
 /* The ClipWindow rectangle and the viewport UWORDs: pure functions of these
@@ -3163,6 +3171,9 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	GLboolean direct_rec = GL_FALSE;
 	GLboolean vbo_cm = GL_FALSE;
 	GLboolean vbo_skin = GL_FALSE;
+	ULONG rare_bits = 0;                /* D_SR_VBOCOL, D_SR_SKIN and its weight count, D_SR_SEPSPEC */
+	ULONG skin_recs = 0;                /* a skinned draw's two extra attribute records */
+	ULONG sep_flat = 0;                 /* separate specular's flat-shade varyings */
 	ULONG skin_mix = 0;
 	ULONG skin_unif = 0;
 	GLboolean beswap = GL_FALSE;
@@ -3248,8 +3259,8 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	int lit_n;
 	int lit_spot;
 	int lit_local;
-	int lit_realw;
 	int lit_ofs;
+	int lit_key;
 	GLboolean colormaterial;
 	GLboolean sepspec;          /* the SEPSPEC pair: see where it is decided */
 	GLboolean mt_colour;
@@ -3747,16 +3758,24 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	 * local viewer takes the multi-light shaders (d_LitTier; with a spot light
 	 * among them their spot twins, lit_spot; under a local viewer their
 	 * local-viewer twins, lit_local). They exist for the plain untextured and
-	 * textured shapes, two-unit multitexture and a real w (lit_realw, which
-	 * lights from the position divided by w). The last two have only spot and
+	 * textured shapes, two-unit multitexture and a real w (the real-w ones
+	 * light from the position divided by w). The last two have only spot and
 	 * local-viewer twins, so they take the spot twins' words. Colour material
-	 * keeps the one-light shaders, which light the first enabled light. */
+	 * keeps the one-light shaders, which light the first enabled light.
+	 * Everything past the three stores is inside the lit test: an unlit draw
+	 * pays those and that test, nothing more. lit_key is the uniform cache's
+	 * key for all three (s_vum): lit alone for a draw outside the block. */
 	lit_spot = 0;
-	lit_local = 0;
-	lit_realw = (needs_real_w && !multitextured) ? 1 : 0;
-	lit_n = (lit && !colormaterial) ? d_LitTier(context, &lit_spot, &lit_local, lit_realw) : 0;
-	if (lit_n && (multitextured || needs_real_w))
-		lit_spot = 1;
+	lit_n = 0;
+	lit_key = (int)lit;
+	if (lit && !colormaterial)
+	{
+		lit_n = d_LitTier(context, &lit_spot, &lit_local, needs_real_w && !multitextured);
+		if (lit_n && (multitextured || needs_real_w))
+			lit_spot = 1;
+		lit_ofs = (lit_n == 4) ? 1 : ((lit_n == 8) ? 2 : 0);   /* N2, N4, N8 are consecutive */
+		lit_key = 1 | (lit_n << 1) | (lit_spot << 5);
+	}
 
 	/* The shapes a direct draw covers: every attribute the shader reads must
 	 * come straight from a buffer as the program laid it out -- positions
@@ -4005,14 +4024,26 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	 * left behind. The two terms kept are the ones that side cannot see, and
 	 * both are structurally GL_FALSE on this path (see mglv3d_direct_shape). */
 	direct = (g_mglv3d_direct != 0) && !needs_real_w && !use_clip_space;
-	/* A buffer-object draw in colour mode takes the same records, its
-	 * addresses from the buffers' copies (s_vbo). */
-	vbo_rec = (s_vbo != NULL) && s_vbo->colour;
-	direct_rec = direct || vbo_rec;
-	/* A lit colour-material draw from buffers: its colour record reads bytes. */
-	vbo_cm = (s_vbo != NULL) && s_vbo->cm && colormaterial;
-	/* A skinned draw from buffers (D_SR_SKIN). */
-	vbo_skin = (s_vbo != NULL) && s_vbo->skin;
+	direct_rec = direct;
+	/* A buffer-object draw (s_vbo), behind this one test so a draw without
+	 * buffers pays nothing more: in colour mode the direct path's records,
+	 * addresses from the buffers' copies (vbo_rec); a lit colour-material
+	 * draw's colour record of bytes (vbo_cm); a skinned draw (vbo_skin), its
+	 * shape bits and two more records here, its uniforms never memoised. */
+	if (s_vbo)
+	{
+		vbo_rec = (s_vbo->colour != 0) ? GL_TRUE : GL_FALSE;
+		direct_rec = direct || vbo_rec;
+		vbo_cm = (s_vbo->cm && colormaterial) ? GL_TRUE : GL_FALSE;
+		vbo_skin = (s_vbo->skin != 0) ? GL_TRUE : GL_FALSE;
+		rare_bits = (vbo_cm ? D_SR_VBOCOL : 0) |
+		           (vbo_skin ? (D_SR_SKIN | ((ULONG)(s_vbo->wsize - 1) << D_SR_WSIZE_SHIFT)) : 0);
+		if (vbo_skin)
+		{
+			skin_recs = 2;
+			s_vum.valid = 0;
+		}
+	}
 	/* No colour array on a smooth draw: every vertex takes the CURRENT colour
 	 * (GL 1.1 2.7), which the colour record delivers from one constant read at
 	 * stride 0 rather than from an array that does not exist. */
@@ -4431,6 +4462,11 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 			swap_float32_into(&texbuf[0], 0.0f);
 			swap_float32_into(&texbuf[1], 0.0f);
 		}
+		/* A skinned draw's palette and vertex uniforms (d_SkinUniforms), claimed
+		 * before the fragment-uniform window below: their 3 KB can grow
+		 * state_buf, and a growth inside the window drops the frame. */
+		if (vbo_skin)
+			skin_unif = d_SkinUniforms(context, backend, sm, sb, &skin_mix);
 	}
 	else if (direct)
 	{
@@ -4880,12 +4916,6 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 
 	}
 
-	/* A skinned draw's palette and vertex uniforms (d_SkinUniforms), claimed
-	 * before the fragment-uniform window below: their 3 KB can grow
-	 * state_buf, and a growth inside the window drops the frame. */
-	if (vbo_skin)
-		skin_unif = d_SkinUniforms(context, backend, sm, sb, &skin_mix);
-
 	/* Fragment uniforms -- a TMU config parameter pair (texture-state +
 	 * sampler-state addresses, from v3d_texture_emit_state above) when
 	 * textured; otherwise the flat fixed_color (context->backend.fixed_color,
@@ -5313,26 +5343,26 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	 * M_XY = a(Y+1, X+1): output row Y+1, contributing input column X+1.
 	 * Note that an identity CombinedMatrix cannot distinguish this from its
 	 * transpose, so it has to be read off the code rather than tested. */
-	/* A skinned draw has a stream of its own, one block for both shaders,
-	 * claimed above (d_SkinUniforms); it is never memoised. */
-	if (vbo_skin)
-	{
-		unif_vex_address = skin_unif;
-		unif_coord_address = unif_vex_address;
-		s_vum.valid = 0;
-	}
 	/* Both blocks are reused while every input is unchanged (s_vum). */
-	else if (s_vum.valid && s_vum.gen == g_v3d_cl_generation && s_vum.sb_start == sb->start &&
+	if (s_vum.valid && s_vum.gen == g_v3d_cl_generation && s_vum.sb_start == sb->start &&
 	    s_vum.serial == g_mglv3d_combined_serial && s_vum.fpcr == fpcr &&
 	    s_vum.clip == (int)use_clip_space &&
 	    s_vum.sx == d_Bits(&context->sx) && s_vum.sy == d_Bits(&context->sy) &&
 	    s_vum.sz == d_Bits(&context->sz) && s_vum.az == d_Bits(&context->az) &&
-	    s_vum.lit == (int)lit && s_vum.lit_n == lit_n && s_vum.lit_spot == lit_spot &&
+	    s_vum.lit_key == lit_key &&
 	    s_vum.light_serial == context->LightSerial &&
 	    s_vum.light_mask == context->LightMask)
 	{
 		unif_vex_address = s_vum.vu;
 		unif_coord_address = s_vum.cu;
+	}
+	/* A skinned draw has a stream of its own, one block for both shaders,
+	 * claimed above (d_SkinUniforms) and never memoised: it cleared s_vum.valid
+	 * with its flags, so it is tested here, on a miss, and never on a hit. */
+	else if (vbo_skin)
+	{
+		unif_vex_address = skin_unif;
+		unif_coord_address = unif_vex_address;
 	}
 	else
 	{
@@ -5569,9 +5599,7 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 		s_vum.vu       = unif_vex_address;
 		s_vum.cu       = unif_coord_address;
 		s_vum.serial   = g_mglv3d_combined_serial;
-		s_vum.lit          = (int)lit;
-		s_vum.lit_n        = lit_n;
-		s_vum.lit_spot     = lit_spot;
+		s_vum.lit_key      = lit_key;
 		s_vum.light_serial = context->LightSerial;
 		s_vum.light_mask   = context->LightMask;
 		s_vum.fpcr     = fpcr;
@@ -5592,11 +5620,22 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	 * one-light shader (lit_n 0: several lights, a spot, attenuation or a
 	 * local viewer take the multi-light shaders, d_LitTier), textured with GL_MODULATE, no colour material, multitexture,
 	 * real w, fog, alpha test or smooth point. Any other lit textured draw
-	 * keeps the single colour, the specular modulated by the texel. */
-	sepspec = (lit && lit_n == 0 && textured && context->LightModelSeparateSpecular &&
-	           context->TexEnv[0] == GL_MODULATE && !colormaterial && !multitextured &&
-	           !needs_real_w && !fog && !lit_alphatest && !smooth_point &&
-	           !env_add && !env_blend && !env_decal) ? GL_TRUE : GL_FALSE;
+	 * keeps the single colour, the specular modulated by the texel. Decided
+	 * inside one lit test, which also gives its shape bit (in rare_bits) and
+	 * its flat-shade varyings (sep_flat), so an unlit draw reads neither. */
+	sepspec = GL_FALSE;
+	if (lit)
+	{
+		sepspec = (lit_n == 0 && textured && context->LightModelSeparateSpecular &&
+		           context->TexEnv[0] == GL_MODULATE && !colormaterial && !multitextured &&
+		           !needs_real_w && !fog && !lit_alphatest && !smooth_point &&
+		           !env_add && !env_blend && !env_decal) ? GL_TRUE : GL_FALSE;
+		if (sepspec)
+		{
+			rare_bits |= D_SR_SEPSPEC;
+			sep_flat = 0x1C0UL;     /* the secondary colour's three varyings */
+		}
+	}
 
 	/* Which vertex and fragment shader this draw binds. The shapes are
 	 * checked combined-first, since `combined` implies both `smooth` and
@@ -5649,7 +5688,6 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	 * below, not a shape of its own, so it has to be tested before the shape
 	 * it twins. 87..90 are the colour-material versions of 64, 65, 84 and 85,
 	 * in that order. */
-	lit_ofs = (lit_n == 4) ? 1 : ((lit_n == 8) ? 2 : 0);   /* N2, N4, N8 are consecutive */
 	vex_code_offset = lit ? (colormaterial
 	                           ? (multitextured ? 90 :
 	                              (needs_real_w ? 89 : (textured ? 88 : 87)))
@@ -5666,13 +5704,12 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	                                      : (textured ? (sepspec ? V3D_SLOT(V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_SEPSPEC) : 65) : 64))))) :
 	                  ((clipspace_combined || real_w_combined) ? 14 :
 	                   (clipspace_multitextured ? 15 :
-	                   ((combined || smooth_alphatest) ? 5 : ((smooth && !multitextured) ? 3 :
+	                   ((combined || smooth_alphatest) ? (vbo_skin ? d_SKIN_SLOT(textured) : 5) :
+	                    ((smooth && !multitextured) ? (vbo_skin ? d_SKIN_SLOT(textured) : 3) :
 	                    (multitextured ? (mt_colour ? V3D_SLOT(V3D_SHADER_VARIANT_VERTEX_MULTITEXTURE_COLOUR) : 11) : 0)))));
-	/* A skinned draw is unlit and smooth, so the chain gave slot 5 or 3: it
-	 * takes their skinned twins. */
-	if (vbo_skin)
-		vex_code_offset = textured ? V3D_SLOT(V3D_SHADER_VARIANT_VERTEX_SMOOTH_TEXTURED_SKIN)
-		                           : V3D_SLOT(V3D_SHADER_VARIANT_VERTEX_SMOOTH_SKIN);
+	/* A skinned draw is unlit and smooth, so the chain reaches slot 5 or 3, and
+	 * those two arms give it their skinned twins (d_SKIN_SLOT): no other draw
+	 * tests vbo_skin here. */
 	/* THE BYTESWAP PAIR IS TESTED ON THE CHAIN'S ANSWER, NOT ALONGSIDE IT.
 	 * Slot 95 swaps exactly the five inputs slot 0 reads, so it may only
 	 * replace slot 0 -- asking the chain first is what guarantees that,
@@ -5815,13 +5852,11 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 		              (needs_real_w     ? D_SR_NEEDS_REAL_W     : 0) |
 		              (lit              ? D_SR_LIT              : 0) |
 		              (colormaterial    ? D_SR_COLORMATERIAL    : 0) |
-		              (sepspec          ? D_SR_SEPSPEC          : 0) |
 		              ((smooth_untex_alphatest || (lit_alphatest && (!multitextured ||
 		                 context->backend.alpha_func == V3D_ALPHAFUNC_GREATER))) ?
 		                                  D_SR_SMOOTH_SHAPE_ALPHATEST : 0) |
 		              (direct_rec       ? D_SR_DIRECT           : 0) |
-		              (vbo_cm           ? D_SR_VBOCOL           : 0) |
-		              (vbo_skin ? (D_SR_SKIN | ((ULONG)(s_vbo->wsize - 1) << D_SR_WSIZE_SHIFT)) : 0) |
+		              rare_bits |
 		              (beswap           ? D_SR_BESWAP           : 0) |
 		              mt_bits;
 		/* A lit TEXTURED draw is the third three-record shape, alongside combined
@@ -5836,7 +5871,7 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 		 * other terms (it is unlit and multitextured, combined and
 		 * smooth_alphatest are not). */
 		ULONG nrec   = direct_rec
-		             ? (ULONG)(2 + ((textured && smooth) ? 1 : 0) + (vbo_skin ? 2 : 0))
+		             ? (ULONG)(2 + ((textured && smooth) ? 1 : 0) + skin_recs)
 		             : (ULONG)(2
 		                + ((combined || smooth_alphatest || (lit && textured)
 		                    || (lit && colormaterial)) ? 1 : 0)
@@ -5899,54 +5934,58 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 		 * third is a lit textured draw's normal or a lit untextured one's
 		 * tracked colour; only a lit textured colour-material draw has a
 		 * fourth, its colour. (Never a v30 direct draw: that one is
-		 * set up by DRAW_DIRECT, this one by d_DrawArraysVBO.) */
-		if (vbo_rec)
+		 * set up by DRAW_DIRECT, this one by d_DrawArraysVBO.) One test for a
+		 * draw without buffers. */
+		if (s_vbo)
 		{
-			/* The direct records' order: position, s,t or the colour, the
-			 * colour of a textured smooth draw. */
-			ULONG cstride = const_color ? 0UL : s_vbo->col_stride;
+			if (vbo_rec)
+			{
+				/* The direct records' order: position, s,t or the colour, the
+				 * colour of a textured smooth draw. */
+				ULONG cstride = const_color ? 0UL : s_vbo->col_stride;
 
-			rec[11] = LE32(s_vbo->pos_stride);
-			rec[12] = LE32(s_vbo->max_index);
-			rec[15] = LE32(textured ? s_vbo->tex_stride : cstride);
-			rec[16] = LE32(s_vbo->max_index);
-			if (textured && smooth)
-			{
-				rec[19] = LE32(cstride);
-				rec[20] = LE32(s_vbo->max_index);
+				rec[11] = LE32(s_vbo->pos_stride);
+				rec[12] = LE32(s_vbo->max_index);
+				rec[15] = LE32(textured ? s_vbo->tex_stride : cstride);
+				rec[16] = LE32(s_vbo->max_index);
+				if (textured && smooth)
+				{
+					rec[19] = LE32(cstride);
+					rec[20] = LE32(s_vbo->max_index);
+				}
 			}
-		}
-		else if (s_vbo)
-		{
-			rec[11] = LE32(s_vbo->pos_stride);
-			rec[12] = LE32(s_vbo->max_index);
-			rec[15] = LE32(textured ? s_vbo->tex_stride : (lit ? s_vbo->norm_stride : 0));
-			rec[16] = LE32(s_vbo->max_index);
-			if (nwords > 17)
+			else
 			{
-				/* The third record: a lit untextured draw's tracked colour, else
-				 * the normal of a lit textured one. */
-				rec[19] = LE32((vbo_cm && !textured) ? s_vbo->col_stride : s_vbo->norm_stride);
-				rec[20] = LE32(s_vbo->max_index);
+				rec[11] = LE32(s_vbo->pos_stride);
+				rec[12] = LE32(s_vbo->max_index);
+				rec[15] = LE32(textured ? s_vbo->tex_stride : (lit ? s_vbo->norm_stride : 0));
+				rec[16] = LE32(s_vbo->max_index);
+				if (nwords > 17)
+				{
+					/* The third record: a lit untextured draw's tracked colour, else
+					 * the normal of a lit textured one. */
+					rec[19] = LE32((vbo_cm && !textured) ? s_vbo->col_stride : s_vbo->norm_stride);
+					rec[20] = LE32(s_vbo->max_index);
+				}
+				if (nwords > 21)
+				{
+					rec[23] = LE32(s_vbo->col_stride);
+					rec[24] = LE32(s_vbo->max_index);
+				}
 			}
-			if (nwords > 21)
+			/* A skinned draw's weights and palette indices: the two records after
+			 * the others (D_SR_SKIN). */
+			if (vbo_skin)
 			{
-				rec[23] = LE32(s_vbo->col_stride);
-				rec[24] = LE32(s_vbo->max_index);
-			}
-		}
-		/* A skinned draw's weights and palette indices: the two records after
-		 * the others (D_SR_SKIN). */
-		if (vbo_skin)
-		{
-			ULONG wr = 9 + 4 * (textured ? 3 : 2);
+				ULONG wr = 9 + 4 * (textured ? 3 : 2);
 
-			rec[wr]     = LE32((ULONG)s_vbo->wgt);
-			rec[wr + 2] = LE32(s_vbo->wgt_stride);
-			rec[wr + 3] = LE32(s_vbo->max_index);
-			rec[wr + 4] = LE32(s_vbo->mix ? (ULONG)s_vbo->mix : skin_mix);
-			rec[wr + 6] = LE32(s_vbo->mix ? s_vbo->mix_stride : 0UL);
-			rec[wr + 7] = LE32(s_vbo->max_index);
+				rec[wr]     = LE32((ULONG)s_vbo->wgt);
+				rec[wr + 2] = LE32(s_vbo->wgt_stride);
+				rec[wr + 3] = LE32(s_vbo->max_index);
+				rec[wr + 4] = LE32(s_vbo->mix ? (ULONG)s_vbo->mix : skin_mix);
+				rec[wr + 6] = LE32(s_vbo->mix ? s_vbo->mix_stride : 0UL);
+				rec[wr + 7] = LE32(s_vbo->max_index);
+			}
 		}
 		/* EVERY DIRECT RECORD'S STRIDE, which the template cannot carry: these are
 		 * the app's array strides, per draw, while the template is keyed on
@@ -6117,7 +6156,7 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	if (s_flat_fs)
 		d_SyncFlatShade(backend, !(g_mglv3d_flat_hw && smooth) ? 0UL
 		                         : multitextured ? (lit ? 0xF0UL : 0UL)
-		                         : (textured ? (sepspec ? 0x1FCUL : 0x3CUL) : 0x0FUL));
+		                         : (textured ? (0x3CUL | sep_flat) : 0x0FUL));
 
 	/* MESA re-emits TRANSFORM_FEEDBACK_SPECS (enable=false, no specs)
 	 * whenever the primitive type changes (V3D_DIRTY_PRIM_MODE,
@@ -6161,7 +6200,7 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 
 	d_glShaderState(backend, staterecordAddress,
 	                direct_rec
-	                ? (ULONG)(2 + ((textured && smooth) ? 1 : 0) + (vbo_skin ? 2 : 0))
+	                ? (ULONG)(2 + ((textured && smooth) ? 1 : 0) + skin_recs)
 	                : (ULONG)(2
 	                 + ((combined || smooth_alphatest || (lit && textured)
 	                     || (lit && colormaterial)) ? 1 : 0)
