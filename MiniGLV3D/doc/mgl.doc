@@ -4017,11 +4017,13 @@ mgl.lib/glHint
 
 		INPUTS
 		target - GL_FOG_HINT, GL_PERSPECTIVE_CORRECTION_HINT,
+		         GL_POINT_SMOOTH_HINT, GL_LINE_SMOOTH_HINT,
+		         GL_POLYGON_SMOOTH_HINT, GL_TEXTURE_COMPRESSION_HINT_ARB,
 		         MGL_W_ONE_HINT or MGL_FIXPOINTTRANS_HINT
 		mode - GL_FASTEST, GL_NICEST or GL_DONT_CARE
 
 		NOTES
-		THE FIVE GL HINTS ARE ACCEPTED AND DROPPED: there is no backend
+		THE SIX GL HINTS ARE ACCEPTED AND DROPPED: there is no backend
 		equivalent to expose and all of them are purely advisory, so the cases
 		are empty. GL lets an implementation ignore any hint, so accepting is
 		conformant and spares a client a GL_INVALID_ENUM it cannot act on.
@@ -4032,7 +4034,8 @@ mgl.lib/glHint
 		that w is 1 for the geometry being submitted; MGL_FIXPOINTTRANS_HINT
 		selects a fixed-point transform path. Neither is queryable.
 
-		mode is not validated for any target.
+		Any other target records GL_INVALID_ENUM. mode is not validated for
+		any target.
 
 		SEEALSO
 		glEnable(), glGetIntegerv()
@@ -5474,6 +5477,15 @@ mgl.lib/glTexImage2D
 		INTENSITY it reads 1 where GL reads 0. GL_REPLACE and GL_DECAL follow
 		the base format; see glTexEnvi.
 
+		A COMPRESSED INTERNALFORMAT is read for its base format the same way,
+		and its texels are stored uncompressed: GL_COMPRESSED_RGB_ARB and
+		GL_COMPRESSED_RGB_S3TC_DXT1_EXT have no alpha,
+		GL_COMPRESSED_ALPHA_ARB, GL_COMPRESSED_LUMINANCE_ARB,
+		GL_COMPRESSED_LUMINANCE_ALPHA_ARB and GL_COMPRESSED_INTENSITY_ARB are
+		those bases, and GL_COMPRESSED_RGBA_ARB and the three RGBA S3TC
+		formats keep alpha. glCompressedTexImage2D is what keeps S3TC blocks
+		as they are.
+
 		NULL PIXELS DEFINE THE LEVEL WITHOUT DATA: its texels are undefined,
 		here zero. That is how a texture for a framebuffer object to render
 		into is made. format and type must still be valid.
@@ -5987,7 +5999,8 @@ mgl.lib/glCallList
 		glCallList( GLuint )
 		
 		FUNCTION
-		Replays every vertex batch captured into the named display list.
+		Replays the vertex batches and the calls recorded into the named
+		display list, in the order they were made.
 		
 		A batch of glVertex calls is drawn straight from a copy in GPU memory,
 		made at its first replay, when the draw is unlit under GL_FLAT or lit
@@ -6017,12 +6030,13 @@ mgl.lib/glCallList
 		list - display list name
 		
 		NOTES
-		A LIST IS CAPTURED VERTEX BATCHES AND A FEW STATE CALLS, NOT A FULL
-		COMMAND STREAM: its blocks, and the glColor, glNormal3f, glBindTexture
-		and glCallList calls made outside them, replay in order. Any other
-		call made between glNewList and glEndList executed immediately and is
-		NOT replayed, so a list whose effect depends on a glMatrixMode or
-		glEnable inside it will not reproduce that; see glNewList.
+		A LIST IS CAPTURED VERTEX BATCHES AND A FEW CALLS, NOT A FULL COMMAND
+		STREAM: its blocks, and the glColor, glNormal3f, glBindTexture,
+		glCallList, glRasterPos, glPixelZoom, glBitmap and glDrawPixels calls
+		made outside them, replay in order. Any other call made between
+		glNewList and glEndList executed immediately and is NOT replayed, so a
+		list whose effect depends on a glMatrixMode or glEnable inside it will
+		not reproduce that; see glNewList.
 		
 		An undefined or zero name is silently ignored, which is what GL says.
 		
@@ -6377,8 +6391,8 @@ mgl.lib/glDeleteLists
 		glDeleteLists( GLuint, GLsizei )
 		
 		FUNCTION
-		Frees the captured vertex batches of range consecutive display list
-		names starting at list, and releases the names.
+		Frees the captured vertex batches and images of range consecutive
+		display list names starting at list, and releases the names.
 		
 		INPUTS
 		list - first name to delete
@@ -6486,7 +6500,7 @@ mgl.lib/glDrawArrays
 		
 		An unsupported mode flags GL_INVALID_OPERATION. A count below the
 		mode's own minimum (1 for points, 2 for lines, 3 otherwise) draws
-		nothing and reports nothing.
+		nothing; a negative one records GL_INVALID_VALUE as well.
 		
 		Chunk size is the smaller of the vertex buffer size and 1024.
 		
@@ -6546,7 +6560,9 @@ mgl.lib/glDrawElements
 		GL_VERTEX_ARRAY must be enabled or the call flags
 		GL_INVALID_OPERATION; a NULL position array drops the draw silently;
 		an unsupported mode flags GL_INVALID_OPERATION; an unsupported index
-		type flags GL_INVALID_ENUM.
+		type flags GL_INVALID_ENUM. A count below the mode's own minimum draws
+		nothing, as glDrawArrays; a negative one records GL_INVALID_VALUE as
+		well.
 		
 		glMultiDrawElements does not exist. glDrawRangeElements draws
 		through this entry point.
@@ -7643,16 +7659,19 @@ mgl.lib/glNewList
 		
 		NOTES
 		WHAT IS RECORDED: glBegin/glEnd geometry, and, outside a block,
-		glColor, glNormal3f, glBindTexture and glCallList, replayed in the
-		order they were made. Every other GL call between here and glEndList
-		EXECUTES IMMEDIATELY and is not replayed -- glEnable, the matrix
-		calls, glMaterial, a glTexCoord outside a block; real GL records most
-		of them. A block without a glTexCoord of its own keeps the coordinate
-		current when it was compiled.
+		glColor, glNormal3f, glBindTexture, glCallList, glRasterPos,
+		glPixelZoom, glBitmap and glDrawPixels, replayed in the order they
+		were made. glBitmap and glDrawPixels keep a copy of their image, read
+		with the glPixelStorei state of the moment, as GL reads it. Every
+		other GL call between here and glEndList EXECUTES IMMEDIATELY and is
+		not replayed -- glEnable, the matrix calls, glMaterial, a glTexCoord
+		outside a block; real GL records most of them. A block without a
+		glTexCoord of its own keeps the coordinate current when it was
+		compiled.
 		
 		UNDER GL_COMPILE the recorded calls are not run, and glEndList puts
-		back the colour, the normal and all four units' 2D and cube map
-		texture bindings found at glNewList. A glBindTexture runs as well,
+		back the colour, the normal and all four units' 2D, cube map and
+		3D texture bindings found at glNewList. A glBindTexture runs as well,
 		though, so the glTexImage2D and glTexParameter calls of the list,
 		which are not recorded, reach the texture it names; on replay it binds
 		on the unit that was active when it was compiled.
@@ -10255,7 +10274,10 @@ mgl.lib/glRasterPos4f
 		is -- a lit application's is not lit -- and the texture coordinates
 		are unit 0's current ones.
 
-		A call between glBegin and glEnd records GL_INVALID_OPERATION.
+		A call between glBegin and glEnd records GL_INVALID_OPERATION. Inside
+		glNewList the call is recorded and runs with the list, through the
+		matrices current then; under GL_COMPILE the raster position is left
+		alone.
 
 		SEEALSO
 		glBitmap(), glDrawPixels(), glGetFloatv()
@@ -10286,7 +10308,13 @@ mgl.lib/glDrawPixels
 		raster position rounded to the nearest pixel and the raster depth. The
 		fragments go through the application's depth, alpha and scissor tests,
 		blending and masks; they are not lit, fogged or textured by the
-		application's units. glDrawPixels is not recorded into a display list.
+		application's units.
+
+		IN A DISPLAY LIST the call is recorded with a copy of the image, read
+		with the glPixelStorei state of the moment, and draws when the list
+		runs; under GL_COMPILE nothing is drawn while compiling. A call
+		refused for its size, format or type is recorded without an image and
+		records its error when the list runs.
 
 		GL_STENCIL_INDEX records GL_INVALID_OPERATION, there being no stencil
 		buffer; GL_DEPTH_COMPONENT and GL_COLOR_INDEX record GL_INVALID_ENUM
@@ -10330,7 +10358,13 @@ mgl.lib/glBitmap
 		Each run of set bits in a row is one quad in window space at the
 		raster depth, in the raster colour, through the application's depth,
 		alpha and scissor tests, blending and masks; not lit, fogged or
-		textured. glBitmap is not recorded into a display list.
+		textured.
+
+		IN A DISPLAY LIST the call is recorded with a copy of the bitmap, read
+		with the glPixelStorei state of the moment, and draws and moves the
+		raster position when the list runs; under GL_COMPILE it does neither
+		while compiling. A negative size is recorded too and records
+		GL_INVALID_VALUE when the list runs.
 
 		With the raster position invalid, nothing is drawn and the position
 		does not move. A negative size is GL_INVALID_VALUE, a call between
@@ -10356,7 +10390,9 @@ mgl.lib/glPixelZoom
 		xfactor, yfactor - the zoom; 1 is GL's default, a negative one mirrors
 
 		NOTES
-		glBitmap is not zoomed. GL_ZOOM_X and GL_ZOOM_Y answer the two.
+		glBitmap is not zoomed. GL_ZOOM_X and GL_ZOOM_Y answer the two. Inside
+		glNewList the call is recorded and runs with the list; under
+		GL_COMPILE the zoom is left alone.
 
 		SEEALSO
 		glDrawPixels()

@@ -22,7 +22,7 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
-	1.27 (20261209) - 5 AREAS, one revision for the day.
+	1.27 (20261209) - 6 AREAS, one revision for the day.
 	
 	                  THE LOCAL VIEWER. GL_LIGHT_MODEL_LOCAL_VIEWER is acted on: with it GL_TRUE, a lit draw
 	                  with any light on takes the view direction at each vertex, towards the eye, through
@@ -60,6 +60,16 @@ mgl.lib/--changelog--
 	                  as a cube map is. glPixelStorei takes GL_UNPACK_LSB_FIRST and the image height and
 	                  skip; GL_EXTENSIONS lists GL_ARB_texture_compression, GL_EXT_texture_compression_s3tc
 	                  and GL_EXT_texture3D.
+	
+	                  PIXEL CALLS IN DISPLAY LISTS, NEGATIVE DRAW COUNTS, COMPRESSED INTERNALFORMATS.
+	                  glRasterPos, glPixelZoom, glBitmap and glDrawPixels made between glNewList and
+	                  glEndList are recorded, the images copied with the glPixelStorei state of the moment,
+	                  and run with the list; under GL_COMPILE they draw nothing and leave the raster state
+	                  alone. glDrawArrays and glDrawElements record GL_INVALID_VALUE for a negative count.
+	                  glTexImage2D and glTexImage3D read a compressed internalformat for its base format,
+	                  GL_COMPRESSED_RGB_S3TC_DXT1_EXT without alpha, and store it uncompressed; <mgl/gl.h>
+	                  defines the GL_COMPRESSED_*_ARB formats and GL_TEXTURE_COMPRESSION_HINT_ARB, which
+	                  glHint accepts.
 	
 	1.26 (20261208) - 25 AREAS, one revision for the day.
 	
