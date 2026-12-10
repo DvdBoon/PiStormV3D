@@ -4,7 +4,7 @@
 #
 # This is MiniGLV3D/build_lib_gcc_nolog.sh as a Makefile: the same 34 sources,
 # the same flags per group, the same archive member order, the same toolchain.
-# The build reads 34 .c and 28 .h, the list gcc -MM gives for the script's own
+# The build reads 34 .c and 29 .h, the list gcc -MM gives for the script's own
 # compile commands; compat_strtod.c, gcc_hwtrig68k.s, extra.h and mglmacros.h
 # are in the tree but nothing compiles them.
 #

@@ -91,10 +91,10 @@ extern void fog_Set(GLcontext context);
  * the list recorded, replayed in order: a glColor or glNormal outside a block,
  * a glBindTexture, a glCallList (by name: GL binds it at execution, so a list
  * redefined later is the one called), and the pixel rectangle calls
- * glRasterPos, glPixelZoom, glBitmap and glDrawPixels.
+ * glRasterPos, glPixelZoom, glBitmap and glDrawPixels, and glPolygonStipple.
  */
 enum { DL_OP_BLOCK = 0, DL_OP_COLOUR, DL_OP_NORMAL, DL_OP_BINDTEXTURE, DL_OP_CALLLIST,
-       DL_OP_RASTERPOS, DL_OP_PIXELZOOM, DL_OP_BITMAP, DL_OP_DRAWPIXELS };
+       DL_OP_RASTERPOS, DL_OP_PIXELZOOM, DL_OP_BITMAP, DL_OP_DRAWPIXELS, DL_OP_STIPPLE };
 
 /* GL_MAX_LIST_NESTING: GL's minimum, and a guard against a list calling itself. */
 #define DL_MAX_NESTING 64
@@ -140,9 +140,10 @@ typedef struct
     GLuint      name;           /* DL_OP_BINDTEXTURE texture, DL_OP_CALLLIST list */
     GLenum      target;         /* DL_OP_BINDTEXTURE */
     GLubyte     unit;           /* DL_OP_BINDTEXTURE: the unit active when it was compiled */
-    /* DL_OP_BITMAP, DL_OP_DRAWPIXELS: the call's size, format and type, and
-     * its image read with the unpack state of compile time, tightly packed
-     * (a bitmap most significant bit first); NULL for none. */
+    /* DL_OP_BITMAP, DL_OP_DRAWPIXELS, DL_OP_STIPPLE: the call's size, format
+     * and type, and its image read with the unpack state of compile time,
+     * tightly packed (a bitmap or the stipple most significant bit first);
+     * NULL for none. */
     GLsizei     px_w, px_h;
     GLenum      px_format, px_type;
     GLboolean   px_swap;        /* GL_UNPACK_SWAP_BYTES at compile time */
@@ -196,6 +197,8 @@ extern void GLBitmap(GLcontext context, GLsizei width, GLsizei height, GLfloat x
                      GLfloat xmove, GLfloat ymove, const GLubyte *bitmap);
 extern void GLDrawPixels(GLcontext context, GLsizei width, GLsizei height, GLenum format, GLenum type,
                          const GLvoid *pixels);
+extern void GLPolygonStipple(GLcontext context, const GLubyte *mask);
+extern void px_ReadStipple(GLcontext context, const GLubyte *mask, ULONG *rows);   /* others.c */
 extern GLint *tex_UnitBinding(GLcontext context, int u);   /* texture.c */
 extern int  g_mglv3d_first_colour_vertex;   /* vertexbuffer_min.c */
 
@@ -774,6 +777,34 @@ GLboolean dl_RecordDrawPixels(GLcontext context, GLsizei width, GLsizei height, 
     return skip;
 }
 
+GLboolean dl_RecordPolygonStipple(GLcontext context, const GLubyte *mask)
+{
+    GLboolean skip;
+    dl_batch *e = dl_RecordPixels(context, DL_OP_STIPPLE, NULL, 32, 32, &skip);
+
+    if (e != NULL && mask != NULL)
+    {
+        ULONG rows[32];
+        int   j;
+
+        e->pixels = (GLubyte *)malloc(128);
+        if (e->pixels == NULL)
+            GLFlagError(context, 1, GL_OUT_OF_MEMORY);
+        else
+        {
+            px_ReadStipple(context, mask, rows);
+            for (j = 0; j < 32; j++)
+            {
+                e->pixels[j * 4]     = (GLubyte)(rows[j] >> 24);
+                e->pixels[j * 4 + 1] = (GLubyte)(rows[j] >> 16);
+                e->pixels[j * 4 + 2] = (GLubyte)(rows[j] >> 8);
+                e->pixels[j * 4 + 3] = (GLubyte)rows[j];
+            }
+        }
+    }
+    return skip;
+}
+
 /*
  * Called from GLEnd, with the block's vertices still in context->VertexBuffer.
  *
@@ -1272,6 +1303,7 @@ static void dl_ReplayOp(GLcontext context, const dl_batch *e)
         case DL_OP_PIXELZOOM:   GLPixelZoom(context, e->v[0], e->v[1]);                    break;
         case DL_OP_BITMAP:
         case DL_OP_DRAWPIXELS:
+        case DL_OP_STIPPLE:
         {
             /* The copy is tight: drawn with a tight unpack state, and the
              * application's put back. */
@@ -1287,6 +1319,8 @@ static void dl_ReplayOp(GLcontext context, const dl_batch *e)
             context->UnpackSwapBytes = e->px_swap;
             if (e->op == DL_OP_BITMAP)
                 GLBitmap(context, e->px_w, e->px_h, e->v[0], e->v[1], e->v[2], e->v[3], e->pixels);
+            else if (e->op == DL_OP_STIPPLE)
+                GLPolygonStipple(context, e->pixels);
             else
                 GLDrawPixels(context, e->px_w, e->px_h, e->px_format, e->px_type, e->pixels);
             context->CurUnpackRowLength = rl;

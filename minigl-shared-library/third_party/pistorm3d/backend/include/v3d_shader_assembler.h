@@ -581,9 +581,9 @@ void v3d_free_builtin_shaders(V3DDevice* device);
 /*
  * RUN-TIME GENERATED SHADERS: the extended texture path (drawext.c).
  *
- * A draw the variants above cannot express -- a texture unit above 1, or
- * GL_COMBINE (GL_ARB_texture_env_combine, _dot3, _crossbar) on any unit --
- * gets a vertex and fragment shader written for its texture state: per enabled
+ * A draw the variants above cannot express -- a texture unit above 1,
+ * GL_COMBINE (GL_ARB_texture_env_combine, _dot3, _crossbar) on any unit, or a
+ * user clip plane -- gets a vertex and fragment shader written for its state: per enabled
  * unit one TMU lookup and its combine arithmetic, then the fog, alpha-test and
  * TLB pieces the hand-written fragment shaders use. The text goes through the
  * same assembler and validator as the built-in shaders. draw.c caches the code
@@ -662,16 +662,46 @@ typedef struct V3DGenKey {
     v3d_u8 fog;          /* 1: GL_FOG, the eleven words the fog shaders read */
     v3d_u8 alpha_func;   /* 0: no alpha test; else V3D_ALPHAFUNC_* + 1 (never ALWAYS) */
     v3d_u8 lit;          /* 0 unlit; 1 the one-light shader; 2, 4, 8 the multi-light tiers */
-    v3d_u8 real_w;       /* unlit only: a four-component position (the real-w shaders' input) */
+    v3d_u8 real_w;       /* a four-component position (the real-w shaders' input) */
     v3d_u8 local;        /* lit 2, 4, 8: the local-viewer tail and light blocks */
-    v3d_u8 pad[2];
+    v3d_u8 clip;         /* enabled user clip planes, 0-6: the vertex shader writes one
+                          * distance each, after the colour; the fragment shader
+                          * discards where one is negative. Allowed with no unit. */
+    v3d_u8 flags;        /* V3D_GEN_F_* */
+    v3d_u8 logicop;      /* 0 none; else GL's op less GL_CLEAR, plus 1 (1 CLEAR ... 4 COPY ...
+                          * 16 SET): the fragment shader ends with it, the destination
+                          * read from the tile buffer. Allowed with no unit. */
+    v3d_u8 pad[3];
 } V3DGenKey;
+
+/* The built-in shapes a key can take on (flags), each the variant path's own:
+ * COLMAT  lit 1: GL_COLOR_MATERIAL, the colour read after the normal and the
+ *         45-word tail;
+ * SPOT    lit 2, 4, 8 without local: the spot twins' tail and light blocks;
+ * SEPSPEC lit 1, unit 0 in GL_MODULATE alone: the secondary colour, added
+ *         after the texture;
+ * POINT   GL_POINT_SMOOTH, unit 0 at most: the disc, from the implicit point
+ *         coordinate, its size a fragment uniform;
+ * SKIN    unlit, a colour, unit 0 at most, with a clip plane, the logic op
+ *         or the stipple: the skinned vertex shader, its 47 words then the
+ *         planes in eye space;
+ * STIPPLE a polygon with GL_POLYGON_STIPPLE: the fragment shader opens by
+ *         loading its window row's 32 bits from memory and discards where
+ *         its pixel's bit is 0. Allowed with no unit, never with POINT. */
+#define V3D_GEN_F_COLMAT  0x01
+#define V3D_GEN_F_SPOT    0x02
+#define V3D_GEN_F_SEPSPEC 0x04
+#define V3D_GEN_F_POINT   0x08
+#define V3D_GEN_F_SKIN    0x10
+#define V3D_GEN_F_STIPPLE 0x20
 
 /*
  * THE FRAGMENT UNIFORM STREAM is the generator's to decide, so it describes
  * it: fu[] lists, in read order, what each word is. draw.c writes the words
- * in that order. The vertex stream is the built-in shaders': v3d_my_uniforms,
- * then for a lit draw the one-light or multi-light tail of the same tier.
+ * in that order. The vertex stream is the built-in shaders': the clip planes,
+ * v3d_my_uniforms, then for a lit draw the tail of its tier (45 words with
+ * colour material, 26 + 20 a light for the spot and local-viewer blocks); a
+ * skinned one is the skinned shaders' 47 words, then the planes.
  */
 #define V3D_GEN_U_TMU_P0     0x00   /* + unit: TMU config parameter 0 */
 #define V3D_GEN_U_TMU_P1     0x08   /* + unit: TMU config parameter 1 */
@@ -680,6 +710,9 @@ typedef struct V3DGenKey {
 #define V3D_GEN_U_FOG        0x30   /* + word: eye U0..U2, A B C D M, fog r g b */
 #define V3D_GEN_U_ALPHAREF   0x40
 #define V3D_GEN_U_TLBCFG     0x41   /* the passthrough depth write's config word */
+#define V3D_GEN_U_POINTSIZE  0x42   /* a smooth point's size (glPointSize) */
+#define V3D_GEN_U_STIPPLE    0x43   /* the GPU address of the 32 stipple rows,
+                                     * row (hardware y & 31), little-endian */
 #define V3D_GEN_MAX_UNIFORMS 64
 
 typedef struct V3DGenProgram {
@@ -688,9 +721,10 @@ typedef struct V3DGenProgram {
     int    coord_count;    /* instructions, after the vertex shader: the built-in
                             * coordinate shader for the position record (real w or not),
                             * so a program needs nothing from the shader pool */
-    v3d_u8 nvary;          /* varyings the fragment shader reads: 2 a 2D unit, 3 a cube unit, then the colour */
+    v3d_u8 nvary;          /* varyings the fragment shader reads: 2 a 2D unit, 3 a cube unit, then the colour,
+                            * the secondary colour's three (SEPSPEC), fillers, then a clip distance a plane */
     v3d_u8 colour_vary;    /* index of the first colour varying, or 0xFF */
-    v3d_u8 in_words;       /* vertex shader input words: position, texcoords, colour or normal */
+    v3d_u8 in_words;       /* vertex shader input words: position, texcoords, colour or normal (and colour), weights */
     v3d_u8 out_words;      /* vertex shader output words: 4 + the varyings */
     v3d_u8 zwrite;         /* the fragment shader carries the tlbu depth write */
     v3d_u8 nfu;            /* entries in fu[] */

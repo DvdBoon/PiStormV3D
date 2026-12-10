@@ -536,6 +536,48 @@ static void ClassicStub_GLTexSubImage3D(GLcontext context, GLenum target, GLint 
 {
     (void)context; (void)target; (void)level; (void)xoffset; (void)yoffset; (void)zoffset; (void)width; (void)height; (void)depth; (void)format; (void)type; (void)pixels;
 }
+
+/* Slots 271-272, user clip planes: no classic backend has them, so a plane
+ * changes nothing and reads back as GL's default, (0,0,0,0). */
+static void ClassicStub_GLClipPlane(GLcontext context, GLenum plane, const GLdouble *equation)
+{
+    (void)context; (void)plane; (void)equation;
+}
+
+static void ClassicStub_GLGetClipPlane(GLcontext context, GLenum plane, GLdouble *equation)
+{
+    int i;
+
+    (void)context; (void)plane;
+    if (equation)
+        for (i = 0; i < 4; i++)
+            equation[i] = 0.0;
+}
+
+/* Slot 273, the logic op: no classic backend has one, so it changes nothing. */
+static void ClassicStub_GLLogicOp(GLcontext context, GLenum opcode)
+{
+    (void)context; (void)opcode;
+}
+
+/* Slots 274-275, the polygon stipple: no classic backend has one, so the
+ * pattern set changes nothing and the one read back is GL's initial one,
+ * all ones, tightly packed. */
+static void ClassicStub_GLPolygonStipple(GLcontext context, const GLubyte *mask)
+{
+    (void)context; (void)mask;
+}
+
+static void ClassicStub_GLGetPolygonStipple(GLcontext context, GLubyte *mask)
+{
+    int i;
+
+    (void)context;
+    if (mask)
+        for (i = 0; i < 128; i++)
+            mask[i] = 0xFF;
+}
+
 const MGLDispatchTable MiniGLDispatchTable = {
     MINIGL_DISPATCH_ABI_VERSION,
     (ULONG)sizeof(MGLDispatchTable),
@@ -825,4 +867,9 @@ const MGLDispatchTable MiniGLDispatchTable = {
     .GLCompressedTexSubImage2D = ClassicStub_GLCompressedTexSubImage2D,
     .GLTexImage3D = ClassicStub_GLTexImage3D,
     .GLTexSubImage3D = ClassicStub_GLTexSubImage3D,
+    .GLClipPlane = ClassicStub_GLClipPlane,
+    .GLGetClipPlane = ClassicStub_GLGetClipPlane,
+    .GLLogicOp = ClassicStub_GLLogicOp,
+    .GLPolygonStipple = ClassicStub_GLPolygonStipple,
+    .GLGetPolygonStipple = ClassicStub_GLGetPolygonStipple,
 };

@@ -1961,6 +1961,41 @@ static void W_GLTexSubImage3D(GLcontext context, GLenum target, GLint level, GLi
     Sh_Leave();
 }
 
+static void W_GLClipPlane(GLcontext context, GLenum plane, const GLdouble *equation)
+{
+    if (Sh_Enter(context))
+        MiniGLDispatchTable.GLClipPlane(context, plane, equation);
+    Sh_Leave();
+}
+
+static void W_GLGetClipPlane(GLcontext context, GLenum plane, GLdouble *equation)
+{
+    if (Sh_Enter(context))
+        MiniGLDispatchTable.GLGetClipPlane(context, plane, equation);
+    Sh_Leave();
+}
+
+static void W_GLLogicOp(GLcontext context, GLenum opcode)
+{
+    if (Sh_Enter(context))
+        MiniGLDispatchTable.GLLogicOp(context, opcode);
+    Sh_Leave();
+}
+
+static void W_GLPolygonStipple(GLcontext context, const GLubyte *mask)
+{
+    if (Sh_Enter(context))
+        MiniGLDispatchTable.GLPolygonStipple(context, mask);
+    Sh_Leave();
+}
+
+static void W_GLGetPolygonStipple(GLcontext context, GLubyte *mask)
+{
+    if (Sh_Enter(context))
+        MiniGLDispatchTable.GLGetPolygonStipple(context, mask);
+    Sh_Leave();
+}
+
 void Sh_FillWrapped(MGLDispatchTable *t)
 {
     t->GLActiveTextureARB = W_GLActiveTextureARB;
@@ -2233,4 +2268,9 @@ void Sh_FillWrapped(MGLDispatchTable *t)
     t->GLCompressedTexSubImage2D = W_GLCompressedTexSubImage2D;
     t->GLTexImage3D = W_GLTexImage3D;
     t->GLTexSubImage3D = W_GLTexSubImage3D;
+    t->GLClipPlane = W_GLClipPlane;
+    t->GLGetClipPlane = W_GLGetClipPlane;
+    t->GLLogicOp = W_GLLogicOp;
+    t->GLPolygonStipple = W_GLPolygonStipple;
+    t->GLGetPolygonStipple = W_GLGetPolygonStipple;
 }

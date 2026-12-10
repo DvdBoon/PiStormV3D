@@ -643,6 +643,37 @@ static void Stub_GLTexSubImage3D(GLcontext context, GLenum target, GLint level, 
     (void)context; (void)target; (void)level; (void)xoffset; (void)yoffset; (void)zoffset; (void)width; (void)height; (void)depth; (void)format; (void)type; (void)pixels;
     stub_call("GLTexSubImage3D");
 }
+
+static void Stub_GLClipPlane(GLcontext context, GLenum plane, const GLdouble *equation)
+{
+    (void)context; (void)plane; (void)equation;
+    stub_call("GLClipPlane");
+}
+
+static void Stub_GLGetClipPlane(GLcontext context, GLenum plane, GLdouble *equation)
+{
+    (void)context; (void)plane; (void)equation;
+    stub_call("GLGetClipPlane");
+}
+
+static void Stub_GLLogicOp(GLcontext context, GLenum opcode)
+{
+    (void)context; (void)opcode;
+    stub_call("GLLogicOp");
+}
+
+static void Stub_GLPolygonStipple(GLcontext context, const GLubyte *mask)
+{
+    (void)context; (void)mask;
+    stub_call("GLPolygonStipple");
+}
+
+static void Stub_GLGetPolygonStipple(GLcontext context, GLubyte *mask)
+{
+    (void)context; (void)mask;
+    stub_call("GLGetPolygonStipple");
+}
+
 const MGLDispatchTable MiniGLDispatchTable = {
     MINIGL_DISPATCH_ABI_VERSION,
     (ULONG)sizeof(MGLDispatchTable),
@@ -932,4 +963,9 @@ const MGLDispatchTable MiniGLDispatchTable = {
     .GLCompressedTexSubImage2D = Stub_GLCompressedTexSubImage2D,
     .GLTexImage3D = Stub_GLTexImage3D,
     .GLTexSubImage3D = Stub_GLTexSubImage3D,
+    .GLClipPlane = Stub_GLClipPlane,
+    .GLGetClipPlane = Stub_GLGetClipPlane,
+    .GLLogicOp = Stub_GLLogicOp,
+    .GLPolygonStipple = Stub_GLPolygonStipple,
+    .GLGetPolygonStipple = Stub_GLGetPolygonStipple,
 };

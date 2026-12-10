@@ -326,4 +326,9 @@ const MGLDispatchTable MiniGLDispatchTable = {
     GLCompressedTexSubImage2D,
     GLTexImage3D,
     GLTexSubImage3D,
+    GLClipPlane,
+    GLGetClipPlane,
+    GLLogicOp,
+    GLPolygonStipple,
+    GLGetPolygonStipple,
 };

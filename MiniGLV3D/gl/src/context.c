@@ -5357,6 +5357,27 @@ GLboolean MGLInitContext(GLcontext context)
 	context->ObjectPlaneT[2] = context->EyePlaneT[2] = 0.f;
 	context->ObjectPlaneT[3] = context->EyePlaneT[3] = 0.f;
 
+	/* GL's default clip planes, (0,0,0,0), all disabled. */
+	{
+		int p, k;
+
+		for (p = 0; p < MGL_MAX_CLIP_PLANES; p++)
+			for (k = 0; k < 4; k++)
+				context->ClipPlane[p][k] = 0.f;
+		context->ClipPlaneMask = 0;
+	}
+	/* GL's default logic op, GL_COPY, disabled. */
+	context->LogicOp = GL_COPY;
+	context->ColorLogicOp_State = GL_FALSE;
+	/* GL's default polygon stipple, all ones, disabled. */
+	{
+		int r;
+
+		for (r = 0; r < 32; r++)
+			context->PolygonStipple[r] = 0xFFFFFFFFUL;
+	}
+	context->PolygonStipple_State = GL_FALSE;
+
 	/* We set all clipflags by default: */
 
 	context->ClipFlags = (MGL_CLIP_NEGW | MGL_CLIP_FRONT | MGL_CLIP_BACK | MGL_CLIP_RIGHT | MGL_CLIP_LEFT | MGL_CLIP_BOTTOM | MGL_CLIP_TOP);
@@ -5969,6 +5990,49 @@ void MGLSetState(GLcontext context, const GLenum cap, const GLboolean flag)
 			break;
 		}
 
+		/* User clip planes: any one on sends every draw to the extended path
+		 * (tex_UpdateExtended), whose shaders discard by plane distance. */
+		case GL_CLIP_PLANE0: case GL_CLIP_PLANE1: case GL_CLIP_PLANE2:
+		case GL_CLIP_PLANE3: case GL_CLIP_PLANE4: case GL_CLIP_PLANE5:
+		{
+			extern void tex_UpdateExtended(GLcontext context);
+			GLubyte bit = (GLubyte)(1U << (cap - GL_CLIP_PLANE0));
+			GLubyte m   = flag ? (GLubyte)(context->ClipPlaneMask | bit)
+			                   : (GLubyte)(context->ClipPlaneMask & ~bit);
+
+			if (m != context->ClipPlaneMask)
+			{
+				context->ClipPlaneMask = m;
+				tex_UpdateExtended(context);
+			}
+			break;
+		}
+		/* The logic op: every draw with it enabled takes the extended path
+		 * (texture.c, tex_UpdateExtended), whatever the op. */
+		case GL_COLOR_LOGIC_OP:
+		{
+			extern void tex_UpdateExtended(GLcontext context);
+
+			if (context->ColorLogicOp_State != (flag ? GL_TRUE : GL_FALSE))
+			{
+				context->ColorLogicOp_State = flag ? GL_TRUE : GL_FALSE;
+				tex_UpdateExtended(context);
+			}
+			break;
+		}
+		/* The polygon stipple: the same, the fragment shader's discard. */
+		case GL_POLYGON_STIPPLE:
+		{
+			extern void tex_UpdateExtended(GLcontext context);
+
+			if (context->PolygonStipple_State != (flag ? GL_TRUE : GL_FALSE))
+			{
+				context->PolygonStipple_State = flag ? GL_TRUE : GL_FALSE;
+				tex_UpdateExtended(context);
+			}
+			break;
+		}
+
 		/* LEGAL GL 1.1 CAPABILITIES THIS DRIVER DOES NOT IMPLEMENT -- the ones
 		 * glIsEnabled answers GL_FALSE for (others.c), except GL_NORMALIZE and
 		 * GL_LINE_SMOOTH. Disabling one changes nothing: it is off, as
@@ -5978,12 +6042,10 @@ void MGLSetState(GLcontext context, const GLenum cap, const GLboolean flag)
 		 * every T&L check then counted as not offered. Enabling one stays
 		 * GL_INVALID_ENUM: it cannot be honoured. */
 		case GL_LINE_STIPPLE:
-		case GL_POLYGON_SMOOTH: case GL_POLYGON_STIPPLE:
-		case GL_COLOR_LOGIC_OP: case GL_INDEX_LOGIC_OP:
+		case GL_POLYGON_SMOOTH:
+		case GL_INDEX_LOGIC_OP:
 		case GL_TEXTURE_1D:    case GL_AUTO_NORMAL:
 		case GL_TEXTURE_GEN_Q:
-		case GL_CLIP_PLANE0: case GL_CLIP_PLANE1: case GL_CLIP_PLANE2:
-		case GL_CLIP_PLANE3: case GL_CLIP_PLANE4: case GL_CLIP_PLANE5:
 		case GL_MAP1_COLOR_4: case GL_MAP1_INDEX: case GL_MAP1_NORMAL:
 		case GL_MAP1_TEXTURE_COORD_1: case GL_MAP1_TEXTURE_COORD_2:
 		case GL_MAP1_TEXTURE_COORD_3: case GL_MAP1_TEXTURE_COORD_4:

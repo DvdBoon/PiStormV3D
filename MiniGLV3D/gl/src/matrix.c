@@ -2569,3 +2569,46 @@ void GLMatrixInit(GLcontext context)
    p_Init(context);
 }
 
+
+/*
+ * glClipPlane. The plane goes through the inverse of the modelview current at
+ * the call, p' = p * inverse(M) (GL 1.1 2.11), and is kept in eye space, as
+ * GL_EYE_PLANE is (texture.c, GLTexGenfv). A singular modelview has no
+ * inverse; the identity stands in, so the plane is stored as given, with no
+ * error (GL lists none), as Mesa does.
+ */
+void GLClipPlane(GLcontext context, GLenum plane, const GLdouble *equation)
+{
+   GLfloat inv[16], p[4];
+   ULONG n = (ULONG)(plane - GL_CLIP_PLANE0);
+   int i;
+
+   if (context->CurrentPrimitive != GL_BASE) { GLFlagError(context, 1, GL_INVALID_OPERATION); return; }
+   if (n >= MGL_MAX_CLIP_PLANES) { GLFlagError(context, 1, GL_INVALID_ENUM); return; }
+   if (equation == NULL) { GLFlagError(context, 1, GL_INVALID_VALUE); return; }
+   for (i = 0; i < 4; i++)
+      p[i] = (GLfloat)equation[i];
+   if (!m_Invert4(CurrentMV->v, inv))
+   {
+      for (i = 0; i < 4; i++)
+         context->ClipPlane[n][i] = p[i];
+      return;
+   }
+   /* Row vector times the column-major inverse: (row r, col c) is inv[c*4 + r]. */
+   for (i = 0; i < 4; i++)
+      context->ClipPlane[n][i] = p[0]*inv[i*4 + 0] + p[1]*inv[i*4 + 1]
+                               + p[2]*inv[i*4 + 2] + p[3]*inv[i*4 + 3];
+}
+
+/* glGetClipPlane: the plane in eye space, as stored. */
+void GLGetClipPlane(GLcontext context, GLenum plane, GLdouble *equation)
+{
+   ULONG n = (ULONG)(plane - GL_CLIP_PLANE0);
+   int i;
+
+   if (context->CurrentPrimitive != GL_BASE) { GLFlagError(context, 1, GL_INVALID_OPERATION); return; }
+   if (n >= MGL_MAX_CLIP_PLANES) { GLFlagError(context, 1, GL_INVALID_ENUM); return; }
+   if (equation == NULL) { GLFlagError(context, 1, GL_INVALID_VALUE); return; }
+   for (i = 0; i < 4; i++)
+      equation[i] = (GLdouble)context->ClipPlane[n][i];
+}

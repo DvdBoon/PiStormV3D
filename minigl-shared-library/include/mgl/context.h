@@ -244,6 +244,10 @@ typedef struct GLarray_t
  */
 #define MGL_MAX_LIGHTS 8
 
+/* User clip planes: GL 1.1's minimum, and what GL_MAX_CLIP_PLANES answers.
+ * Each enabled one is a varying of the generated shaders (drawext.c). */
+#define MGL_MAX_CLIP_PLANES 6
+
 /* What glGetIntegerv(GL_MAX_TEXTURE_SIZE) answers AND what glTexImage2D
  * rejects above -- ONE number, never two copies that have to agree.
  *
@@ -1362,9 +1366,10 @@ struct GLcontext_t
 
 	/*
 	 * TRUE when a draw needs the generated shaders (drawext.c): unit
-	 * 2 or 3 enabled, or GL_COMBINE on an enabled unit. Kept by the calls that
-	 * change either (texture.c, tex_UpdateExtended), so every other draw pays
-	 * one test of it.
+	 * 2 or 3 enabled, GL_COMBINE on an enabled unit, a user clip plane,
+	 * GL_COLOR_LOGIC_OP or GL_POLYGON_STIPPLE enabled. Kept by the calls that
+	 * change any of them (texture.c,
+	 * tex_UpdateExtended), so every other draw pays one test of it.
 	 */
 	GLboolean               ExtTexDraw;
 
@@ -1461,6 +1466,25 @@ struct GLcontext_t
 	 * pack pair is stored and answered, nothing packing 3D images. */
 	GLint                   UnpackImageHeight, UnpackSkipImages;
 	GLint                   PackImageHeight, PackSkipImages;
+
+	/* User clip planes (matrix.c, glClipPlane): each in eye space, through
+	 * the inverse of the modelview at the call; ClipPlaneMask holds the
+	 * enables, bit n GL_CLIP_PLANEn. A draw with any on takes the extended
+	 * path (ExtTexDraw), whose vertex shader writes the distances. */
+	GLfloat                 ClipPlane[MGL_MAX_CLIP_PLANES][4];
+	GLubyte                 ClipPlaneMask;
+
+	/* The logic op (others.c, glLogicOp), GL_COPY at first. With
+	 * GL_COLOR_LOGIC_OP enabled every draw takes the extended path, whose
+	 * fragment shader applies it and whose blend state is off (GL 1.1 4.1.7). */
+	GLenum                  LogicOp;
+	GLboolean               ColorLogicOp_State;
+	/* The polygon stipple (others.c, glPolygonStipple): row y is window row
+	 * y & 31 from the bottom, bit 31 - x its pixel x & 31; all ones at first.
+	 * With GL_POLYGON_STIPPLE enabled every draw takes the extended path, whose
+	 * fragment shader discards a polygon's fragments whose bit is 0. */
+	ULONG                   PolygonStipple[32];
+	GLboolean               PolygonStipple_State;
 };
 
 /* Stencil bitplanes in the framebuffer: none (see StencilTest_State). */

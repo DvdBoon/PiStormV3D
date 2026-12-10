@@ -146,10 +146,13 @@ GLfloat *tex_UnitEnvColor(GLcontext context, int u)
  * ExtTexDraw (context.h): a draw needs the generated shaders when unit 2 or 3
  * is enabled, or an enabled unit is in GL_COMBINE -- or (stage C, texcube.c's
  * tex_UnitNeedsExt) has a cube map enabled or generates a coordinate the
- * variant path does not. Called by everything that changes an enable, an
- * environment mode or a texgen mode, so the draw path tests one flag. A unit
- * enabled without a complete texture still counts; the draw finds it has
- * nothing to sample and draws the old way.
+ * variant path does not -- or a user clip plane (ClipPlaneMask), the logic
+ * op (ColorLogicOp_State) or the polygon stipple (PolygonStipple_State) is
+ * enabled. Called by everything that changes an enable, an environment mode
+ * or a texgen mode, so the draw path tests one flag. A unit enabled without a
+ * complete texture still counts; the draw finds it has nothing to sample and
+ * draws the old way, unless a clip plane, the logic op or (for a polygon) the
+ * stipple is on.
  */
 extern GLboolean tex_UnitNeedsExt(GLcontext context, int u);     /* texcube.c */
 
@@ -166,12 +169,26 @@ static GLboolean tex_UnitExt(GLcontext context, int u)
 
 void tex_UpdateExtended(GLcontext context)
 {
-	GLboolean ext = GL_FALSE;
+	GLboolean ext = (context->ClipPlaneMask != 0 || context->ColorLogicOp_State ||
+	                 context->PolygonStipple_State) ? GL_TRUE : GL_FALSE;
 	int u;
 
 	for (u = 0; u < MGL_TEXUNITS && !ext; u++)
 		ext = tex_UnitExt(context, u);
 	context->ExtTexDraw = ext;
+}
+
+/* ExtTexDraw without the clip planes: whether the units alone make a draw an
+ * extended one. drawext.c's skinned draw declines those, which are drawn
+ * unblended with no plane. */
+GLboolean tex_UnitsExtended(GLcontext context)
+{
+	int u;
+
+	for (u = 0; u < MGL_TEXUNITS; u++)
+		if (tex_UnitExt(context, u))
+			return GL_TRUE;
+	return GL_FALSE;
 }
 
 /* After unit u's GL_TEXTURE_2D enable changed to `on` (MGLSetState). Enabling
@@ -3958,9 +3975,11 @@ void GLTexGenfv(GLcontext context, GLenum coord, GLenum pname, const GLfloat *pa
 
 		if (!m_Invert4(CurrentMV->v, inv))
 		{
-			/* Singular modelview: the plane is undefined rather than
-			 * infinite. Keep whatever was there instead of storing NaNs. */
-			GLFlagError(context, 1, GL_INVALID_OPERATION);
+			/* Singular modelview: no inverse, so the identity stands in
+			 * and the plane is stored as given, with no error (GL lists
+			 * none), as Mesa does. */
+			for (i = 0; i < 4; i++)
+				dst[i] = params[i];
 			return;
 		}
 

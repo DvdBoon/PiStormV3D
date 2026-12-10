@@ -2861,45 +2861,7 @@ static __attribute__((noinline)) void d_ClipRectCompute(GLcontext context, UWORD
 }
 
 
-/*
- * A DIRECT DRAW from buffer objects (d_DrawArraysVBO).
- * While s_vbo is set, gl_EmitPrimitiveV3DEx reads no gathered vertex: the
- * attribute records point at the buffers' GPU copies (buffer.c,
- * vbo_GpuSlot) with the program's own strides, and the claims and pack
- * loops for positions, normals and texcoords are skipped. The address of
- * vertex 0 is already the draw's first vertex. A shape the direct path does
- * not cover sets `rejected` and returns before anything is emitted; the
- * caller then draws through the gathers.
- */
-typedef struct
-{
-	FLOAT *pos, *norm, *tex;
-	ULONG  pos_stride, norm_stride, tex_stride;
-	/* An unlit smooth draw: the direct path's records (D_SR_DIRECT), the
-	 * colour four bytes a vertex from the buffer's unswapped copy, or the
-	 * current colour at stride 0 when col is NULL. */
-	int    colour;
-	UBYTE *col;
-	ULONG  col_stride;
-	/* A lit GL_COLOR_MATERIAL draw: col (never NULL here) is the tracked
-	 * colour, the record a byte one (D_SR_VBOCOL). */
-	int    cm;
-	/* A skinned draw (D_SR_SKIN): the weights, from the buffer's swapped copy,
-	 * and the palette indices, from its unswapped one (NULL under vertex
-	 * blending alone: d_SkinUniforms' constant 0,1,2,3), with their component
-	 * counts. */
-	int    skin;
-	FLOAT *wgt;
-	ULONG  wgt_stride;
-	UBYTE *mix;
-	ULONG  mix_stride;
-	int    wsize, isize;
-	ULONG  max_index;               /* the highest vertex every record can read */
-	ULONG  nidx;                    /* indexed: the index count, else 0 */
-	ULONG  idx_base, idx_size, idx_offset;
-	UBYTE  idx_type;                /* v3d_INDEX_TYPE_* */
-	int    rejected;
-} d_vbo_draw;
+#include "drawvbo.h"
 static d_vbo_draw *s_vbo = NULL;
 
 /*
@@ -6288,6 +6250,8 @@ static GLboolean d_DrawIsLit(GLcontext context)
 /* The extended path (drawext.c). */
 extern GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primType,
                                 int chunk_size, const mglv3d_indexed_draw *ix, int seq);
+extern GLboolean mglv3d_ExtEmitSkin(GLcontext context, const d_vbo_draw *d, UBYTE primType,
+                                    int count, int chunk_size);
 
 /*
  * GL_LIGHT_MODEL_TWO_SIDE's two culled passes (see above), out of line: a lit
@@ -6370,15 +6334,16 @@ static __attribute__((noinline)) void d_EmitTwoSided(GLcontext context, int* ind
 
 
 /*
- * AN EXTENDED DRAW (context->ExtTexDraw: a texture unit above 1, or GL_COMBINE
- * on one), asked first by gl_EmitPrimitiveV3DEx. TRUE: done. FALSE: nothing
- * drawn, the variant path draws it -- units 0 and 1, GL_COMBINE as
- * GL_MODULATE -- for a clip-space draw or one mglv3d_ExtEmit declines (no
- * complete texture, no program). The path itself is drawext.c's: in this file
+ * AN EXTENDED DRAW (context->ExtTexDraw: a texture unit above 1, GL_COMBINE on
+ * one, or a clip plane), asked first by gl_EmitPrimitiveV3DEx. TRUE: done.
+ * FALSE: nothing drawn, the variant path draws it, unclipped -- units 0 and 1,
+ * GL_COMBINE as GL_MODULATE -- for a clip-space draw or one mglv3d_ExtEmit
+ * declines (nothing to sample and no plane, no program). drawext.c's: in this file
  * it would change how GCC compiles gl_EmitPrimitiveV3DExOne (see there).
  *
  * A buffer-object or display-list GPU-copy draw (s_vbo) is sent back to
- * gather, which the extended path packs from.
+ * gather, which the extended path packs from -- unless it is skinned and
+ * mglv3d_ExtEmitSkin draws it, skinned and clipped, from the buffers.
  */
 static __attribute__((noinline)) GLboolean d_ExtDraw(GLcontext context, int* indices, int count, UBYTE primType, GLboolean use_clip_space, int chunk_size, const mglv3d_indexed_draw *ix)
 {
@@ -6387,7 +6352,8 @@ static __attribute__((noinline)) GLboolean d_ExtDraw(GLcontext context, int* ind
 
 	if (s_vbo)
 	{
-		s_vbo->rejected = 1;
+		if (!(s_vbo->skin && mglv3d_ExtEmitSkin(context, s_vbo, primType, count, chunk_size)))
+			s_vbo->rejected = 1;
 		return GL_TRUE;
 	}
 	if (use_clip_space)

@@ -580,7 +580,7 @@ typedef unsigned int    GLenum;
  * GL headers passes the real number across the boundary. None collides with the
  * auto-numbered members, which end at 240, nor with any name already here.
  *
- * Every value is one that TWO real GL headers agree on across all 37, the
+ * Every value is one that TWO real GL headers agree on, all of them, the
  * amiga-gcc toolchain's and MESA's. 0x0BF1 carries both spellings because
  * the real headers do: GL 1.0's GL_LOGIC_OP and GL 1.1's GL_INDEX_LOGIC_OP.
  *
@@ -589,7 +589,6 @@ typedef unsigned int    GLenum;
 #define GL_LINE_SMOOTH                   0x0B20
 #define GL_LINE_STIPPLE                  0x0B24
 #define GL_POLYGON_SMOOTH                0x0B41
-#define GL_POLYGON_STIPPLE               0x0B42
 #define GL_COLOR_MATERIAL_FACE           0x0B55
 #define GL_COLOR_MATERIAL_PARAMETER      0x0B56
 #define GL_COLOR_MATERIAL                0x0B57
@@ -597,17 +596,10 @@ typedef unsigned int    GLenum;
 #define GL_STENCIL_TEST                  0x0B90
 #define GL_LOGIC_OP                      0x0BF1
 #define GL_INDEX_LOGIC_OP                0x0BF1
-#define GL_COLOR_LOGIC_OP                0x0BF2
 #define GL_TEXTURE_GEN_R                 0x0C62
 #define GL_TEXTURE_GEN_Q                 0x0C63
 #define GL_AUTO_NORMAL                   0x0D80
 #define GL_TEXTURE_1D                    0x0DE0
-#define GL_CLIP_PLANE0                   0x3000
-#define GL_CLIP_PLANE1                   0x3001
-#define GL_CLIP_PLANE2                   0x3002
-#define GL_CLIP_PLANE3                   0x3003
-#define GL_CLIP_PLANE4                   0x3004
-#define GL_CLIP_PLANE5                   0x3005
 /* Evaluators, absent entirely. */
 #define GL_MAP1_COLOR_4                  0x0D90
 #define GL_MAP1_INDEX                    0x0D91
@@ -627,6 +619,39 @@ typedef unsigned int    GLenum;
 #define GL_MAP2_TEXTURE_COORD_4          0x0DB6
 #define GL_MAP2_VERTEX_3                 0x0DB7
 #define GL_MAP2_VERTEX_4                 0x0DB8
+
+/* User clip planes (glClipPlane): six, enabled as capabilities. */
+#define GL_CLIP_PLANE0                   0x3000
+#define GL_CLIP_PLANE1                   0x3001
+#define GL_CLIP_PLANE2                   0x3002
+#define GL_CLIP_PLANE3                   0x3003
+#define GL_CLIP_PLANE4                   0x3004
+#define GL_CLIP_PLANE5                   0x3005
+#define GL_MAX_CLIP_PLANES               0x0D32
+
+/* Logic ops (glLogicOp): GL_COLOR_LOGIC_OP enables the one GL_LOGIC_OP_MODE
+ * answers. GL_INVERT is a stencil op too, defined with those. */
+#define GL_COLOR_LOGIC_OP                0x0BF2
+#define GL_LOGIC_OP_MODE                 0x0BF0
+#define GL_CLEAR                         0x1500
+#define GL_AND                           0x1501
+#define GL_AND_REVERSE                   0x1502
+#define GL_COPY                          0x1503
+#define GL_AND_INVERTED                  0x1504
+#define GL_NOOP                          0x1505
+#define GL_XOR                           0x1506
+#define GL_OR                            0x1507
+#define GL_NOR                           0x1508
+#define GL_EQUIV                         0x1509
+#define GL_OR_REVERSE                    0x150B
+#define GL_COPY_INVERTED                 0x150C
+#define GL_OR_INVERTED                   0x150D
+#define GL_NAND                          0x150E
+#define GL_SET                           0x150F
+
+/* Polygon stipple (glPolygonStipple): GL_POLYGON_STIPPLE enables the 32 x 32
+ * pattern, fixed to window coordinates, on polygons only. */
+#define GL_POLYGON_STIPPLE               0x0B42
 
 /* GL_ARB_texture_border_clamp (GL 1.3's GL_CLAMP_TO_BORDER), a wrap mode that
  * samples the texture's border colour outside [0,1], and GL_TEXTURE_BORDER_COLOR,
@@ -1693,6 +1718,11 @@ void        GLCompressedTexImage2D(GLcontext context, GLenum target, GLint level
 void        GLCompressedTexSubImage2D(GLcontext context, GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width, GLsizei height, GLenum format, GLsizei imageSize, const GLvoid *data);
 void        GLTexImage3D(GLcontext context, GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height, GLsizei depth, GLint border, GLenum format, GLenum type, const GLvoid *pixels);
 void        GLTexSubImage3D(GLcontext context, GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width, GLsizei height, GLsizei depth, GLenum format, GLenum type, const GLvoid *pixels);
+void        GLClipPlane(GLcontext context, GLenum plane, const GLdouble *equation);
+void        GLGetClipPlane(GLcontext context, GLenum plane, GLdouble *equation);
+void        GLLogicOp(GLcontext context, GLenum opcode);
+void        GLPolygonStipple(GLcontext context, const GLubyte *mask);
+void        GLGetPolygonStipple(GLcontext context, GLubyte *mask);
 
 #ifndef USE_MGLAPI
 
@@ -2292,6 +2322,15 @@ static __inline__ void glRasterPos4dv(const GLdouble *v) { GLRasterPos4f(mini_Cu
 #define glTexImage3DEXT(t, l, i, w, h, d, b, f, ty, p)          GLTexImage3D(mini_CurrentContext, t, l, i, w, h, d, b, f, ty, p)
 #define glTexSubImage3D(t, l, x, y, z, w, h, d, f, ty, p)       GLTexSubImage3D(mini_CurrentContext, t, l, x, y, z, w, h, d, f, ty, p)
 #define glTexSubImage3DEXT(t, l, x, y, z, w, h, d, f, ty, p)    GLTexSubImage3D(mini_CurrentContext, t, l, x, y, z, w, h, d, f, ty, p)
+
+/* User clip planes. */
+#define glClipPlane(p, e)                      GLClipPlane(mini_CurrentContext, p, e)
+#define glGetClipPlane(p, e)                   GLGetClipPlane(mini_CurrentContext, p, e)
+/* Logic ops. */
+#define glLogicOp(op)                          GLLogicOp(mini_CurrentContext, op)
+/* Polygon stipple. */
+#define glPolygonStipple(m)                    GLPolygonStipple(mini_CurrentContext, m)
+#define glGetPolygonStipple(m)                 GLGetPolygonStipple(mini_CurrentContext, m)
 
 #endif /* USE_MGLAPI not defined -- a library client gets its gl*, glu* and
         * mgl* macros from <libraries/minigl_dispatch.h> instead, the same way

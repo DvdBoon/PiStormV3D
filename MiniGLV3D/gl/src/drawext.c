@@ -7,7 +7,8 @@
  * the Hyperion MiniGL Open Source License.
  *
  * A draw comes here only when context->ExtTexDraw says it must -- unit 2 or 3
- * enabled, or an enabled unit in GL_COMBINE (texture.c, tex_UpdateExtended) --
+ * enabled, an enabled unit in GL_COMBINE, a user clip plane, the logic op or
+ * the polygon stipple enabled (texture.c, tex_UpdateExtended) --
  * so every draw the variant shaders cover keeps their path, packing and
  * uniforms, and pays the one test of that flag in gl_EmitPrimitiveV3DEx
  * (draw.c, which hands the draw to d_ExtDraw and that to mglv3d_ExtEmit).
@@ -21,10 +22,10 @@
  * here, the state packets are sent every extended draw, and draw.c's dedup
  * cache is told to forget them afterwards (mglv3d_ExtForget).
  *
- * Per draw: the units with a complete texture (none: the old path draws it,
- * untextured), each unit's environment as a combiner (v3d_gen_classic for the
- * GL 1.1 modes), the colour source, fog, alpha test and lighting make a
- * V3DGenKey; the context's cache (d_ext_cache) gives the program for it, made
+ * Per draw: the units with a complete texture (none and no clip plane: the old
+ * path draws it, untextured), each unit's environment as a combiner (v3d_gen_classic for the
+ * GL 1.1 modes), the colour source, fog, alpha test, lighting and the number of
+ * clip planes make a V3DGenKey; the context's cache (d_ext_cache) gives the program for it, made
  * at the first draw with that key (v3d_gen_program, under the shader lock) and
  * uploaded to GPU memory of its own. Then the same steps as the variant path:
  * one claim for positions and attributes, the fragment uniforms in the order
@@ -64,6 +65,8 @@
 #include "../../backend/include/v3d_texture.h"
 #include "../../backend/hw/v3d_hw.h"
 #include "../../backend/hw/v3d_debug.h"
+#include "drawvbo.h"
+#include "palette.h"
 
 /* draw.c's, as it has them (see that file for each). */
 static inline void swap_float32_into_inline(void *dst, float val)
@@ -101,6 +104,7 @@ typedef struct
 #define D_LIT_TAIL_BYTES        (35 * sizeof(float))
 #define D_LIT_N_TAIL_BYTES(n)   ((26 + 15 * (n)) * sizeof(float))
 #define D_LIT_L_TAIL_BYTES(n)   ((26 + 20 * (n)) * sizeof(float))
+#define D_LIT_CM_TAIL_BYTES     (45 * sizeof(float))
 
 /* draw.c's lock-aware index list (DrawLockedTriangles), the same layout. */
 typedef struct mglv3d_indexed_draw
@@ -247,7 +251,8 @@ static void d_ExtCullBlendState(GLcontext context, UWORD vp_sx, UWORD vp_sy, UWO
 
 	cp = (context->CurrentFrontFace == context->DrawCPFace) ? GL_TRUE : GL_FALSE;
 
-	be = (context->Blend_State == GL_TRUE) ? GL_TRUE : GL_FALSE;
+	/* GL 1.1 4.1.7: blending is skipped while the logic op is enabled. */
+	be = (context->Blend_State == GL_TRUE && !context->ColorLogicOp_State) ? GL_TRUE : GL_FALSE;
 
 	dtf = (context->DepthTestEff == GL_TRUE) ? (UBYTE)context->backend.zmode : V3D_COMPARE_FUNC_ALWAYS;
 
@@ -392,7 +397,7 @@ static void d_ExtEnsureDrawState(V3DContext* backend)
 /* The generator's structures are bytes and three ints, so v3d_hw.h's pack(1)
  * (in force here, not in every unit that includes the header) cannot change
  * them; this says so at compile time. */
-typedef char d_gen_layout_check[(sizeof(V3DGenKey) == 88 && sizeof(V3DGenProgram) == 82) ? 1 : -1];
+typedef char d_gen_layout_check[(sizeof(V3DGenKey) == 92 && sizeof(V3DGenProgram) == 82) ? 1 : -1];
 
 /* Driver-private, laid out normally (see the texture cache). */
 #pragma pack(push, 4)
@@ -438,6 +443,7 @@ extern void vb_ExtRFill(GLcontext context, int upto);
 /* Stage C: cube maps and texgen per unit (texcube.c). */
 extern V3DTexture *tex_ExtUnitTexture(GLcontext context, int u, int *cube);
 extern int         tex_ExtGenMask(GLcontext context, int u, int cube);
+extern GLboolean   tex_UnitsExtended(GLcontext context);     /* texture.c */
 extern void        tex_ExtGenBegin(GLcontext context);
 extern void        tex_ExtGenVertex(GLcontext context, int u, int mask, const MGLVertex *v, GLfloat *str);
 extern int         tex_ExtTexMatrix3(GLcontext context, GLfloat *m);
@@ -858,10 +864,11 @@ static void d_ExtLitTailLight(GLcontext context, FLOAT* t, const MGLLight* L, in
 /*
  * The vertex uniform block and, lit, the tail of the built-in lit shaders the
  * generated vertex shader is made from (one light, or the multi-light tier
- * lit_n), at vu. The same words as gl_EmitPrimitiveV3DExOne writes for those
- * shapes, without colour material.
+ * lit_n: 20 words a light for the spot and local-viewer blocks, lit_spot), at
+ * vu. The same words as gl_EmitPrimitiveV3DExOne writes for those shapes,
+ * colour material's K1 half (colmat) included.
  */
-static void d_ExtVertexUniforms(GLcontext context, v3d_my_uniforms* vu, int lit, int lit_n, int lit_local)
+static void d_ExtVertexUniforms(GLcontext context, v3d_my_uniforms* vu, int lit, int lit_n, int lit_spot, int colmat)
 {
 	int k;
 
@@ -933,7 +940,7 @@ static void d_ExtVertexUniforms(GLcontext context, v3d_my_uniforms* vu, int lit,
 		if (lit_n)
 		{
 			int slot = 0;
-			int per = lit_local ? 20 : 15;
+			int per = lit_spot ? 20 : 15;
 
 			swap_float32_into(&tail[21], context->Material.Shininess);
 			for (k = 0; k < 3; k++)
@@ -942,9 +949,9 @@ static void d_ExtVertexUniforms(GLcontext context, v3d_my_uniforms* vu, int lit,
 			swap_float32_into(&tail[25], context->Material.Diffuse[3]);
 			for (k = 0; k < MGL_MAX_LIGHTS && slot < lit_n; k++)
 				if (context->LightMask & (1U << k))
-					d_ExtLitTailLight(context, &tail[26 + per * slot++], &context->Light[k], k, lit_local);
+					d_ExtLitTailLight(context, &tail[26 + per * slot++], &context->Light[k], k, lit_spot);
 			while (slot < lit_n)
-				d_ExtLitTailLight(context, &tail[26 + per * slot++], NULL, 0, lit_local);
+				d_ExtLitTailLight(context, &tail[26 + per * slot++], NULL, 0, lit_spot);
 		}
 		else
 		{
@@ -962,7 +969,127 @@ static void d_ExtVertexUniforms(GLcontext context, v3d_my_uniforms* vu, int lit,
 			swap_float32_into(&tail[32], context->LitBase[1]);
 			swap_float32_into(&tail[33], context->LitBase[2]);
 			swap_float32_into(&tail[34], context->LitBase[3]);
+			/* Colour material's K1 half, three words a channel (base,
+			 * diffuse, specular), then alpha: draw.c's order. */
+			if (colmat)
+			{
+				for (k = 0; k < 3; k++)
+				{
+					swap_float32_into(&tail[35 + 3 * k], context->LitBaseC[k]);
+					swap_float32_into(&tail[36 + 3 * k], context->LitDiffuseC[li][k]);
+					swap_float32_into(&tail[37 + 3 * k], context->LitSpecularC[li][k]);
+				}
+				swap_float32_into(&tail[44], context->LitBaseC[3]);
+			}
 		}
+	}
+}
+
+/* Unit u's combiner in the key: GL_COMBINE as set, a GL 1.1 mode as its
+ * combine (v3d_gen_classic), the target a cube map's or 3D texture's. */
+static void d_ExtUnitKey(GLcontext context, int u, const V3DTexture* t, int cube, V3DGenUnit* k)
+{
+	/* A texture of GL_ALPHA data is stored (1,1,1,A) whatever its internal
+	 * format (V3DTexture.alpha_only): it takes ALPHA's columns, as the variant
+	 * path keeps it on GL_MODULATE. */
+	int base = t->alpha_only ? V3D_TEXBASE_ALPHA : t->no_alpha;
+	GLenum m = *tex_UnitEnv(context, u);
+
+	if (m == GL_COMBINE)
+	{
+		d_ExtCombineUnit(context, u, k);
+		k->alpha_base = (UBYTE)(base == V3D_TEXBASE_ALPHA);
+	}
+	else
+		v3d_gen_classic(k,
+		                (m == GL_REPLACE) ? V3D_GEN_CLASSIC_REPLACE :
+		                (m == GL_DECAL)   ? V3D_GEN_CLASSIC_DECAL :
+		                (m == GL_BLEND)   ? V3D_GEN_CLASSIC_BLEND :
+		                (m == GL_ADD)     ? V3D_GEN_CLASSIC_ADD : V3D_GEN_CLASSIC_MODULATE,
+		                base);
+	if (cube)
+		k->target = (cube == 2) ? V3D_GEN_TARGET_3D : V3D_GEN_TARGET_CUBE;
+}
+
+/* Default attribute values: (0,0,0,1) sixteen times, as the variant path's
+ * block (its g_default_values_buff), one block a CL generation and
+ * state_buf block. */
+static ULONG d_ExtDefaultAttrs(GLcontext context, v3d_mem* sm, v3d_static_buffer* sb)
+{
+	V3DContext* backend = &context->backend;
+	int i;
+
+	if (!(s_ext_defattr.valid && s_ext_defattr.gen == g_v3d_cl_generation && s_ext_defattr.sb_start == sb->start))
+	{
+		FLOAT* uscl = (FLOAT*)v3d_cl_claim_fast(&context->device, sm, sb, 16 * 4 * sizeof(float), &backend->frame);
+
+		for (i = 0; i < 16; i++)
+		{
+			swap_float32_into(&uscl[i * 4 + 0], 0.0f);
+			swap_float32_into(&uscl[i * 4 + 1], 0.0f);
+			swap_float32_into(&uscl[i * 4 + 2], 0.0f);
+			swap_float32_into(&uscl[i * 4 + 3], 1.0f);
+		}
+		s_ext_defattr.addr     = (ULONG)uscl;
+		s_ext_defattr.gen      = g_v3d_cl_generation;
+		s_ext_defattr.sb_start = sb->start;
+		s_ext_defattr.valid    = 1;
+	}
+	return s_ext_defattr.addr;
+}
+
+/* The fragment uniforms at fu, in the order the program reads them
+ * (V3DGenProgram.fu): TMU configs, colour, environment colours, fog, alpha
+ * reference, point size, the depth write's config word. */
+static void d_ExtFragUniforms(GLcontext context, const V3DGenProgram* prog, ULONG* fu,
+                              const ULONG* ts_addr, const ULONG* ss_addr, ULONG stip)
+{
+	V3DContext* backend = &context->backend;
+	float fogw[11];
+	int i;
+
+	if (backend->fog_enable)
+		d_ExtFogWords(context, fogw);
+	for (i = 0; i < prog->nfu; i++)
+	{
+		int w = prog->fu[i];
+		int k = w & 0x0F;
+
+		if (w < V3D_GEN_U_TMU_P1)
+		{
+			v3d_tmu_config_parameter_0* p0 = (v3d_tmu_config_parameter_0*)&fu[i];
+
+			fu[i] = 0;
+			p0->return_words_of_texture_data = 3;
+			p0->texture_state_address_rshift_4 = ts_addr[k] >> 4;
+			fu[i] = LE32(fu[i]);
+		}
+		else if (w < V3D_GEN_U_COLOUR)
+		{
+			v3d_tmu_config_parameter_1* p1 = (v3d_tmu_config_parameter_1*)&fu[i];
+
+			k = w - V3D_GEN_U_TMU_P1;
+			fu[i] = 0;
+			p1->per_pixel_mask_enable = FALSE;
+			p1->unnormalized_coordinates = FALSE;
+			p1->output_type_32_bit = FALSE;
+			p1->sampler_state_address_rshift_3 = ss_addr[k] >> 3;
+			fu[i] = LE32(fu[i]);
+		}
+		else if (w < V3D_GEN_U_ENVCOLOUR)
+			swap_float32_into((FLOAT*)&fu[i], (float)((backend->fixed_color >> (8 * k)) & 0xFF) / 255.0f);
+		else if (w < V3D_GEN_U_FOG)
+			swap_float32_into((FLOAT*)&fu[i], tex_UnitEnvColor(context, k >> 2)[k & 3]);
+		else if (w < V3D_GEN_U_ALPHAREF)
+			swap_float32_into((FLOAT*)&fu[i], fogw[(w - V3D_GEN_U_FOG) % 11]);
+		else if (w == V3D_GEN_U_ALPHAREF)
+			swap_float32_into((FLOAT*)&fu[i], backend->alpha_ref);
+		else if (w == V3D_GEN_U_POINTSIZE)
+			swap_float32_into((FLOAT*)&fu[i], context->CurrentPointSize);
+		else if (w == V3D_GEN_U_STIPPLE)
+			fu[i] = LE32(stip);
+		else
+			fu[i] = LE32(0xffffff84u);
 	}
 }
 
@@ -975,6 +1102,51 @@ static void d_ExtVertexUniforms(GLcontext context, v3d_my_uniforms* vu, int lit,
  * self-contained (its coordinate shader too), so the built-in shaders need
  * not exist yet.
  */
+/* GL_POLYGON_STIPPLE applies to polygons only (GL 1.1 3.5.2); a non-fill
+ * polygon mode reaches here as lines or points (draw.c, WIREFRAME_WANTED). */
+#define D_STIPPLED(c, prim) ((c)->PolygonStipple_State && (prim) >= V3D_PRIM_TRIANGLES && \
+                             (prim) <= V3D_PRIM_TRIANGLEFAN)
+
+/* The 32 stipple rows the fragment shader loads, by hardware row y & 31,
+ * little-endian, and their address: the screen is stored top-down, so its row
+ * y is GL's window row DrawHeight - 1 - y (MESA's invert_stipple,
+ * st_atom_stipple.c); an FBO is stored bottom-up (DrawYScale < 0, fbo.c). */
+static ULONG d_ExtStipple(GLcontext context, v3d_mem* sm, v3d_static_buffer* sb)
+{
+	UBYTE* raw = (UBYTE*)v3d_cl_claim_fast(&context->device, sm, sb, 32 * 4 + 4, &context->backend.frame);
+	ULONG* rows;
+	int y;
+
+	if (raw == NULL)
+		return 0;
+	rows = (ULONG*)(((ULONG)raw + 3) & ~3UL);
+	for (y = 0; y < 32; y++)
+		rows[y] = LE32(context->PolygonStipple[(context->DrawYScale > 0.0f)
+		                                       ? ((context->DrawHeight - 1 - y) & 31) : y]);
+	return (ULONG)rows;
+}
+
+/* The enabled clip planes in object space, in plane order, for the vertex
+ * shader: p_obj = p_eye * M with M this draw's modelview (GL keeps the plane in
+ * eye space, matrix.c), so p_obj . v == p_eye . (M v). Once a draw, not a vertex. */
+static void d_ExtClipPlanes(GLcontext context, FLOAT* w)
+{
+	const GLfloat* m = CurrentMV->v;
+	int p, j;
+
+	for (p = 0; p < MGL_MAX_CLIP_PLANES; p++)
+	{
+		const GLfloat* e = context->ClipPlane[p];
+
+		if (!(context->ClipPlaneMask & (1U << p)))
+			continue;
+		/* Row vector times the column-major M: (row r, col j) is m[j*4 + r]. */
+		for (j = 0; j < 4; j++)
+			swap_float32_into(w++, e[0] * m[j*4 + 0] + e[1] * m[j*4 + 1]
+			                     + e[2] * m[j*4 + 2] + e[3] * m[j*4 + 3]);
+	}
+}
+
 GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primType,
                          int chunk_size, const mglv3d_indexed_draw *ix, int seq)
 {
@@ -994,11 +1166,11 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 	UWORD* idxbuf = NULL;
 	ULONG idxbytes = 0;
 	ULONG default_attr_values_address, unif_frag_address, unif_vex_address, unif_coord_address;
-	ULONG staterecordAddress, nrec, nwords;
+	ULONG staterecordAddress, nrec, nwords, stip = 0;
 	int unif_frag_pre_capacity;
-	int u, i, nunits, lit, lit_n, lit_local, smooth, colour, real_w, pw, aw, texmat_on;
-	int imm23, immr, tcw, anycube, anygen;
-	float fogw[11];
+	int u, i, nunits, lit, lit_n, lit_local, lit_spot, colmat, smooth, colour, real_w, pw, aw, texmat_on;
+	int alpha, point, sepspec, ow;
+	int imm23, immr, tcw, anycube, anygen, nclip;
 	float tm[6];
 	float tm3[12];
 
@@ -1025,7 +1197,14 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 		gen[u] = tex_ExtGenMask(context, u, cube[u]);
 		anygen |= gen[u];
 	}
-	if (nunits == 0)
+	/* The enabled clip planes: a distance varying each. With one, the logic
+	 * op or a stippled polygon, a draw with no unit sampling comes here too
+	 * -- the variant path can do none of them. */
+	nclip = 0;
+	for (i = 0; i < MGL_MAX_CLIP_PLANES; i++)
+		if (context->ClipPlaneMask & (1U << i))
+			nclip++;
+	if (nunits == 0 && nclip == 0 && !context->ColorLogicOp_State && !D_STIPPLED(context, primType))
 		return GL_FALSE;
 
 	/* Fog, synced from GL state as the variant path does (fog_Set's stores). */
@@ -1037,13 +1216,35 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 	}
 
 	lit    = context->Lighting_State ? 1 : 0;
-	/* draw.c's d_LitTier, written out here: under a local viewer, any light
-	 * on takes the local-viewer blocks (lit_local), which work out spot lights
-	 * too; else 0, the one-light shader, for at most one light without
-	 * distance attenuation, or a spot light; else the multi-light tier. */
+	smooth = (context->ShadeModel == GL_SMOOTH);
+	colour = (lit || smooth);
+	vb     = context->VertexBuffer;
+	/* A real w, lit or not (draw.c's d_HasRealW): w or q other than 1.0. */
+	real_w = 0;
+	if (g_mglv3d_vb_gather == 0)
+		real_w = context->VBRealW ? 1 : 0;
+	else if (g_mglv3d_vb_gather == 2)
+	{
+		for (i = 0; i < count && !real_w; i++)
+		{
+			const MGLVertex* v = &vb[seq ? i : indices[i]];
+
+			if (v->v.w != 1.0f || v->q != 1.0f)
+				real_w = 1;
+		}
+	}
+
+	/* draw.c's lit choice (gl_EmitPrimitiveV3DExOne, d_LitTier), written out
+	 * here: colour material keeps the one-light shader; else a local viewer,
+	 * more than one light, a spot light or distance attenuation (with a real
+	 * w, any point light) takes the multi-light tier -- its local-viewer
+	 * blocks, or the spot twins' for a spot light or a real w, else the plain
+	 * ones. */
+	colmat = (lit && context->ColorMaterial_State) ? 1 : 0;
 	lit_n  = 0;
 	lit_local = 0;
-	if (lit)
+	lit_spot = 0;
+	if (lit && !colmat)
 	{
 		const MGLLight* one = NULL;
 		int nl = 0, spot = 0, k;
@@ -1059,66 +1260,36 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 		if (nl > 0 && context->LightModelLocalViewer)
 		{
 			lit_local = 1;
+			lit_spot = 1;
 			lit_n = (nl <= 2) ? 2 : ((nl <= 4) ? 4 : 8);
 		}
-		else if (!spot && nl > 0 &&
-		         !(nl == 1 && (one->Position[3] == 0.0f ||
-		                       (one->ConstantAttenuation == 1.0f && one->LinearAttenuation == 0.0f &&
+		else if (nl > 0 && !(nl == 1 && !spot &&
+		                      (one->Position[3] == 0.0f ||
+		                       (!real_w && one->ConstantAttenuation == 1.0f && one->LinearAttenuation == 0.0f &&
 		                        one->QuadraticAttenuation == 0.0f))))
-			lit_n = (nl <= 2) ? 2 : ((nl <= 4) ? 4 : 8);
-	}
-	smooth = (context->ShadeModel == GL_SMOOTH);
-	colour = (lit || smooth);
-	vb     = context->VertexBuffer;
-	real_w = 0;
-	if (!lit)
-	{
-		if (g_mglv3d_vb_gather == 0)
-			real_w = context->VBRealW ? 1 : 0;
-		else if (g_mglv3d_vb_gather == 2)
 		{
-			/* draw.c's d_HasRealW: w or q other than 1.0. */
-			for (i = 0; i < count && !real_w; i++)
-			{
-				const MGLVertex* v = &vb[seq ? i : indices[i]];
-
-				if (v->v.w != 1.0f || v->q != 1.0f)
-					real_w = 1;
-			}
+			lit_spot = (spot || real_w) ? 1 : 0;
+			lit_n = (nl <= 2) ? 2 : ((nl <= 4) ? 4 : 8);
 		}
 	}
+
+	/* The variant path's two fragment twins (draw.c): a smooth point's disc,
+	 * not with fog, the alpha test or a second unit; the secondary colour
+	 * (GL_SEPARATE_SPECULAR_COLOR) on the one-light shader with unit 0 alone
+	 * in GL_MODULATE, and none of colour material, a real w, fog, the alpha
+	 * test or a smooth point. */
+	alpha = (backend->alpha_test_enable && backend->alpha_func != V3D_ALPHAFUNC_ALWAYS) ? 1 : 0;
+	point = (primType == V3D_PRIM_POINTS && context->PointSmooth_State == GL_TRUE &&
+	         !backend->fog_enable && !alpha && nunits <= 1) ? 1 : 0;
+	sepspec = (lit && !colmat && lit_n == 0 && nunits == 1 && tex[0] != NULL && !cube[0] &&
+	           context->LightModelSeparateSpecular && *tex_UnitEnv(context, 0) == GL_MODULATE &&
+	           !real_w && !backend->fog_enable && !alpha && !point) ? 1 : 0;
 
 	/* The key: every byte set, the unused ones zero. */
 	memset(&key, 0, sizeof(key));
 	for (u = 0; u < V3D_GEN_UNITS; u++)
-	{
-		int base;
-
-		if (tex[u] == NULL)
-			continue;
-		/* A texture of GL_ALPHA data is stored (1,1,1,A) whatever its
-		 * internal format (V3DTexture.alpha_only): it takes ALPHA's columns,
-		 * as the variant path keeps it on GL_MODULATE. */
-		base = tex[u]->alpha_only ? V3D_TEXBASE_ALPHA : tex[u]->no_alpha;
-		if (*tex_UnitEnv(context, u) == GL_COMBINE)
-		{
-			d_ExtCombineUnit(context, u, &key.unit[u]);
-			key.unit[u].alpha_base = (UBYTE)(base == V3D_TEXBASE_ALPHA);
-		}
-		else
-		{
-			GLenum m = *tex_UnitEnv(context, u);
-
-			v3d_gen_classic(&key.unit[u],
-			                (m == GL_REPLACE) ? V3D_GEN_CLASSIC_REPLACE :
-			                (m == GL_DECAL)   ? V3D_GEN_CLASSIC_DECAL :
-			                (m == GL_BLEND)   ? V3D_GEN_CLASSIC_BLEND :
-			                (m == GL_ADD)     ? V3D_GEN_CLASSIC_ADD : V3D_GEN_CLASSIC_MODULATE,
-			                base);
-		}
-		if (cube[u])
-			key.unit[u].target = (cube[u] == 2) ? V3D_GEN_TARGET_3D : V3D_GEN_TARGET_CUBE;
-	}
+		if (tex[u] != NULL)
+			d_ExtUnitKey(context, u, tex[u], cube[u], &key.unit[u]);
 	key.colour     = (UBYTE)(colour ? V3D_GEN_COLOUR_VARYING : V3D_GEN_COLOUR_UNIFORM);
 	key.fog        = (UBYTE)(backend->fog_enable ? 1 : 0);
 	key.alpha_func = (UBYTE)((backend->alpha_test_enable && backend->alpha_func != V3D_ALPHAFUNC_ALWAYS)
@@ -1126,6 +1297,11 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 	key.lit        = (UBYTE)(lit ? (lit_n ? lit_n : 1) : 0);
 	key.real_w     = (UBYTE)real_w;
 	key.local      = (UBYTE)lit_local;
+	key.clip       = (UBYTE)nclip;
+	key.flags      = (UBYTE)((colmat ? V3D_GEN_F_COLMAT : 0) | ((lit_spot && !lit_local) ? V3D_GEN_F_SPOT : 0) |
+	                         (sepspec ? V3D_GEN_F_SEPSPEC : 0) | (point ? V3D_GEN_F_POINT : 0) |
+	                         (D_STIPPLED(context, primType) ? V3D_GEN_F_STIPPLE : 0));
+	key.logicop    = (UBYTE)(context->ColorLogicOp_State ? context->LogicOp - GL_CLEAR + 1 : 0);
 
 	e = d_ExtProgram(context, &key);
 	if (e == NULL)
@@ -1145,34 +1321,14 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 		if (tex[u] != NULL)
 			v3d_texture_emit_state(&context->device, backend, tex[u], &ts_addr[u], &ss_addr[u]);
 
-	/* Default attribute values: (0,0,0,1) sixteen times, as the variant
-	 * path's block (its g_default_values_buff), one block a CL generation
-	 * and state_buf block. */
-	if (s_ext_defattr.valid && s_ext_defattr.gen == g_v3d_cl_generation && s_ext_defattr.sb_start == sb->start)
-		default_attr_values_address = s_ext_defattr.addr;
-	else
-	{
-		FLOAT* uscl = (FLOAT*)v3d_cl_claim_fast(&context->device, sm, sb, 16 * 4 * sizeof(float), &backend->frame);
-
-		for (i = 0; i < 16; i++)
-		{
-			swap_float32_into(&uscl[i * 4 + 0], 0.0f);
-			swap_float32_into(&uscl[i * 4 + 1], 0.0f);
-			swap_float32_into(&uscl[i * 4 + 2], 0.0f);
-			swap_float32_into(&uscl[i * 4 + 3], 1.0f);
-		}
-		default_attr_values_address = (ULONG)uscl;
-		s_ext_defattr.addr     = default_attr_values_address;
-		s_ext_defattr.gen      = g_v3d_cl_generation;
-		s_ext_defattr.sb_start = sb->start;
-		s_ext_defattr.valid    = 1;
-	}
+	default_attr_values_address = d_ExtDefaultAttrs(context, sm, sb);
 
 	/* ONE claim: positions (x,y,z, and w for a real w), then per vertex the
-	 * enabled units' s,t and the colour (r,g,b,a) or, lit, the normal. A
-	 * second claim that grew state_buf would strand the first. */
+	 * enabled units' s,t and the colour (r,g,b,a) or, lit, the normal (and
+	 * colour material's colour). A second claim that grew state_buf would
+	 * strand the first. */
 	pw = real_w ? 4 : 3;
-	aw = tcw + (lit ? 3 : (colour ? 4 : 0));
+	aw = tcw + (lit ? 3 + (colmat ? 4 : 0) : (colour ? 4 : 0));
 	posbuf = (FLOAT*)v3d_cl_claim_fast(&context->device, sm, sb,
 	                                    (ULONG)count * (ULONG)(pw + aw) * sizeof(float), &backend->frame);
 	if (posbuf == NULL)
@@ -1335,7 +1491,16 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 			a += 2;
 		}
 		if (lit)
+		{
 			d_ExtPackNormal(context, v, a);
+			if (colmat)
+			{
+				swap_float32_into(&a[3], v->color.r);
+				swap_float32_into(&a[4], v->color.g);
+				swap_float32_into(&a[5], v->color.b);
+				swap_float32_into(&a[6], v->color.a);
+			}
+		}
 		else if (colour)
 		{
 			swap_float32_into(&a[0], v->color.r);
@@ -1389,67 +1554,46 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 			idxbuf[nidx] = 0;
 	}
 
+	/* The stipple rows, ahead of the window below: a growth inside it drops
+	 * the frame. */
+	if (key.flags & V3D_GEN_F_STIPPLE)
+	{
+		stip = d_ExtStipple(context, sm, sb);
+		if (stip == 0)
+			return GL_TRUE;
+	}
+
 	/* The fragment uniforms, ONE claim, in the order the program reads them. */
 	unif_frag_pre_capacity = sb->capacity;
 	fu = (ULONG*)v3d_cl_claim_fast(&context->device, sm, sb, (ULONG)(prog->nfu ? prog->nfu : 1) * 4, &backend->frame);
 	unif_frag_address = (ULONG)fu;
-	if (backend->fog_enable)
-		d_ExtFogWords(context, fogw);
-	for (i = 0; i < prog->nfu; i++)
+	d_ExtFragUniforms(context, prog, fu, ts_addr, ss_addr, stip);
+
+	/* The vertex uniforms: the clip planes first, four words each (the
+	 * vertex shader reads them ahead of its core's), then the core's block.
+	 * The coordinate uniforms are a copy of that block alone. */
 	{
-		int w = prog->fu[i];
-		int k = w & 0x0F;
+		FLOAT* vbase = (FLOAT*)v3d_cl_claim_fast(&context->device, sm, sb,
+		                                          (ULONG)nclip * 4 * sizeof(float) + sizeof(v3d_my_uniforms)
+		                                            + (lit ? (lit_n ? (lit_spot ? D_LIT_L_TAIL_BYTES(lit_n) : D_LIT_N_TAIL_BYTES(lit_n))
+		                                                            : (colmat ? D_LIT_CM_TAIL_BYTES : D_LIT_TAIL_BYTES)) : 0),
+		                                          &backend->frame);
 
-		if (w < V3D_GEN_U_TMU_P1)
-		{
-			v3d_tmu_config_parameter_0* p0 = (v3d_tmu_config_parameter_0*)&fu[i];
-
-			fu[i] = 0;
-			p0->return_words_of_texture_data = 3;
-			p0->texture_state_address_rshift_4 = ts_addr[k] >> 4;
-			fu[i] = LE32(fu[i]);
-		}
-		else if (w < V3D_GEN_U_COLOUR)
-		{
-			v3d_tmu_config_parameter_1* p1 = (v3d_tmu_config_parameter_1*)&fu[i];
-
-			k = w - V3D_GEN_U_TMU_P1;
-			fu[i] = 0;
-			p1->per_pixel_mask_enable = FALSE;
-			p1->unnormalized_coordinates = FALSE;
-			p1->output_type_32_bit = FALSE;
-			p1->sampler_state_address_rshift_3 = ss_addr[k] >> 3;
-			fu[i] = LE32(fu[i]);
-		}
-		else if (w < V3D_GEN_U_ENVCOLOUR)
-			swap_float32_into((FLOAT*)&fu[i], (float)((backend->fixed_color >> (8 * k)) & 0xFF) / 255.0f);
-		else if (w < V3D_GEN_U_FOG)
-			swap_float32_into((FLOAT*)&fu[i], tex_UnitEnvColor(context, k >> 2)[k & 3]);
-		else if (w < V3D_GEN_U_ALPHAREF)
-			swap_float32_into((FLOAT*)&fu[i], fogw[(w - V3D_GEN_U_FOG) % 11]);
-		else if (w == V3D_GEN_U_ALPHAREF)
-			swap_float32_into((FLOAT*)&fu[i], backend->alpha_ref);
-		else
-			fu[i] = LE32(0xffffff84u);
+		unif_vex_address = (ULONG)vbase;
+		if (nclip)
+			d_ExtClipPlanes(context, vbase);
+		vu = (v3d_my_uniforms*)(vbase + nclip * 4);
 	}
-
-	/* The vertex and coordinate uniforms (the coordinate shader reads the
-	 * first 18 words of the same block). */
-	vu = (v3d_my_uniforms*)v3d_cl_claim_fast(&context->device, sm, sb,
-	                                          sizeof(v3d_my_uniforms)
-	                                            + (lit ? (lit_n ? (lit_local ? D_LIT_L_TAIL_BYTES(lit_n) : D_LIT_N_TAIL_BYTES(lit_n))
-	                                                            : D_LIT_TAIL_BYTES) : 0),
-	                                          &backend->frame);
-	unif_vex_address = (ULONG)vu;
-	d_ExtVertexUniforms(context, vu, lit, lit_n, lit_local);
+	d_ExtVertexUniforms(context, vu, lit, lit_n, lit_spot, colmat);
 	cu = (v3d_my_uniforms*)v3d_cl_claim_fast(&context->device, sm, sb, sizeof(v3d_my_uniforms), &backend->frame);
 	unif_coord_address = (ULONG)cu;
 	*cu = *vu;
 
 	/* The shader record and its attribute records: position, the texture
 	 * coordinates four to a record (up to twelve words, four cube maps), the
-	 * colour or normal. */
-	nrec = 1 + (ULONG)((tcw + 3) / 4) + (ULONG)((lit || colour) ? 1 : 0);
+	 * colour or normal, and colour material's colour. */
+	nrec = 1 + (ULONG)((tcw + 3) / 4) + (ULONG)((lit || colour) ? 1 : 0) + (ULONG)colmat;
+	ow = (prog->out_words > prog->in_words) ? prog->out_words : prog->in_words;
 	nwords = (sizeof(v3d_gl_shader_state_record) + nrec * sizeof(v3d_gl_shader_state_attribute_record)) / 4;
 	sb->used = (sb->used + 31) & ~31;   /* the record 32-aligned (draw.c, d_AlignBuffer) */
 	{
@@ -1465,7 +1609,9 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 		memset(shader, 0, nwords * 4);
 		shader->enable_clipping = TRUE;
 		shader->fragment_shader_uses_real_pixel_centre_w_in_addition_to_centroid_w2 = TRUE;
-		shader->disable_implicit_point_line_varyings = TRUE;
+		/* A smooth point's coordinate: the two implicit varyings, read first
+		 * and not counted (draw.c, d_BuildShaderRecord). */
+		shader->disable_implicit_point_line_varyings = point ? FALSE : TRUE;
 		shader->number_of_varyings_in_fragment_shader = prog->nvary;
 		shader->do_scoreboard_wait_on_first_thread_switch = 0;
 		/* The alpha test's discard and passthrough depth write: the pair the
@@ -1476,8 +1622,10 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 		shader->coordinate_shader_input_vpm_segment_size = 1;
 		/* The output: the two sectors every shape uses, which hold the
 		 * sixteen words at most (4 + two a unit + four) a 2D draw writes;
-		 * the input by the formula, align(words, 8) / 8. */
-		shader->vertex_shader_output_vpm_segment_size = (prog->out_words > 16) ? (prog->out_words + 7) / 8 : 2;
+		 * the input by the formula, align(words, 8) / 8. The blocks are
+		 * shared, so the output is never smaller than the input (MESA's
+		 * MAX2). */
+		shader->vertex_shader_output_vpm_segment_size = (ow > 16) ? (ow + 7) / 8 : 2;
 		shader->vertex_shader_input_vpm_segment_size = (prog->in_words + 7) / 8;
 		shader->address_of_default_attribute_values = LE32(default_attr_values_address);
 		shader->fragment_shader_code_address_rshift_3 = code >> 3;
@@ -1514,7 +1662,10 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 		if (lit)
 			glShaderStateAttributeRecord(backend, attr + tcw, FALSE, FALSE, FALSE, v3d_VEC_3,
 			                              v3d_ATTRIBUTE_FLOAT, 3, 0, 0, stride, 0xFFFFFF);
-		else if (colour)
+		if (colmat)
+			glShaderStateAttributeRecord(backend, attr + tcw + 3, FALSE, FALSE, FALSE, v3d_VEC_4,
+			                              v3d_ATTRIBUTE_FLOAT, 4, 0, 0, stride, 0xFFFFFF);
+		else if (colour && !lit)
 			glShaderStateAttributeRecord(backend, attr + tcw, FALSE, FALSE, FALSE, v3d_VEC_4,
 			                              v3d_ATTRIBUTE_FLOAT, 4, 0, 0, stride, 0xFFFFFF);
 	}
@@ -1543,7 +1694,7 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 	/* The colour varyings flat while draw.c's d_FlatHw draws (its smooth
 	 * colour, the provoking vertex's), else none. */
 	d_ExtFlatShade(backend, (g_mglv3d_flat_hw && smooth && prog->colour_vary != 0xFF)
-	                        ? (0xFUL << prog->colour_vary) : 0UL);
+	                        ? ((sepspec ? 0x7FUL : 0xFUL) << prog->colour_vary) : 0UL);
 
 	/* MESA re-sends TRANSFORM_FEEDBACK_SPECS when the primitive changes;
 	 * every extended draw sends it. */
@@ -1559,7 +1710,7 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 	 * three-word coordinates): the VCM cache at two batches for this draw,
 	 * MESA's lower bound, so the larger segments fit wherever four did not;
 	 * the pass's four (gl_EnsureDrawState) again after it. */
-	if (prog->out_words > 16)
+	if (ow > 16)
 		VCMCacheSize(backend, 2, 2);
 
 	glShaderState(backend, staterecordAddress, nrec);
@@ -1575,7 +1726,7 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 			VertexArrayPrims(backend, primType, (ULONG)chunk_size, (ULONG)i);
 	}
 
-	if (prog->out_words > 16)
+	if (ow > 16)
 		VCMCacheSize(backend, 4, 4);
 
 	/* draw.c's dedup cache does not know what this draw sent: its next draw
@@ -1584,3 +1735,295 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 	return GL_TRUE;
 }
 
+/*
+ * A skinned draw's vertex uniforms and its palette, as draw.c's d_SkinUniforms
+ * writes them for the skinned shaders (47 words: scale_p, scale_p_y, the
+ * palette's address, the index mask and fill, c, a and b, twelve TMU configs,
+ * the projection, z_scale, z_offset), then the enabled clip planes in eye
+ * space, four words each, which the generated skinned shader reads last.
+ * *mix: the constant indices 0,1,2,3 when the draw has no index array. ONE
+ * claim for the words, so the planes follow the block. Returns its address.
+ */
+static ULONG d_ExtSkinUniforms(GLcontext context, const d_vbo_draw* d, v3d_mem* sm, v3d_static_buffer* sb,
+                               int nclip, ULONG* mix)
+{
+	V3DContext* backend = &context->backend;
+	const Matrix *P = CurrentP;
+	GLfloat a[4], b[4], c[4];
+	UBYTE *raw;
+	ULONG *pal, *u, fill;
+	int i, r, k, n = context->ActiveVertexUnits, ws = d->wsize;
+	int count = context->MatrixPalette_State ? MGL_MAX_PALETTE_MATRICES : MGL_MAX_VERTEX_UNITS;
+
+	raw = (UBYTE *)v3d_cl_claim_fast(&context->device, sm, sb,
+	                                 MGL_MAX_PALETTE_MATRICES * 48 + 16, &backend->frame);
+	pal = (ULONG *)(((ULONG)raw + 15) & ~15UL);
+	for (i = 0; i < count; i++)
+	{
+		const Matrix *M = p_UnitMatrix(context, i, i);
+
+		for (r = 0; r < 3; r++)
+			for (k = 0; k < 4; k++)
+				swap_float32_into(&pal[i * 12 + r * 4 + k], M->v[k * 4 + r]);
+	}
+
+	for (k = 0; k < 4; k++)
+	{
+		a[k] = (k < n && k < ws) ? 1.0f : 0.0f;
+		b[k] = 0.0f;
+		c[k] = 0.0f;
+	}
+	if (context->WeightSumUnity_State && ws < MGL_MAX_VERTEX_UNITS)
+	{
+		for (k = 0; k < ws; k++)
+			c[k] = 1.0f;
+		if (ws < n)
+			b[ws] = 1.0f;
+	}
+
+	u = (ULONG *)v3d_cl_claim_fast(&context->device, sm, sb, (47 + 4 * nclip) * sizeof(ULONG), &backend->frame);
+	swap_float32_into(&u[0], context->sx * 2.0f);
+	swap_float32_into(&u[1], context->sy * context->DrawYScale);
+	u[2] = LE32((ULONG)pal);
+	u[3] = LE32(d->isize >= 4 ? 0xFFFFFFFFUL : (1UL << (8 * d->isize)) - 1);
+	for (fill = 0, k = d->isize; k < 4; k++)
+		fill |= (ULONG)context->CurrentMatrixIndex[k] << (8 * k);
+	u[4] = LE32(fill);
+	for (k = 0; k < 4; k++)
+	{
+		swap_float32_into(&u[5 + k], c[k]);
+		swap_float32_into(&u[9 + k], a[k]);
+		swap_float32_into(&u[13 + k], b[k]);
+	}
+	for (i = 0; i < 12; i++)
+		u[17 + i] = LE32(0xFFFFFFFCUL);
+	for (r = 0; r < 4; r++)
+		for (k = 0; k < 4; k++)
+			swap_float32_into(&u[29 + r * 4 + k], P->v[k * 4 + r]);
+	swap_float32_into(&u[45], context->sz);
+	swap_float32_into(&u[46], context->az);
+	for (i = 0, k = 47; i < MGL_MAX_CLIP_PLANES; i++)
+		if (context->ClipPlaneMask & (1U << i))
+			for (r = 0; r < 4; r++)
+				swap_float32_into(&u[k++], context->ClipPlane[i][r]);
+
+	*mix = 0;
+	if (!d->mix)
+	{
+		UBYTE *m = (UBYTE *)v3d_cl_claim_fast(&context->device, sm, sb, 4, &backend->frame);
+
+		m[0] = 0; m[1] = 1; m[2] = 2; m[3] = 3;
+		*mix = (ULONG)m;
+	}
+	return (ULONG)u;
+}
+
+/*
+ * A SKINNED buffer-object draw with a clip plane, the logic op or a stippled polygon (draw.c's d_ExtDraw, for a
+ * D_SR_SKIN draw): what gl_EmitPrimitiveV3DExOne draws skinned -- unlit,
+ * smooth, unit 0 at most, the buffers' records (d_DirectArrays) -- with the
+ * generated program for it, whose vertex shader is the skinned one with the
+ * distances added. FALSE: a shape this does not cover, nothing claimed, and
+ * the caller gathers it, unblended, as before -- a texture on another unit,
+ * a texture matrix, a smooth point, no plane, or units that make the draw an
+ * extended one by themselves (tex_UnitsExtended), unblended with no plane.
+ */
+GLboolean mglv3d_ExtEmitSkin(GLcontext context, const d_vbo_draw* d, UBYTE primType, int count, int chunk_size)
+{
+	V3DContext* backend = &context->backend;
+	V3DTexture* t0;
+	V3DGenKey key;
+	d_ext_prog* e;
+	const V3DGenProgram* prog;
+	v3d_static_buffer* sb;
+	v3d_mem* sm;
+	ULONG ts_addr[V3D_GEN_UNITS], ss_addr[V3D_GEN_UNITS];
+	ULONG *fu, mix, colk = 0, stip = 0;
+	ULONG default_attr_values_address, unif_frag_address, unif_vex_address, staterecordAddress, nrec, nwords;
+	int unif_frag_pre_capacity;
+	int u, i, cube0 = 0, nclip = 0, ow, wn;
+	float tm[6];
+
+	if (backend->frame_corrupted)
+		return GL_TRUE;
+	for (i = 0; i < MGL_MAX_CLIP_PLANES; i++)
+		if (context->ClipPlaneMask & (1U << i))
+			nclip++;
+	if ((nclip == 0 && !context->ColorLogicOp_State && !D_STIPPLED(context, primType)) ||
+	    context->Lighting_State || !d->colour ||
+	    context->ShadeModel != GL_SMOOTH ||
+	    (primType == V3D_PRIM_POINTS && context->PointSmooth_State == GL_TRUE) ||
+	    tex_UnitsExtended(context))
+		return GL_FALSE;
+	for (u = 1; u < V3D_GEN_UNITS; u++)
+	{
+		int c;
+
+		if (tex_ExtUnitTexture(context, u, &c) != NULL)
+			return GL_FALSE;
+	}
+	t0 = tex_ExtUnitTexture(context, 0, &cube0);
+	if (t0 != NULL && (cube0 || !d->tex || d_ExtTexMatrix(tm, context)))
+		return GL_FALSE;
+
+	backend->fog_enable = context->Fog_State;
+	if (backend->fog_enable)
+	{
+		backend->fog_start = (float)context->FogStart;
+		backend->fog_end = (float)context->FogEnd;
+	}
+	memset(&key, 0, sizeof(key));
+	if (t0 != NULL)
+		d_ExtUnitKey(context, 0, t0, 0, &key.unit[0]);
+	key.colour     = V3D_GEN_COLOUR_VARYING;
+	key.fog        = (UBYTE)(backend->fog_enable ? 1 : 0);
+	key.alpha_func = (UBYTE)((backend->alpha_test_enable && backend->alpha_func != V3D_ALPHAFUNC_ALWAYS)
+	                         ? backend->alpha_func + 1 : 0);
+	key.clip       = (UBYTE)nclip;
+	key.flags      = (UBYTE)(V3D_GEN_F_SKIN | (D_STIPPLED(context, primType) ? V3D_GEN_F_STIPPLE : 0));
+	key.logicop    = (UBYTE)(context->ColorLogicOp_State ? context->LogicOp - GL_CLEAR + 1 : 0);
+	e = d_ExtProgram(context, &key);
+	if (e == NULL)
+		return GL_FALSE;
+	prog = &e->prog;
+
+	sb = &backend->state_buf[backend->build_slot];
+	sm = &backend->state_mem[backend->build_slot];
+	backend->current_buf = sb;
+	if (t0 != NULL)
+		v3d_texture_emit_state(&context->device, backend, t0, &ts_addr[0], &ss_addr[0]);
+	default_attr_values_address = d_ExtDefaultAttrs(context, sm, sb);
+	/* The current colour, four bytes read at stride 0, for a draw with no
+	 * colour array (fixed_color lies in memory as R,G,B,A). */
+	if (d->col == NULL)
+	{
+		ULONG* k = (ULONG*)v3d_cl_claim_fast(&context->device, sm, sb, sizeof(ULONG), &backend->frame);
+
+		if (k == NULL)
+			return GL_TRUE;
+		*k = LE32(backend->fixed_color);
+		colk = (ULONG)k;
+	}
+	/* The palette and vertex uniforms before the fragment-uniform window
+	 * below: their 3 KB can grow state_buf, and a growth inside it drops the
+	 * frame (draw.c's order). */
+	unif_vex_address = d_ExtSkinUniforms(context, d, sm, sb, nclip, &mix);
+	if (D_STIPPLED(context, primType))
+	{
+		stip = d_ExtStipple(context, sm, sb);
+		if (stip == 0)
+			return GL_TRUE;
+	}
+
+	unif_frag_pre_capacity = sb->capacity;
+	fu = (ULONG*)v3d_cl_claim_fast(&context->device, sm, sb, (ULONG)(prog->nfu ? prog->nfu : 1) * 4, &backend->frame);
+	unif_frag_address = (ULONG)fu;
+	d_ExtFragUniforms(context, prog, fu, ts_addr, ss_addr, stip);
+
+	/* The records in the skinned shaders' input order: position, s,t, the
+	 * colour bytes, the weights, the index word (draw.c, D_SR_SKIN). */
+	nrec = 4 + (ULONG)(t0 != NULL ? 1 : 0);
+	ow = (prog->out_words > prog->in_words) ? prog->out_words : prog->in_words;
+	nwords = (sizeof(v3d_gl_shader_state_record) + nrec * sizeof(v3d_gl_shader_state_attribute_record)) / 4;
+	sb->used = (sb->used + 31) & ~31;
+	{
+		v3d_gl_shader_state_record* shader = (v3d_gl_shader_state_record*)v3d_cl_claim_fast(
+			&context->device, sm, sb, nwords * 4, &backend->frame);
+		v3d_static_buffer attrs;
+		ULONG* swivel;
+		ULONG code = (ULONG)e->code.hostptr;
+
+		staterecordAddress = (ULONG)shader;
+		memset(shader, 0, nwords * 4);
+		shader->enable_clipping = TRUE;
+		shader->fragment_shader_uses_real_pixel_centre_w_in_addition_to_centroid_w2 = TRUE;
+		shader->disable_implicit_point_line_varyings = TRUE;
+		shader->number_of_varyings_in_fragment_shader = prog->nvary;
+		shader->do_scoreboard_wait_on_first_thread_switch = 0;
+		shader->turn_off_early_z_test = prog->zwrite ? TRUE : FALSE;
+		shader->fragment_shader_does_z_writes = prog->zwrite ? TRUE : FALSE;
+		/* The skinned coordinate shader reads 3 + 4 + 1 = 8 words, one
+		 * sector; the vertex shader 12 or 14, two, its output never less. */
+		shader->coordinate_shader_output_vpm_segment_size = 1;
+		shader->coordinate_shader_input_vpm_segment_size = 1;
+		shader->vertex_shader_output_vpm_segment_size = (ow > 16) ? (ow + 7) / 8 : 2;
+		shader->vertex_shader_input_vpm_segment_size = (prog->in_words + 7) / 8;
+		shader->address_of_default_attribute_values = LE32(default_attr_values_address);
+		shader->fragment_shader_code_address_rshift_3 = code >> 3;
+		shader->fragment_shader_uniforms_address = LE32(unif_frag_address);
+		shader->fragment_shader_4_way_threadable = TRUE;
+		shader->fragment_shader_start_in_final_thread_section = FALSE;
+		shader->fragment_shader_propagate_nans = TRUE;
+		shader->vertex_shader_code_address_rshift_3 = (code + (ULONG)prog->frag_count * 8) >> 3;
+		shader->vertex_shader_uniforms_address = LE32(unif_vex_address);
+		shader->vertex_shader_4_way_threadable = TRUE;
+		shader->vertex_shader_start_in_final_thread_section = TRUE;
+		shader->vertex_shader_propagate_nans = TRUE;
+		shader->coordinate_shader_code_address_rshift_3 =
+			(code + (ULONG)(prog->frag_count + prog->vert_count) * 8) >> 3;
+		shader->coordinate_shader_uniforms_address = LE32(unif_vex_address);
+		shader->coordinate_shader_4_way_threadable = TRUE;
+		shader->coordinate_shader_start_in_final_thread_section = TRUE;
+		shader->coordinate_shader_propagate_nans = TRUE;
+		swivel = (ULONG*)shader;
+		swivel[3] = LE32(swivel[3]);
+		swivel[5] = LE32(swivel[5]);
+		swivel[7] = LE32(swivel[7]);
+
+		attrs.start      = (v3d_u8*)shader + sizeof(v3d_gl_shader_state_record);
+		attrs.used       = 0;
+		attrs.capacity   = nrec * sizeof(v3d_gl_shader_state_attribute_record);
+		attrs.overflowed = 0;
+		backend->current_buf = &attrs;
+		wn = d->wsize;
+		glShaderStateAttributeRecord(backend, d->pos, FALSE, FALSE, FALSE, v3d_VEC_3,
+		                              v3d_ATTRIBUTE_FLOAT, 3, 3, 0, d->pos_stride, d->max_index);
+		if (t0 != NULL)
+			glShaderStateAttributeRecord(backend, d->tex, FALSE, FALSE, FALSE, v3d_VEC_2,
+			                              v3d_ATTRIBUTE_FLOAT, 2, 0, 0, d->tex_stride, d->max_index);
+		glShaderStateAttributeRecord(backend, d->col ? (APTR)d->col : (APTR)colk, FALSE, TRUE, FALSE, v3d_VEC_4,
+		                              v3d_ATTRIBUTE_BYTE, 4, 0, 0, d->col ? d->col_stride : 0, d->max_index);
+		glShaderStateAttributeRecord(backend, d->wgt, FALSE, FALSE, FALSE,
+		                              (UBYTE)(wn == 4 ? v3d_VEC_4 : wn), v3d_ATTRIBUTE_FLOAT, 4, 4, 0,
+		                              d->wgt_stride, d->max_index);
+		glShaderStateAttributeRecord(backend, d->mix ? (APTR)d->mix : (APTR)mix, TRUE, FALSE, FALSE,
+		                              v3d_VEC_1, v3d_ATTRIBUTE_INT, 1, 1, 0,
+		                              d->mix ? d->mix_stride : 0, d->max_index);
+	}
+
+	backend->current_buf = &backend->binning_buf[backend->build_slot];
+	{
+		UWORD r[8];
+
+		d_ExtClipRect(context, r);
+		ClipWindow(backend, r[0], r[1], r[2], r[3]);
+		d_ExtCullBlendState(context, r[4], r[5], r[6], r[7]);
+	}
+	if (sb->capacity != unif_frag_pre_capacity)
+	{
+		E_FEW(("mglv3d_ExtEmitSkin: state_buf grew mid-sequence building this draw's uniforms -- marking frame corrupted, dropping\n"));
+		backend->frame_corrupted = TRUE;
+		mglv3d_ExtForget();
+		return GL_TRUE;
+	}
+	d_ExtEnsureDrawState(backend);
+	d_ExtFlatShade(backend, 0UL);
+	TransformFeedbackSpecs(backend, FALSE, 0);
+	if (t0 != NULL)
+		t0->last_draw_frame = (v3d_u32)g_mglv3d_frame_number;
+	if (ow > 16)
+		VCMCacheSize(backend, 2, 2);
+	glShaderState(backend, staterecordAddress, nrec);
+	if (d->nidx)
+	{
+		IndexBufferSetup(backend, d->idx_base, d->idx_size);
+		IndexedPrimList(backend, primType, d->idx_type, d->nidx, FALSE, d->idx_offset);
+	}
+	else
+		for (i = 0; i < count; i += chunk_size)
+			VertexArrayPrims(backend, primType, (ULONG)chunk_size, (ULONG)i);
+	if (ow > 16)
+		VCMCacheSize(backend, 4, 4);
+	mglv3d_ExtForget();
+	return GL_TRUE;
+}

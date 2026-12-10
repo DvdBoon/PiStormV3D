@@ -13710,10 +13710,14 @@ static int v3d_assemble_all(V3DDevice* device)
  *
  * The text of one program is written into an arena as a line list and goes
  * through v3d_assemble_into, as the built-in shaders and the multi-light
- * splice do. Nothing new in the assembler: every instruction shape below is
- * one a hand-written shader in this file already ships.
+ * splice do. Every instruction shape below is one a hand-written shader in
+ * this file already ships, except the logic op's xor and itof and the
+ * stipple's ycd, xcd and tmua.
  *
  * FRAGMENT SHADER, in order:
+ *  -1. the polygon stipple: the pixel's row loaded from memory, a discard
+ *      where its bit is 0;
+ *   0. a smooth point's centre distance, from the two implicit varyings;
  *   1. the lookups, every enabled unit's s,t from its two varyings and its two
  *      TMU config words (wrtmuc), in BATCHES: a 2D lookup writes two TMU
  *      registers and returns two words, and with four threads each thread
@@ -13728,14 +13732,17 @@ static int v3d_assemble_all(V3DDevice* device)
  *      lookup is a batch of its own (MESA lets the input FIFO overflow and
  *      stall; this stays inside it, as the 2D batches do);
  *   2. the primary colour: four varyings (smooth or lit) or four uniforms
- *      (flat), into rf12-rf15;
+ *      (flat), into rf12-rf15; the secondary colour into rf6-rf8; the clip
+ *      distances, each discarding below 0;
  *   3. each enabled unit's combine, per channel, from the previous unit's
  *      result (the primary colour for the first) into the other of two
  *      register quads, rf16-19 and rf24-27; GL_TEXTURE_ENV_COLOR in rf20-23
  *      when an argument reads it. Every value lives in the register file:
  *      nothing in an accumulator crosses a thread switch, the last one being
  *      before any of this;
+ *      then the colour sum with the secondary colour;
  *   4. GL_FOG: the textured fog shaders' block, its scratch moved to rf28-30;
+ *      a smooth point's coverage, the disc shaders' block;
  *   5. the alpha test: the threshold, the compare and setmsf of the family's
  *      shaders, and the passthrough depth write (tlbu);
  *   6. the TLB write and the program-end thread switch.
@@ -13747,10 +13754,13 @@ static int v3d_assemble_all(V3DDevice* device)
  * VERTEX SHADER: unlit, the multitexture shader's matrix core after reading
  * position, every unit's s,t and the colour, all written out before the
  * core (every input is read before any output is written: the segments are
- * shared). Lit, VERTEX_LIT_TEXTURED -- or its multi-light splice -- with its
- * one s,t pair turned into one per unit, read into rf21-rf28 and written out
- * at once, the normal's inputs and the colour's outputs moved up to make
- * room. Lighting, matrices and the uniform tail are the built-in shaders'.
+ * shared). Lit, VERTEX_LIT_TEXTURED or the twin the variant path would take
+ * (real w, colour material, separate specular) -- or its multi-light splice
+ * -- with its one s,t pair turned into one per unit, read into rf21-rf28 and
+ * written out at once, the later inputs and outputs moved up to make room.
+ * Skinned, the skinned shader whole. Lighting, skinning, matrices and the
+ * uniform tail are the built-in shaders'. The clip distances are stored at
+ * the start, past every input word, or last in the skinned shader.
  */
 #include "../include/v3d_context.h"   /* V3D_ALPHAFUNC_* */
 
@@ -13766,10 +13776,12 @@ void (*v3d_gen_dump)(const char* stage, const char** lines, int n);
 #define GEN_RF_P0   16   /* the two result quads */
 #define GEN_RF_P1   24
 #define GEN_RF_K    20   /* GL_TEXTURE_ENV_COLOR of the unit being combined */
+#define GEN_RF_SEC   6   /* the secondary colour, r g b (SEPSPEC: unit 0 alone) */
+#define GEN_RF_D    11   /* a smooth point's centre distance (POINT: unit 0 at most) */
 
 /* Byte fields and three ints: the same layout under any packing (draw.c
  * checks the same sizes). */
-typedef char v3d_gen_layout_check[(sizeof(V3DGenKey) == 88 && sizeof(V3DGenProgram) == 82) ? 1 : -1];
+typedef char v3d_gen_layout_check[(sizeof(V3DGenKey) == 92 && sizeof(V3DGenProgram) == 82) ? 1 : -1];
 
 typedef struct
 {
@@ -13884,6 +13896,81 @@ static int gen_coord_words(const V3DGenKey* k)
     for (u = 0; u < V3D_GEN_UNITS; u++)
         if (k->unit[u].env != V3D_GEN_ENV_OFF)
             n += gen_ncomp(&k->unit[u]);
+    return n;
+}
+
+/* The vertex shader's input words: position, the units' coordinates, then
+ * the colour, or lit the normal (and colour material's colour), or skinned
+ * the colour, four weights and the index word. */
+static int gen_in_words(const V3DGenKey* k)
+{
+    int n2 = gen_coord_words(k);
+
+    if (k->flags & V3D_GEN_F_SKIN)
+        return 3 + n2 + 4 + 5;
+    return (k->real_w ? 4 : 3) + n2
+           + (k->lit ? 3 + ((k->flags & V3D_GEN_F_COLMAT) ? 4 : 0)
+                     : ((k->colour == V3D_GEN_COLOUR_VARYING) ? 4 : 0));
+}
+
+/* The varyings before the clip distances: the coordinates, the colour, and
+ * the secondary colour's three. */
+static int gen_vary_colours(const V3DGenKey* k)
+{
+    return gen_coord_words(k) + ((k->lit || k->colour == V3D_GEN_COLOUR_VARYING) ? 4 : 0)
+           + ((k->flags & V3D_GEN_F_SEPSPEC) ? 3 : 0);
+}
+
+/* Filler varyings before the distances, which the vertex shader stores at
+ * its start: they keep those stores past every input word, as a
+ * colour-material shader reads its colour after the lighting (the segments
+ * are shared). The skinned shader stores them last and needs none. */
+static int gen_clip_fill(const V3DGenKey* k)
+{
+    int f = gen_in_words(k) - (4 + gen_vary_colours(k));
+
+    return (k->clip && !(k->flags & V3D_GEN_F_SKIN) && f > 0) ? f : 0;
+}
+
+/* A line "ldvpmv_in rfR, N ; ..." (*load 1, *reg R) or "stvpmv N, ..."
+ * (*load 0): N, and in *rest what follows it. -1 for any other line. No C
+ * library here, so by hand. */
+static int gen_vpm_index(const char* s, int* load, int* reg, const char** rest)
+{
+    static const char ld[] = "ldvpmv_in", st[] = "stvpmv";
+    int i, n = 0;
+
+    for (i = 0; ld[i] && s[i] == ld[i]; i++)
+        ;
+    *load = (ld[i] == 0);
+    if (!*load)
+    {
+        for (i = 0; st[i] && s[i] == st[i]; i++)
+            ;
+        if (st[i] != 0)
+            return -1;
+    }
+    s += i;
+    while (*s == ' ')
+        s++;
+    if (*load)
+    {
+        if (s[0] != 'r' || s[1] != 'f' || s[2] < '0' || s[2] > '9')
+            return -1;
+        for (*reg = 0, s += 2; *s >= '0' && *s <= '9'; s++)
+            *reg = *reg * 10 + (*s - '0');
+        while (*s == ' ')
+            s++;
+        if (*s++ != ',')
+            return -1;
+        while (*s == ' ')
+            s++;
+    }
+    if (*s < '0' || *s > '9')
+        return -1;
+    for (; *s >= '0' && *s <= '9'; s++)
+        n = n * 10 + (*s - '0');
+    *rest = s;
     return n;
 }
 
@@ -14104,6 +14191,81 @@ static void gen_fog(v3d_gen* g, int c)
     }
 }
 
+/* GL 1.1 4.1.9's logic op, k->logicop (1 GL_CLEAR ... 16 GL_SET), on the final
+ * colour rfc..rfc+3, per channel (MESA's v3d_nir_lower_logic_ops). After the
+ * program's last thread switch the scoreboard is held (MESA's
+ * vir_emit_tlb_color_read); two fillers give its three ticks before the tile
+ * buffer read, two f16 pairs in `vfpack tlb`'s order. Source and destination
+ * become round(sat(x) * 255), the op runs on those, and the low 8 bits come
+ * back as r/256 + r/65536, r/255 to 1.5e-5. Scratch rf4-rf9, done with here. */
+static void gen_logicop(v3d_gen* g, int op, int c)
+{
+    static const char* const ops[17][2] = {
+        { 0, 0 },
+        { "sub rf7, rf7, rf7 ; nop", 0 },                          /* CLEAR */
+        { "and rf7, rf7, rf8 ; nop", 0 },                          /* AND */
+        { "not rf9, rf8 ; nop", "and rf7, rf7, rf9 ; nop" },       /* AND_REVERSE */
+        { 0, 0 },                                                  /* COPY */
+        { "not rf7, rf7 ; nop", "and rf7, rf7, rf8 ; nop" },       /* AND_INVERTED */
+        { "or rf7, rf8, rf8 ; nop", 0 },                           /* NOOP */
+        { "xor rf7, rf7, rf8 ; nop", 0 },                          /* XOR */
+        { "or rf7, rf7, rf8 ; nop", 0 },                           /* OR */
+        { "or rf7, rf7, rf8 ; nop", "not rf7, rf7 ; nop" },        /* NOR */
+        { "xor rf7, rf7, rf8 ; nop", "not rf7, rf7 ; nop" },       /* EQUIV */
+        { "not rf7, rf8 ; nop", 0 },                               /* INVERT */
+        { "not rf9, rf8 ; nop", "or rf7, rf7, rf9 ; nop" },        /* OR_REVERSE */
+        { "not rf7, rf7 ; nop", 0 },                               /* COPY_INVERTED */
+        { "not rf7, rf7 ; nop", "or rf7, rf7, rf8 ; nop" },        /* OR_INVERTED */
+        { "and rf7, rf7, rf8 ; nop", "not rf7, rf7 ; nop" },       /* NAND */
+        { "or rf7, rf6, rf6 ; nop", 0 }                            /* SET */
+    };
+    int dst = (op != 1 && op != 4 && op != 13 && op != 16), ch;
+
+    if (op < 1 || op > 16)
+    {
+        g->fail = 1;
+        return;
+    }
+    if (op == 4)
+        return;
+    gen_line(g, "nop ; nop");
+    gen_line(g, "nop ; nop");
+    if (dst)
+    {
+        gen_line(g, "nop ; nop ; ldtlb.rf4");
+        gen_line(g, "nop ; nop ; ldtlb.rf5");
+    }
+    gen_line(g, "or rf6, 15, 15 ; nop");
+    gen_line(g, "shl rf6, rf6, 4 ; nop");
+    gen_line(g, "or rf6, rf6, 15 ; nop");
+    for (ch = 0; ch < 4; ch++)
+    {
+        gen_line(g, gen_fmt(g, "fmax rf7, rf%d, 0 ; nop", c + ch));
+        gen_line(g, "fmin rf7, rf7, 0x3f800000 ; nop");
+        gen_line(g, "nop ; fmul rf9, rf7, 0x43000000");
+        gen_line(g, "fadd rf9, rf9, rf9 ; nop");
+        gen_line(g, "fsub rf9, rf9, rf7 ; nop");
+        gen_line(g, "ftoin rf7, rf9 ; nop");
+        if (dst)
+        {
+            gen_line(g, "sub rf8, rf8, rf8 ; nop");
+            gen_line(g, gen_fmt(g, "fadd rf8, rf8, rf%d.%s ; nop", (ch < 2) ? 4 : 5, (ch & 1) ? "h" : "l"));
+            gen_line(g, "nop ; fmul rf9, rf8, 0x43000000");
+            gen_line(g, "fadd rf9, rf9, rf9 ; nop");
+            gen_line(g, "fsub rf9, rf9, rf8 ; nop");
+            gen_line(g, "ftoin rf8, rf9 ; nop");
+        }
+        gen_line(g, ops[op][0]);
+        if (ops[op][1])
+            gen_line(g, ops[op][1]);
+        gen_line(g, "and rf7, rf7, rf6 ; nop");
+        gen_line(g, "itof rf7, rf7 ; nop");
+        gen_line(g, "nop ; fmul rf7, rf7, 0x3b800000");
+        gen_line(g, "nop ; fmul rf9, rf7, 0x3b800000");
+        gen_line(g, gen_fmt(g, "fadd rf%d, rf7, rf9 ; nop", c + ch));
+    }
+}
+
 static void gen_fragment(v3d_gen* g, const V3DGenKey* k)
 {
     int units[V3D_GEN_UNITS];
@@ -14112,10 +14274,61 @@ static void gen_fragment(v3d_gen* g, const V3DGenKey* k)
     for (u = 0; u < V3D_GEN_UNITS; u++)
         if (k->unit[u].env != V3D_GEN_ENV_OFF)
             units[nu++] = u;
-    if (nu == 0)
+    if ((nu == 0 && !k->clip && !k->logicop && !(k->flags & V3D_GEN_F_STIPPLE)) ||
+        ((k->flags & V3D_GEN_F_POINT) && (nu > 1 || k->fog || k->alpha_func ||
+                                          (k->flags & V3D_GEN_F_STIPPLE))) ||
+        ((k->flags & V3D_GEN_F_SEPSPEC) && (nu != 1 || units[0] != 0 || !k->lit || k->fog || k->alpha_func)))
     {
         g->fail = 1;
         return;
+    }
+
+    /* -1. The polygon stipple, first as in MESA's nir_lower_pstipple_fs: the
+     * pixel's row, 32 bits at (y & 31) x 4 -- a TMUA load, the config ~0 a
+     * per-pixel 32-bit read needs no uniform for (MESA's
+     * ntq_emit_tmu_general), read after a thread switch as every lookup in
+     * a threaded fragment shader is (MESA's ntq_flush_tmu) -- then x's bit
+     * shifted into the sign (shifts take x & 31); clear, the fragment is
+     * discarded. */
+    if (k->flags & V3D_GEN_F_STIPPLE)
+    {
+        gen_line(g, "nop ; nop ; ldunifrf.rf4");
+        gen_uniform(g, V3D_GEN_U_STIPPLE);
+        gen_line(g, "ycd rf3 ; nop");
+        gen_line(g, "shl rf3, rf3, -5 ; nop");
+        gen_line(g, "shr rf3, rf3, -7 ; nop");
+        gen_line(g, "add tmua, rf3, rf4 ; nop");
+        gen_line(g, "xcd rf5 ; nop");
+        gen_line(g, "nop ; nop ; thrsw");
+        gen_line(g, "nop ; nop");
+        gen_line(g, "nop ; nop");
+        gen_line(g, "nop ; nop ; ldtmu.rf4");
+        gen_line(g, "shl.pushn -, rf4, rf5 ; nop");
+        gen_line(g, "setmsf.ifna -, 0 ; nop");
+    }
+
+    /* 0. A smooth point: the point coordinate, two implicit varyings read
+     * before every other, and the distance from the centre (the disc
+     * shaders' opening, v3d_assembler.c), into GEN_RF_D. */
+    if (k->flags & V3D_GEN_F_POINT)
+    {
+        gen_line(g, "nop ; nop ; ldvary.r0");
+        gen_line(g, "nop ; fmul r1, r0, rf0");
+        gen_line(g, "fadd rf11, r1, r5 ; nop");
+        gen_line(g, "nop ; nop ; ldvary.r0");
+        gen_line(g, "nop ; fmul r1, r0, rf0");
+        gen_line(g, "fadd rf12, r1, r5 ; nop");
+        gen_line(g, "fsub rf11, rf11, 0x3f000000 ; nop");
+        gen_line(g, "fsub rf12, rf12, 0x3f000000 ; nop");
+        gen_line(g, "nop ; fmul rf11, rf11, rf11");
+        gen_line(g, "nop ; fmul rf12, rf12, rf12");
+        gen_line(g, "fadd rf11, rf11, rf12 ; nop");
+        gen_line(g, "or rf12, 0x3b800000, 0x3b800000 ; nop");
+        gen_line(g, "nop ; fmul rf12, rf12, 0x3b800000");
+        gen_line(g, "fadd rf11, rf11, rf12 ; nop");
+        gen_line(g, "or rsqrt, rf11, rf11 ; nop");
+        gen_line(g, "nop ; nop");
+        gen_line(g, "nop ; fmul rf11, rf11, r4");
     }
 
     /* 1. The lookups, two to a batch -- and at most four TMU writes a batch,
@@ -14190,6 +14403,40 @@ static void gen_fragment(v3d_gen* g, const V3DGenKey* k)
             gen_line(g, gen_fmt(g, "nop ; nop ; ldunifrf.rf%d", GEN_RF_PRIM + c));
             gen_uniform(g, V3D_GEN_U_COLOUR + c);
         }
+    /* The secondary colour's three, then the fillers (gen_clip_fill), read
+     * and dropped. */
+    if (k->flags & V3D_GEN_F_SEPSPEC)
+        for (c = 0; c < 3; c++)
+        {
+            gen_line(g, "nop ; nop ; ldvary.r0");
+            gen_line(g, "nop ; fmul r1, r0, rf0");
+            gen_line(g, gen_fmt(g, "fadd rf%d, r1, r5 ; nop", GEN_RF_SEC + c));
+        }
+    for (c = gen_clip_fill(k); c > 0; c--)
+    {
+        gen_line(g, "nop ; nop ; ldvary.r0");
+        gen_line(g, "nop ; nop");
+    }
+
+    /* 2b. The clip distances, a varying a plane after the colour: a fragment
+     * with one below 0 is discarded (MESA's flt -- FCMP's N flag, IFA -- and
+     * its conditional SETMSF). With no unit no lookup carried the thread
+     * switches: the untextured shaders' last-thrsw pair after the last
+     * varying read, and the gap before the final thrsw. */
+    for (c = 0; c < k->clip; c++)
+    {
+        gen_line(g, "nop ; nop ; ldvary.r0");
+        gen_line(g, "nop ; fmul r1, r0, rf0");
+        gen_line(g, "fadd r2, r1, r5 ; nop");
+        gen_line(g, "fcmp.pushn -, r2, 0 ; nop");
+        gen_line(g, "setmsf.ifa -, 0 ; nop");
+    }
+    if (nu == 0)
+    {
+        gen_line(g, "nop ; nop ; thrsw");
+        gen_line(g, "nop ; nop ; thrsw");
+        gen_line(g, "nop ; nop");
+    }
 
     /* 3. The units, each from the one before (unit 0's previous is the
      * primary colour, GL 1.3 3.8.13). */
@@ -14202,13 +14449,41 @@ static void gen_fragment(v3d_gen* g, const V3DGenKey* k)
         dst  = (dst == GEN_RF_P0) ? GEN_RF_P1 : GEN_RF_P0;
     }
 
+    /* The colour sum: the secondary colour added after the texture, each
+     * channel clamped to 1 (the separate-specular shader's). */
+    if (k->flags & V3D_GEN_F_SEPSPEC)
+        for (c = 0; c < 3; c++)
+        {
+            gen_line(g, gen_fmt(g, "fadd rf%d, rf%d, rf%d ; nop", prev + c, prev + c, GEN_RF_SEC + c));
+            gen_line(g, gen_fmt(g, "fmin rf%d, rf%d, 0x3f800000 ; nop", prev + c, prev + c));
+        }
+
     /* 4. Fog. */
     if (k->fog)
         gen_fog(g, prev);
 
+    a = prev + 3;
+
+    /* A smooth point's coverage (the disc shaders'): the pixels from the
+     * fragment to the rim at this size, clamped to [0,1]; none, discarded;
+     * else alpha scaled by it. */
+    if (k->flags & V3D_GEN_F_POINT)
+    {
+        gen_line(g, "nop ; nop ; ldunifrf.rf28");
+        gen_uniform(g, V3D_GEN_U_POINTSIZE);
+        gen_line(g, "or rf29, 0x3f000000, 0x3f000000 ; nop");
+        gen_line(g, gen_fmt(g, "fsub rf29, rf29, rf%d ; nop", GEN_RF_D));
+        gen_line(g, "nop ; fmul rf29, rf29, rf28");
+        gen_line(g, "sub rf28, rf28, rf28 ; nop");
+        gen_line(g, "fmax rf29, rf29, rf28 ; nop");
+        gen_line(g, "fmin rf29, rf29, 0x3f800000 ; nop");
+        gen_line(g, "fcmp.pushc -, rf29, rf28 ; nop");
+        gen_line(g, "setmsf.ifa -, 0 ; nop");
+        gen_line(g, gen_fmt(g, "nop ; fmul rf%d, rf%d, rf29", a, a));
+    }
+
     /* 5. The alpha test (the families' compare and discard, on the final
      * alpha), and the passthrough depth write that goes with every discard. */
-    a = prev + 3;
     if (k->alpha_func)
     {
         gen_line(g, "nop ; nop ; ldunifrf.rf28");
@@ -14246,6 +14521,13 @@ static void gen_fragment(v3d_gen* g, const V3DGenKey* k)
                 g->fail = 1;
                 return;
         }
+    }
+    /* The logic op, on the colour the alpha test passed. */
+    if (k->logicop)
+        gen_logicop(g, k->logicop, prev);
+
+    if (k->alpha_func || k->clip || (k->flags & (V3D_GEN_F_POINT | V3D_GEN_F_STIPPLE)))
+    {
         gen_line(g, gen_fmt(g, "or tlbu, rf%d, rf%d ; nop", a, a));
         gen_uniform(g, V3D_GEN_U_TLBCFG);
         g->prog->zwrite = 1;
@@ -14255,6 +14537,48 @@ static void gen_fragment(v3d_gen* g, const V3DGenKey* k)
     gen_line(g, gen_fmt(g, "vfpack tlb, rf%d, rf%d ; nop ; thrsw", prev, prev + 1));
     gen_line(g, gen_fmt(g, "vfpack tlb, rf%d, rf%d ; nop", prev + 2, prev + 3));
     gen_line(g, "nop                   ; nop");
+}
+
+/* The first distance's output word: after the colours and the fillers. */
+static int gen_clip_out(const V3DGenKey* k)
+{
+    return 4 + gen_vary_colours(k) + gen_clip_fill(k);
+}
+
+/* Each plane's four words, next in the uniform stream, dotted with the
+ * position in rfx..rfw (MESA's nir_lower_clip_vs) and stored at output word
+ * out0 + i; the sum stays in r1, read the next instruction. */
+static void gen_clip_dots(v3d_gen* g, int n, int out0, int rx, int ry, int rz, int rw)
+{
+    int i;
+
+    for (i = 0; i < n; i++)
+    {
+        gen_line(g, "nop ; nop ; ldunif");
+        gen_line(g, gen_fmt(g, "nop ; fmul r1, rf%d, r5 ; ldunif", rx));
+        gen_line(g, gen_fmt(g, "nop ; fmul r0, rf%d, r5", ry));
+        gen_line(g, "fadd r1, r1, r0 ; nop ; ldunif");
+        gen_line(g, gen_fmt(g, "nop ; fmul r0, rf%d, r5", rz));
+        gen_line(g, "fadd r1, r1, r0 ; nop ; ldunif");
+        gen_line(g, gen_fmt(g, "nop ; fmul r0, rf%d, r5", rw));
+        gen_line(g, "fadd r1, r1, r0 ; nop");
+        gen_line(g, gen_fmt(g, "stvpmv %d, r1 ; nop", out0 + i));
+    }
+}
+
+/* The clip distances, first in the vertex shader: each plane's four words
+ * lead the vertex uniform stream, ahead of the core's own, dotted with the
+ * object position and stored at once, at words past every input word
+ * (gen_clip_fill), so no unread input is overwritten. */
+static void gen_vertex_clip(v3d_gen* g, const V3DGenKey* k)
+{
+    if (!k->clip)
+        return;
+    gen_line(g, k->real_w ? "ldvpmv_in rf3, 3 ; nop" : "or rf3, 0x3f800000, 0x3f800000 ; nop");
+    gen_line(g, "ldvpmv_in rf0, 0 ; nop");
+    gen_line(g, "ldvpmv_in rf1, 1 ; nop");
+    gen_line(g, "ldvpmv_in rf2, 2 ; nop");
+    gen_clip_dots(g, k->clip, gen_clip_out(k), 0, 1, 2, 3);
 }
 
 /* Unlit: position (and w), every unit's s,t and the colour read, written out,
@@ -14283,6 +14607,7 @@ static void gen_vertex_unlit(v3d_gen* g, const V3DGenKey* k, int nunits)
         return;
     }
 
+    gen_vertex_clip(g, k);
     gen_line(g, k->real_w ? "ldvpmv_in rf3, 3 ; nop" : "or rf3, 0x3f800000, 0x3f800000 ; nop");
     gen_line(g, "nop ; nop ; ldunifrf.rf10");   /* scale_p */
     gen_line(g, "nop ; nop ; ldunifrf.rf16");   /* scale_p_y, the core's register for it */
@@ -14307,98 +14632,164 @@ static void gen_vertex_unlit(v3d_gen* g, const V3DGenKey* k, int nunits)
     gen_line(g, "nop                  ; nop");
 }
 
-/* One line of VERTEX_LIT_TEXTURED (or its multi-light epilogue) with one s,t
- * pair a unit: the pair's reads become n2 reads into rf21.., written out
- * after the normal's (the last input), and the outputs after s,t move up.
- * *found counts the eleven lines this rewrites, so a changed base shader
+/* One line of a lit base (VERTEX_LIT_TEXTURED or a twin: real w, colour
+ * material, separate specular; or the multi-light epilogue) with one s,t
+ * pair a unit. pos is the base's s input (4 after a real w). The pair's
+ * reads become n2 reads into rf21.., written out after the normal's z (every
+ * input up to the coordinates' outputs is read by then); every later input
+ * and output moves up by n2 - 2. found[] counts the s and t reads, the
+ * normal's z and the s and t stores, each to be met once, so a changed base
  * fails here rather than drawing wrong. n2 counts three words for a cube
  * map's unit; past eight, which would run past rf28, the words start at rf19
  * (rf18 holds scale_p_y; nothing between the reads and the stores writes
  * rf19-rf30). */
 #define GEN_LIT_CR(n2) (((n2) <= 8) ? 21 : 19)
 
-static void gen_lit_line(v3d_gen* g, const char* s, int n2, int* found)
+static void gen_lit_line(v3d_gen* g, const char* s, int n2, int pos, int* found)
 {
-    int i;
+    const char* rest;
+    int load, reg = 0, i, n = gen_vpm_index(s, &load, &reg, &rest);
 
-    if (v3d_same_line(s, "ldvpmv_in rf11,  3 ; nop"))
-    {
-        for (i = 0; i < n2; i++)
-            gen_line(g, gen_fmt(g, "ldvpmv_in rf%d, %d ; nop", GEN_LIT_CR(n2) + i, 3 + i));
-    }
-    else if (v3d_same_line(s, "ldvpmv_in rf12,  4 ; nop") ||
-             v3d_same_line(s, "stvpmv 4, rf11 ; nop") ||
-             v3d_same_line(s, "stvpmv 5, rf12 ; nop"))
-        ;
-    else if (v3d_same_line(s, "ldvpmv_in rf14,  5 ; nop"))
-        gen_line(g, gen_fmt(g, "ldvpmv_in rf14, %d ; nop", 3 + n2));
-    else if (v3d_same_line(s, "ldvpmv_in rf15,  6 ; nop"))
-        gen_line(g, gen_fmt(g, "ldvpmv_in rf15, %d ; nop", 4 + n2));
-    else if (v3d_same_line(s, "ldvpmv_in rf16,  7 ; nop"))
-    {
-        gen_line(g, gen_fmt(g, "ldvpmv_in rf16, %d ; nop", 5 + n2));
-        for (i = 0; i < n2; i++)
-            gen_line(g, gen_fmt(g, "stvpmv %d, rf%d ; nop", 4 + i, GEN_LIT_CR(n2) + i));
-    }
-    else if (v3d_same_line(s, "stvpmv 6, rf14 ; nop"))
-        gen_line(g, gen_fmt(g, "stvpmv %d, rf14 ; nop", 4 + n2));
-    else if (v3d_same_line(s, "stvpmv 7, rf15 ; nop"))
-        gen_line(g, gen_fmt(g, "stvpmv %d, rf15 ; nop", 5 + n2));
-    else if (v3d_same_line(s, "stvpmv 8, rf16 ; nop"))
-        gen_line(g, gen_fmt(g, "stvpmv %d, rf16 ; nop", 6 + n2));
-    else if (v3d_same_line(s, "stvpmv 9, rf17 ; nop"))
-        gen_line(g, gen_fmt(g, "stvpmv %d, rf17 ; nop", 7 + n2));
-    else
-    {
+    if (n < 0 || (load && n < pos) || (!load && n < 4))
         gen_line(g, s);
-        return;
+    else if (load && n == pos)
+    {
+        for (i = 0; i < n2; i++)
+            gen_line(g, gen_fmt(g, "ldvpmv_in rf%d, %d ; nop", GEN_LIT_CR(n2) + i, pos + i));
+        found[0]++;
     }
-    (*found)++;
+    else if (load && n == pos + 1)
+        found[1]++;
+    else if (load)
+    {
+        gen_line(g, gen_fmt(g, "ldvpmv_in rf%d, %d%s", reg, n - 2 + n2, rest));
+        if (n == pos + 4)
+        {
+            for (i = 0; i < n2; i++)
+                gen_line(g, gen_fmt(g, "stvpmv %d, rf%d ; nop", 4 + i, GEN_LIT_CR(n2) + i));
+            found[2]++;
+        }
+    }
+    else if (n == 4 || n == 5)
+        found[n - 1]++;
+    else
+        gen_line(g, gen_fmt(g, "stvpmv %d%s", n - 2 + n2, rest));
 }
 
-/* Lit: VERTEX_LIT_TEXTURED whole (one light), or up to its lighting and then
- * the multi-light tail, k->lit light blocks (the local-viewer ones with
- * k->local) and the textured epilogue -- the splice v3d_assemble_multilight
- * makes -- each line through gen_lit_line. */
+/* Lit: the one-light base whole -- VERTEX_LIT_TEXTURED, or its real-w,
+ * colour-material or separate-specular twin, as the variant path picks --
+ * or up to its lighting and then the multi-light tail, k->lit light blocks
+ * (plain, spot or local-viewer; a real w takes the spot ones, after the
+ * divide by w) and the textured epilogue: the splice v3d_assemble_multilight
+ * makes. Each line through gen_lit_line. */
 static void gen_vertex_lit(v3d_gen* g, const V3DGenKey* k, int nunits)
 {
-    const char** base = g_vertex_shader_lit_textured_assembly;
-    int nbase = (int)V3D_ARRAY_SIZE(g_vertex_shader_lit_textured_assembly);
-    const char** tail = k->local ? g_lit_n_local_tail_assembly : g_lit_n_tail_assembly;
-    const char** block = k->local ? g_lit_n_local_light_assembly : g_lit_n_light_assembly;
-    int ntail = k->local ? (int)V3D_ARRAY_SIZE(g_lit_n_local_tail_assembly) : (int)V3D_ARRAY_SIZE(g_lit_n_tail_assembly);
-    int nblock = k->local ? (int)V3D_ARRAY_SIZE(g_lit_n_local_light_assembly) : (int)V3D_ARRAY_SIZE(g_lit_n_light_assembly);
-    int n2 = gen_coord_words(k), stop = nbase, found = 0, i, l;
+    int cm = (k->flags & V3D_GEN_F_COLMAT) != 0, sep = (k->flags & V3D_GEN_F_SEPSPEC) != 0;
+    int kind = k->local ? 2 : (((k->flags & V3D_GEN_F_SPOT) || k->real_w) ? 1 : 0);
+    const char** base;
+    const char** tail = (kind == 2) ? g_lit_n_local_tail_assembly
+                                    : (kind ? g_lit_n_spot_tail_assembly : g_lit_n_tail_assembly);
+    const char** block = (kind == 2) ? g_lit_n_local_light_assembly
+                                     : (kind ? g_lit_n_spot_light_assembly : g_lit_n_light_assembly);
+    int ntail = (kind == 2) ? (int)V3D_ARRAY_SIZE(g_lit_n_local_tail_assembly)
+                            : (kind ? (int)V3D_ARRAY_SIZE(g_lit_n_spot_tail_assembly) : (int)V3D_ARRAY_SIZE(g_lit_n_tail_assembly));
+    int nblock = (kind == 2) ? (int)V3D_ARRAY_SIZE(g_lit_n_local_light_assembly)
+                             : (kind ? (int)V3D_ARRAY_SIZE(g_lit_n_spot_light_assembly) : (int)V3D_ARRAY_SIZE(g_lit_n_light_assembly));
+    int n2 = gen_coord_words(k), pos = k->real_w ? 4 : 3, nbase, stop, i, l;
+    int found[5] = { 0, 0, 0, 0, 0 };
 
     (void)nunits;
 
-    if (k->real_w || (k->lit != 1 && k->lit != 2 && k->lit != 4 && k->lit != 8) || (k->local && k->lit == 1))
+    if ((k->lit != 1 && k->lit != 2 && k->lit != 4 && k->lit != 8) || (k->local && k->lit == 1) ||
+        ((cm || sep) && k->lit != 1) || (sep && (cm || k->real_w)) || (k->flags & V3D_GEN_F_SKIN))
     {
         g->fail = 1;
         return;
     }
+    if (k->real_w)
+    {
+        base  = cm ? g_vertex_shader_lit_realw_colormaterial_assembly : g_vertex_shader_lit_realw_assembly;
+        nbase = cm ? (int)V3D_ARRAY_SIZE(g_vertex_shader_lit_realw_colormaterial_assembly)
+                   : (int)V3D_ARRAY_SIZE(g_vertex_shader_lit_realw_assembly);
+    }
+    else if (cm)
+    {
+        base  = g_vertex_shader_lit_textured_colormaterial_assembly;
+        nbase = (int)V3D_ARRAY_SIZE(g_vertex_shader_lit_textured_colormaterial_assembly);
+    }
+    else if (sep)
+    {
+        base  = g_vertex_shader_lit_textured_sepspec_assembly;
+        nbase = (int)V3D_ARRAY_SIZE(g_vertex_shader_lit_textured_sepspec_assembly);
+    }
+    else
+    {
+        base  = g_vertex_shader_lit_textured_assembly;
+        nbase = (int)V3D_ARRAY_SIZE(g_vertex_shader_lit_textured_assembly);
+    }
+    stop = nbase;
     if (k->lit > 1)
+    {
         for (stop = 0; stop < nbase && !v3d_same_line(base[stop], "fsub rf22, rf3, rf3 ; nop"); stop++)
             ;
-    if (stop >= nbase && k->lit > 1)
-    {
-        g->fail = 1;
-        return;
+        if (stop >= nbase)
+        {
+            g->fail = 1;
+            return;
+        }
     }
+    gen_vertex_clip(g, k);
     for (i = 0; i < stop; i++)
-        gen_lit_line(g, base[i], n2, &found);
+        gen_lit_line(g, base[i], n2, pos, found);
     if (k->lit > 1)
     {
+        if (k->real_w)
+            for (i = 0; i < (int)V3D_ARRAY_SIZE(g_lit_n_realw_pre_assembly); i++)
+                gen_line(g, g_lit_n_realw_pre_assembly[i]);
         for (i = 0; i < ntail; i++)
             gen_line(g, tail[i]);
         for (l = 0; l < k->lit; l++)
             for (i = 0; i < nblock; i++)
                 gen_line(g, block[i]);
         for (i = 0; i < (int)V3D_ARRAY_SIZE(g_lit_n_textured_epilogue_assembly); i++)
-            gen_lit_line(g, g_lit_n_textured_epilogue_assembly[i], n2, &found);
+            gen_lit_line(g, g_lit_n_textured_epilogue_assembly[i], n2, pos, found);
     }
-    if (found != 11)
+    for (i = 0; i < 5; i++)
+        if (found[i] != 1)
+            g->fail = 1;
+}
+
+/* Skinned (a buffer-object draw under GL_VERTEX_BLEND_ARB with a clip
+ * plane): the skinned smooth or smooth-textured shader whole, every input
+ * read at its top, and before its VPM write each plane's distance from the
+ * blended eye position -- rf28-rf30, with w = sum of the weights in rf3 --
+ * the planes in eye space after the shader's own 47 words. */
+static void gen_vertex_skin(v3d_gen* g, const V3DGenKey* k, int nunits)
+{
+    const char** base = nunits ? g_vertex_shader_smooth_textured_skin_assembly : g_vertex_shader_smooth_skin_assembly;
+    int nbase = nunits ? (int)V3D_ARRAY_SIZE(g_vertex_shader_smooth_textured_skin_assembly)
+                       : (int)V3D_ARRAY_SIZE(g_vertex_shader_smooth_skin_assembly);
+    int at, i;
+
+    if (k->lit || k->real_w || k->colour != V3D_GEN_COLOUR_VARYING || nunits > 1 ||
+        (nunits && (k->unit[0].env == V3D_GEN_ENV_OFF || gen_coord_words(k) != 2)))
+    {
         g->fail = 1;
+        return;
+    }
+    for (at = 0; at < nbase && !(base[at][0] == 'v' && base[at][1] == 'p' && base[at][2] == 'm' &&
+                                 base[at][3] == 'w' && base[at][4] == 't'); at++)
+        ;
+    if (at >= nbase)
+    {
+        g->fail = 1;
+        return;
+    }
+    for (i = 0; i < at; i++)
+        gen_line(g, base[i]);
+    gen_clip_dots(g, k->clip, gen_clip_out(k), 28, 29, 30, 3);
+    for (i = at; i < nbase; i++)
+        gen_line(g, base[i]);
 }
 
 int v3d_gen_program(V3DDevice* device, const V3DGenKey* key, V3DGenProgram* out,
@@ -14412,7 +14803,7 @@ int v3d_gen_program(V3DDevice* device, const V3DGenKey* key, V3DGenProgram* out,
     for (u = 0; u < V3D_GEN_UNITS; u++)
         if (key->unit[u].env != V3D_GEN_ENV_OFF)
             nu++;
-    if (nu == 0)
+    if (nu == 0 && !key->clip && !key->logicop && !(key->flags & V3D_GEN_F_STIPPLE))
         return FALSE;
 
     memset(&g, 0, sizeof(g));
@@ -14446,7 +14837,9 @@ int v3d_gen_program(V3DDevice* device, const V3DGenKey* key, V3DGenProgram* out,
 
     g.n = 0;
     g.used = 0;
-    if (key->lit)
+    if (key->flags & V3D_GEN_F_SKIN)
+        gen_vertex_skin(&g, key, nu);
+    else if (key->lit)
         gen_vertex_lit(&g, key, nu);
     else
         gen_vertex_unlit(&g, key, nu);
@@ -14469,7 +14862,11 @@ int v3d_gen_program(V3DDevice* device, const V3DGenKey* key, V3DGenProgram* out,
     cap = capacity - out->frag_count - out->vert_count;
     if (cap > V3D_SHADER_MAX_INSTRUCTIONS)
         cap = V3D_SHADER_MAX_INSTRUCTIONS;
-    if (!(key->real_w
+    if (!((key->flags & V3D_GEN_F_SKIN)
+          ? v3d_assemble_into(&device->deviceInfo, "generated coordinate", g_coordinate_shader_skin_assembly,
+                              V3D_ARRAY_SIZE(g_coordinate_shader_skin_assembly),
+                              code + out->frag_count + out->vert_count, cap, &out->coord_count)
+          : key->real_w
           ? v3d_assemble_into(&device->deviceInfo, "generated coordinate", g_coordinate_shader_clipspace_assembly,
                               V3D_ARRAY_SIZE(g_coordinate_shader_clipspace_assembly),
                               code + out->frag_count + out->vert_count, cap, &out->coord_count)
@@ -14481,11 +14878,12 @@ int v3d_gen_program(V3DDevice* device, const V3DGenKey* key, V3DGenProgram* out,
         goto done;
     }
 
-    /* Two coordinate words a 2D unit, three a cube map's (gen_coord_words). */
-    out->nvary       = (v3d_u8)(gen_coord_words(key) + ((key->lit || key->colour == V3D_GEN_COLOUR_VARYING) ? 4 : 0));
+    /* Two coordinate words a 2D unit, three a cube map's (gen_coord_words),
+     * the colour's four and the secondary colour's three, the fillers, then
+     * a clip distance a plane. */
+    out->nvary       = (v3d_u8)(gen_vary_colours(key) + gen_clip_fill(key) + key->clip);
     out->colour_vary = (v3d_u8)((key->lit || key->colour == V3D_GEN_COLOUR_VARYING) ? gen_coord_words(key) : 0xFF);
-    out->in_words    = (v3d_u8)((key->real_w ? 4 : 3) + gen_coord_words(key) +
-                                (key->lit ? 3 : ((key->colour == V3D_GEN_COLOUR_VARYING) ? 4 : 0)));
+    out->in_words    = (v3d_u8)gen_in_words(key);
     out->out_words   = (v3d_u8)(4 + out->nvary);
     ok = TRUE;
 

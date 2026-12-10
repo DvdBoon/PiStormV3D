@@ -448,6 +448,14 @@ typedef struct MGLDispatchTable {
     void (*GLCompressedTexSubImage2D)(GLcontext context, GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width, GLsizei height, GLenum format, GLsizei imageSize, const GLvoid *data);
     void (*GLTexImage3D)(GLcontext context, GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height, GLsizei depth, GLint border, GLenum format, GLenum type, const GLvoid *pixels);
     void (*GLTexSubImage3D)(GLcontext context, GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width, GLsizei height, GLsizei depth, GLenum format, GLenum type, const GLvoid *pixels);
+    /* Slots 271-272: GL 1.1's user clip planes. */
+    void (*GLClipPlane)(GLcontext context, GLenum plane, const GLdouble *equation);
+    void (*GLGetClipPlane)(GLcontext context, GLenum plane, GLdouble *equation);
+    /* Slot 273: GL 1.1's logic op. */
+    void (*GLLogicOp)(GLcontext context, GLenum opcode);
+    /* Slots 274-275: GL 1.1's polygon stipple. */
+    void (*GLPolygonStipple)(GLcontext context, const GLubyte *mask);
+    void (*GLGetPolygonStipple)(GLcontext context, GLubyte *mask);
 } MGLDispatchTable;
 
 extern const MGLDispatchTable *MiniGLDispatch;
@@ -1392,6 +1400,41 @@ static __inline__ void MGLD_glTexSubImage3D(GLenum target, GLint level, GLint xo
 #define glTexSubImage3D MGLD_glTexSubImage3D
 #undef glTexSubImage3DEXT
 #define glTexSubImage3DEXT MGLD_glTexSubImage3D
+
+static __inline__ void MGLD_glClipPlane(GLenum plane, const GLdouble *equation)
+{
+    MiniGLDispatch->GLClipPlane(MGLD_CTX, plane, equation);
+}
+#undef glClipPlane
+#define glClipPlane MGLD_glClipPlane
+
+static __inline__ void MGLD_glGetClipPlane(GLenum plane, GLdouble *equation)
+{
+    MiniGLDispatch->GLGetClipPlane(MGLD_CTX, plane, equation);
+}
+#undef glGetClipPlane
+#define glGetClipPlane MGLD_glGetClipPlane
+
+static __inline__ void MGLD_glLogicOp(GLenum opcode)
+{
+    MiniGLDispatch->GLLogicOp(MGLD_CTX, opcode);
+}
+#undef glLogicOp
+#define glLogicOp MGLD_glLogicOp
+
+static __inline__ void MGLD_glPolygonStipple(const GLubyte *mask)
+{
+    MiniGLDispatch->GLPolygonStipple(MGLD_CTX, mask);
+}
+#undef glPolygonStipple
+#define glPolygonStipple MGLD_glPolygonStipple
+
+static __inline__ void MGLD_glGetPolygonStipple(GLubyte *mask)
+{
+    MiniGLDispatch->GLGetPolygonStipple(MGLD_CTX, mask);
+}
+#undef glGetPolygonStipple
+#define glGetPolygonStipple MGLD_glGetPolygonStipple
 
 
 static __inline__ void MGLD_glOrtho(GLdouble left, GLdouble right, GLdouble bottom, GLdouble top, GLdouble zNear, GLdouble zFar)

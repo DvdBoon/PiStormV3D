@@ -414,6 +414,16 @@ void GLBlendFuncSeparate(GLcontext context, GLenum srcRGB, GLenum dstRGB,
 	context->AlphaFellBack = GL_FALSE;
 }
 
+/* GL 1.1 4.1.9: one of the sixteen ops, GL_CLEAR to GL_SET, applied to every
+ * colour channel while GL_COLOR_LOGIC_OP is enabled -- by the extended draw's
+ * fragment shader, from the tile buffer's colour (drawext.c). */
+void GLLogicOp(GLcontext context, GLenum opcode)
+{
+	if (context->CurrentPrimitive != GL_BASE) { GLFlagError(context, 1, GL_INVALID_OPERATION); return; }
+	if (opcode < GL_CLEAR || opcode > GL_SET) { GLFlagError(context, 1, GL_INVALID_ENUM); return; }
+	context->LogicOp = opcode;
+}
+
 void GLBlendFunc(GLcontext context, GLenum sfactor, GLenum dfactor)
 {
 	/* FAST PATH. An unchanged state is the overwhelmingly common case: games
@@ -649,6 +659,13 @@ static int mgl_QueryState(GLcontext context, GLenum pname, GLfloat *v)
 		case GL_LIGHT4: case GL_LIGHT5: case GL_LIGHT6: case GL_LIGHT7:
 			v[0] = (context->LightMask & (1U << (pname - GL_LIGHT0))) ? 1.0f : 0.0f;
 			return 1;
+		case GL_CLIP_PLANE0: case GL_CLIP_PLANE1: case GL_CLIP_PLANE2:
+		case GL_CLIP_PLANE3: case GL_CLIP_PLANE4: case GL_CLIP_PLANE5:
+			v[0] = (context->ClipPlaneMask & (1U << (pname - GL_CLIP_PLANE0))) ? 1.0f : 0.0f;
+			return 1;
+		case GL_COLOR_LOGIC_OP:      v[0] = (GLfloat)context->ColorLogicOp_State;        return 1;
+		case GL_LOGIC_OP_MODE:       v[0] = (GLfloat)context->LogicOp;                   return 1;
+		case GL_POLYGON_STIPPLE:     v[0] = (GLfloat)context->PolygonStipple_State;      return 1;
 
 		case GL_DEPTH_WRITEMASK:     v[0] = (GLfloat)context->DepthMask;                 return 1;
 
@@ -780,6 +797,7 @@ static int mgl_QueryState(GLcontext context, GLenum pname, GLfloat *v)
 		/* Four: units 2 and 3, and any unit in GL_COMBINE, draw through the
 		 * generated shaders (drawext.c, mglv3d_ExtEmit). */
 		case GL_MAX_TEXTURE_UNITS_ARB: v[0] = (GLfloat)MGL_TEXUNITS; return 1;
+		case GL_MAX_CLIP_PLANES:       v[0] = (GLfloat)MGL_MAX_CLIP_PLANES; return 1;
 		/* GL_EXT_texture_filter_anisotropic: the sampler's own top step,
 		 * 16x (v3d_texture_emit_state). */
 		case GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT: v[0] = 16.0f; return 1;
@@ -1258,6 +1276,10 @@ GLboolean GLIsEnabled(GLcontext context, GLenum cap)
 		case GL_COLOR_MATERIAL:
 		case GL_LIGHT0: case GL_LIGHT1: case GL_LIGHT2: case GL_LIGHT3:
 		case GL_LIGHT4: case GL_LIGHT5: case GL_LIGHT6: case GL_LIGHT7:
+		case GL_CLIP_PLANE0: case GL_CLIP_PLANE1: case GL_CLIP_PLANE2:
+		case GL_CLIP_PLANE3: case GL_CLIP_PLANE4: case GL_CLIP_PLANE5:
+		case GL_COLOR_LOGIC_OP:
+		case GL_POLYGON_STIPPLE:
 		/* The six client-array enables. GL defines these as glIsEnabled names
 		 * as well as glGet ones, and mgl_QueryState answers all six, so they
 		 * belong in this group rather than in arms of their own. A label here
@@ -1299,16 +1321,13 @@ GLboolean GLIsEnabled(GLcontext context, GLenum cap)
 		 * client that asserts on glGetError.
 		 *
 		 * NAMED, from <mgl/gl.h>, so a client can pass one by name too. The
-		 * values are the ones two real GL headers agree on, all 32 of them. */
+		 * values are the ones two real GL headers agree on, all 24 of them. */
 		case GL_LINE_STIPPLE:
-		case GL_POLYGON_SMOOTH: case GL_POLYGON_STIPPLE:
-		case GL_COLOR_LOGIC_OP: case GL_INDEX_LOGIC_OP:
+		case GL_POLYGON_SMOOTH:
+		case GL_INDEX_LOGIC_OP:
 		case GL_TEXTURE_1D:    case GL_AUTO_NORMAL:
 		/* q is not generated -- see glTexGeni. */
 		case GL_TEXTURE_GEN_Q:
-		/* There is no CPU clipper. */
-		case GL_CLIP_PLANE0: case GL_CLIP_PLANE1: case GL_CLIP_PLANE2:
-		case GL_CLIP_PLANE3: case GL_CLIP_PLANE4: case GL_CLIP_PLANE5:
 		/* Evaluators, absent entirely. */
 		case GL_MAP1_COLOR_4: case GL_MAP1_INDEX: case GL_MAP1_NORMAL:
 		case GL_MAP1_TEXTURE_COORD_1: case GL_MAP1_TEXTURE_COORD_2:
@@ -2095,6 +2114,74 @@ extern GLboolean  dl_RecordBitmap(GLcontext context, GLsizei width, GLsizei heig
 extern GLboolean  dl_RecordDrawPixels(GLcontext context, GLsizei width, GLsizei height, GLenum format,
                                       GLenum type, const GLvoid *pixels);
 extern int        tex_PixelBytes(GLenum format, GLenum type, int *elem, GLenum *err);   /* texture.c */
+extern GLboolean  dl_RecordPolygonStipple(GLcontext context, const GLubyte *mask);
+
+/* The 32 x 32 stipple read as glBitmap reads its image -- the unpack state,
+ * MSB first unless GL_UNPACK_LSB_FIRST -- into 32 rows, bit 31 - x pixel x
+ * (dlist.c compiles a glPolygonStipple with it). */
+void px_ReadStipple(GLcontext context, const GLubyte *mask, ULONG *rows)
+{
+	GLint l = context->CurUnpackRowLength > 0 ? context->CurUnpackRowLength : 32;
+	GLint a = context->UnpackAlign;
+	GLint k = ((l + 8 * a - 1) / (8 * a)) * a;
+	GLint i, j;
+
+	for (j = 0; j < 32; j++)
+	{
+		const GLubyte *row = mask + (context->CurUnpackSkipRows + j) * k;
+		ULONG w = 0;
+
+		for (i = 0; i < 32; i++)
+		{
+			GLint b = context->CurUnpackSkipPixels + i;
+
+			if ((row[b >> 3] >> (context->UnpackLsbFirst ? (b & 7) : (7 - (b & 7)))) & 1)
+				w |= 0x80000000UL >> i;
+		}
+		rows[j] = w;
+	}
+}
+
+/* GL 1.1 3.5.2: the polygon stipple, row y for window rows y & 31 counted from
+ * the bottom. The extended draw's fragment shader discards a polygon's
+ * fragments whose bit is 0 while GL_POLYGON_STIPPLE is enabled (drawext.c). */
+void GLPolygonStipple(GLcontext context, const GLubyte *mask)
+{
+	if (context->CurrentPrimitive != GL_BASE) { GLFlagError(context, 1, GL_INVALID_OPERATION); return; }
+	if (g_mglv3d_dl_record && dl_RecordPolygonStipple(context, mask))
+		return;
+	if (mask != NULL)
+		px_ReadStipple(context, mask, context->PolygonStipple);
+}
+
+/* The stipple written out with the pack state, MSB first unless
+ * GL_PACK_LSB_FIRST; the bits around it are left as they are. */
+void GLGetPolygonStipple(GLcontext context, GLubyte *mask)
+{
+	GLint l, a, k, i, j;
+
+	if (context->CurrentPrimitive != GL_BASE) { GLFlagError(context, 1, GL_INVALID_OPERATION); return; }
+	if (mask == NULL)
+		return;
+	l = context->PackRowLength > 0 ? context->PackRowLength : 32;
+	a = context->PackAlign;
+	k = ((l + 8 * a - 1) / (8 * a)) * a;
+	for (j = 0; j < 32; j++)
+	{
+		GLubyte *row = mask + (context->PackSkipRows + j) * k;
+
+		for (i = 0; i < 32; i++)
+		{
+			GLint   b   = context->PackSkipPixels + i;
+			GLubyte bit = (GLubyte)(1 << (context->PackLsbFirst ? (b & 7) : (7 - (b & 7))));
+
+			if (context->PolygonStipple[j] & (0x80000000UL >> i))
+				row[b >> 3] |= bit;
+			else
+				row[b >> 3] &= (GLubyte)~bit;
+		}
+	}
+}
 
 void GLRasterPos4f(GLcontext context, GLfloat x, GLfloat y, GLfloat z, GLfloat w)
 {
@@ -2118,6 +2205,12 @@ void GLRasterPos4f(GLcontext context, GLfloat x, GLfloat y, GLfloat z, GLfloat w
 	context->RasterPosValid = (GLboolean)(c[3] > 0.0f &&
 		c[0] >= -c[3] && c[0] <= c[3] && c[1] >= -c[3] && c[1] <= c[3] &&
 		c[2] >= -c[3] && c[2] <= c[3]);
+	/* And so does one an enabled user clip plane (eye space) clips. */
+	for (i = 0; i < MGL_MAX_CLIP_PLANES && context->RasterPosValid; i++)
+		if ((context->ClipPlaneMask & (1U << i)) &&
+		    context->ClipPlane[i][0] * e[0] + context->ClipPlane[i][1] * e[1] +
+		    context->ClipPlane[i][2] * e[2] + context->ClipPlane[i][3] * e[3] < 0.0f)
+			context->RasterPosValid = GL_FALSE;
 	if (!context->RasterPosValid)
 		return;
 	context->RasterPos[0] = (GLfloat)context->ViewportBox[0] + (c[0] / c[3] + 1.0f) * 0.5f * (GLfloat)context->ViewportBox[2];
