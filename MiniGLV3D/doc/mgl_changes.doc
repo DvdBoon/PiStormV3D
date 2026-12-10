@@ -22,6 +22,33 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
+	1.28 (20261210) - 5 AREAS, one revision for the day.
+	
+	                  USER CLIP PLANES. glClipPlane and glGetClipPlane, six planes enabled as GL_CLIP_PLANE0
+	                  to GL_CLIP_PLANE5 and answered by glIsEnabled and the getters, GL_MAX_CLIP_PLANES 6. A
+	                  draw with a plane enabled is an extended draw whose vertex shader writes each plane's
+	                  distance and whose fragment shader discards below 0; glRasterPos is clipped too,
+	                  glClear, glBitmap and glDrawPixels are not.
+	
+	                  THE EXTENDED DRAW KEEPS WHAT THE OTHER SHADERS DRAW: GL_COLOR_MATERIAL, a real w and
+	                  spot lights on a lit draw, the separate specular colour, smooth points, and the
+	                  blending of a buffer-object draw that only a clip plane makes extended.
+	
+	                  A SINGULAR MODELVIEW stores a glClipPlane plane and a GL_EYE_PLANE as given, with no
+	                  error, GL defining none.
+	
+	                  THE LOGIC OP. glLogicOp and GL_COLOR_LOGIC_OP, GL 1.1's sixteen ops on every colour
+	                  channel, answered by glIsEnabled and GL_LOGIC_OP_MODE. A draw with the op enabled is
+	                  an extended draw whose fragment shader reads the destination from the tile buffer, its
+	                  blending skipped as GL requires; glBitmap and glDrawPixels are drawn without the op.
+	
+	                  THE POLYGON STIPPLE. glPolygonStipple and glGetPolygonStipple, through the pixel
+	                  store's unpack and pack state, GL_UNPACK_LSB_FIRST and GL_PACK_LSB_FIRST included, and
+	                  recorded by a display list; GL_POLYGON_STIPPLE answered by glIsEnabled. A polygon
+	                  drawn with it enabled is an extended draw whose fragment shader reads its window row
+	                  of the pattern and discards where the bit is 0; points, lines and glPolygonMode's
+	                  points and lines are not stippled.
+	
 	1.27 (20261209) - 7 AREAS, one revision for the day.
 	
 	                  THE LOCAL VIEWER. GL_LIGHT_MODEL_LOCAL_VIEWER is acted on: with it GL_TRUE, a lit draw

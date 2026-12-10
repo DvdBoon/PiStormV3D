@@ -247,6 +247,11 @@ mgl.lib/glCompressedTexImage2D
 mgl.lib/glCompressedTexSubImage2D
 mgl.lib/glTexImage3D
 mgl.lib/glTexSubImage3D
+mgl.lib/glClipPlane
+mgl.lib/glGetClipPlane
+mgl.lib/glLogicOp
+mgl.lib/glPolygonStipple
+mgl.lib/glGetPolygonStipple
 
     GLU and GLUT
 
@@ -289,7 +294,7 @@ mgl.lib/glutSolidDodecahedron
 
 mgl.lib/--info--
 
-	$VER: 1.27 (20261209)
+	$VER: 1.28 (20261210)
 
 	THE CHANGELOG IS NOT HERE. It is mgl.lib/--changelog-- in doc/mgl_changes.doc, its
 	own AutoDoc.
@@ -357,18 +362,12 @@ mgl.lib/--info--
 
 	These are absent rather than partial, so no entry below mentions them:
 
-	  - User clip planes: glClipPlane and glGetClipPlane do not exist.
-	    The six GL_CLIP_PLANEn ARE tokens, so glEnable can refuse them and
-	    glIsEnabled can answer GL_FALSE; see glIsEnabled.
-	  - Logic ops: glLogicOp. GL_COLOR_LOGIC_OP and GL_INDEX_LOGIC_OP
-	    ARE tokens, so glEnable refuses them; see glEnable.
 	  - Colour-index framebuffer state: glIndexMask and glClearIndex. The
 	    current index itself is kept -- glIndexi, glIndexiv and
 	    glIndexPointer store it, which is the whole implementation GL asks
 	    for in RGBA mode; see glIndexi.
-	  - Stipple: glLineStipple, glPolygonStipple and glGetPolygonStipple.
-	    GL_LINE_STIPPLE and GL_POLYGON_STIPPLE ARE tokens, so glEnable
-	    refuses them; see glEnable.
+	  - Line stipple: glLineStipple. GL_LINE_STIPPLE IS a token, so
+	    glEnable refuses it; see glEnable.
 	  - The attribute stacks: glPushAttrib, glPopAttrib, glPushClientAttrib
 	    and glPopClientAttrib.
 	  - 1D textures: glTexImage1D, glTexSubImage1D, glCopyTexImage1D and
@@ -382,9 +381,10 @@ mgl.lib/--info--
 	  - Selection and feedback: glRenderMode, glSelectBuffer, glFeedbackBuffer.
 	  - Pixel copies and pixel maps: glCopyPixels, glPixelTransfer,
 	    glPixelMap.
-	  - Display-list capture of state beyond glColor, glNormal3f and
-	    glBindTexture. A list records geometry, those three and glCallList
-	    -- see glNewList.
+	  - Display-list capture of state beyond geometry and the glColor,
+	    glNormal3f, glBindTexture, glCallList, glRasterPos, glPixelZoom,
+	    glBitmap, glDrawPixels and glPolygonStipple calls -- see
+	    glNewList.
 	  - The `i`, `s`, `d` and `b` spellings of most calls, where a provided
 	    spelling is usually a macro onto the float form and an absent one
 	    simply does not exist. glTexCoord and glVertex are the exception:
@@ -1619,10 +1619,10 @@ mgl.lib/MGLSetState
 		These three are named explicitly rather than left to fall through
 		to GL_INVALID_ENUM, and glIsEnabled answers them truthfully.
 		
-		REFUSED, against GL 1.1: GL_CLIP_PLANE0 to GL_CLIP_PLANE5,
-		GL_POLYGON_SMOOTH, GL_TEXTURE_1D and GL_AUTO_NORMAL record
-		GL_INVALID_ENUM. All of them ARE token values in <mgl/gl.h>, so a call
-		can be written and compiled; what is missing is the behaviour.
+		REFUSED, against GL 1.1: GL_POLYGON_SMOOTH, GL_TEXTURE_1D and
+		GL_AUTO_NORMAL record GL_INVALID_ENUM. All of them ARE token values in
+		<mgl/gl.h>, so a call can be written and compiled; what is missing is
+		the behaviour.
 		GL_NORMALIZE, GL_LINE_SMOOTH and GL_STENCIL_TEST are accepted and
 		stored, and glIsEnabled answers them, but none changes rendering: the
 		shader renormalises every transformed normal either way, lines are not
@@ -2569,9 +2569,14 @@ mgl.lib/glBlendFunc
 		mapped, which matters because games re-assert the same blend
 		function constantly.
 
+		THE LOGIC OP SKIPS THE BLEND: while GL_COLOR_LOGIC_OP is enabled,
+		blending is not done, whatever glLogicOp's op, GL_COPY included, as GL
+		1.1 4.1.7 requires; the state set here is kept for when it is
+		disabled.
+
 		SEEALSO
 		glBlendFuncSeparate(), glBlendEquation(), glEnable(),
-		glGetIntegerv()
+		glGetIntegerv(), glLogicOp()
 
 mgl.lib/glBlendFuncSeparate
 
@@ -3244,7 +3249,9 @@ mgl.lib/glEnable
 		glTexGeni and glBindTexture), GL_FOG, GL_SCISSOR_TEST,
 		GL_CULL_FACE, GL_DEPTH_TEST (also recomputes the early-Z direction),
 		GL_POLYGON_OFFSET_FILL, GL_LIGHTING, GL_LIGHT0 to GL_LIGHT7 (both
-		refold the light-times-material products), and MiniGL's own
+		refold the light-times-material products), GL_CLIP_PLANE0 to
+		GL_CLIP_PLANE5 (see glClipPlane), GL_COLOR_LOGIC_OP (see glLogicOp),
+		GL_POLYGON_STIPPLE (see glPolygonStipple), and MiniGL's own
 		MGL_Z_OFFSET and MGL_ARRAY_TRANSFORMATIONS.
 
 		ACTED ON, BUT NARROWLY:
@@ -3282,9 +3289,8 @@ mgl.lib/glEnable
 		error as fatal. Nothing is logged, so a game may make the call every
 		frame.
 
-		Capabilities GL 1.1 has and this driver does not: GL_CLIP_PLANEi,
-		GL_POLYGON_SMOOTH, GL_LINE_STIPPLE, GL_POLYGON_STIPPLE,
-		GL_TEXTURE_1D, GL_COLOR_LOGIC_OP, GL_INDEX_LOGIC_OP, GL_AUTO_NORMAL,
+		Capabilities GL 1.1 has and this driver does not: GL_POLYGON_SMOOTH,
+		GL_LINE_STIPPLE, GL_TEXTURE_1D, GL_INDEX_LOGIC_OP, GL_AUTO_NORMAL,
 		GL_TEXTURE_GEN_Q and the GL_MAP1_ and GL_MAP2_
 		evaluator maps. Enabling one records GL_INVALID_ENUM; disabling one is
 		no error and changes nothing, the capability being off, as glIsEnabled
@@ -3305,7 +3311,8 @@ mgl.lib/glEnable
 
 		SEEALSO
 		glDisable(), glIsEnabled(), glGetBooleanv(), glDepthMask(),
-		glPolygonOffset(), glPolygonMode()
+		glPolygonOffset(), glPolygonMode(), glClipPlane(), glLogicOp(),
+		glPolygonStipple()
 
 mgl.lib/glFinish
 
@@ -3674,6 +3681,14 @@ mgl.lib/glGetBooleanv
 		GL_UNPACK_SKIP_IMAGES and their pack twins, GL_UNPACK_LSB_FIRST and
 		GL_UNPACK_SWAP_BYTES what glPixelStorei set.
 
+		USER CLIP PLANES: GL_MAX_CLIP_PLANES answers 6, and GL_CLIP_PLANE0 to
+		GL_CLIP_PLANE5 whether each is enabled; glGetClipPlane gives a plane's
+		equation.
+
+		THE LOGIC OP AND THE STIPPLE: GL_LOGIC_OP_MODE answers glLogicOp's op,
+		GL_COPY at first, and GL_COLOR_LOGIC_OP and GL_POLYGON_STIPPLE whether
+		each is enabled; glGetPolygonStipple gives the pattern.
+
 		SEEALSO
 		glGetIntegerv(), glGetFloatv(), glGetDoublev(), glGetPointerv(),
 		glIsEnabled()
@@ -4023,10 +4038,10 @@ mgl.lib/glIsEnabled
 		A LEGAL GL 1.1 CAPABILITY THIS DRIVER DOES NOT IMPLEMENT still
 		answers GL_FALSE with NO error, because GL says querying one of
 		those is valid. The list is explicit: GL_POLYGON_SMOOTH,
-		GL_LINE_STIPPLE, GL_POLYGON_STIPPLE, GL_COLOR_LOGIC_OP,
-		GL_INDEX_LOGIC_OP, GL_TEXTURE_1D, GL_AUTO_NORMAL, GL_TEXTURE_GEN_Q,
-		the six GL_CLIP_PLANEn and the eighteen GL_MAP1_/GL_MAP2_ evaluator
-		maps -- 32 names. GL_NORMALIZE, GL_LINE_SMOOTH and GL_STENCIL_TEST
+		GL_LINE_STIPPLE, GL_INDEX_LOGIC_OP, GL_TEXTURE_1D, GL_AUTO_NORMAL,
+		GL_TEXTURE_GEN_Q and the eighteen GL_MAP1_/GL_MAP2_ evaluator maps --
+		24 names.
+		GL_NORMALIZE, GL_LINE_SMOOTH and GL_STENCIL_TEST
 		answer what glEnable set. GL_COLOR_MATERIAL is not among them; see
 		glColorMaterial.
 		
@@ -4374,8 +4389,9 @@ mgl.lib/glPixelStorei
 		glPixelStorei( GLenum, GLint )
 
 		FUNCTION
-		Sets how pixel data is laid out in memory, for texture uploads
-		(unpack) and for glReadPixels (pack).
+		Sets how pixel data is laid out in memory, for texture uploads,
+		glDrawPixels, glBitmap and glPolygonStipple (unpack) and for
+		glReadPixels and glGetPolygonStipple (pack).
 
 		INPUTS
 		pname - GL_UNPACK_ALIGNMENT, GL_UNPACK_ROW_LENGTH,
@@ -4403,13 +4419,12 @@ mgl.lib/glPixelStorei
 
 		GL_UNPACK_SWAP_BYTES is stored per context and applied to the
 		multi-byte texel types of glTexImage2D, glTexImage3D and glDrawPixels.
-		GL_UNPACK_LSB_FIRST is glBitmap's bit order. GL_UNPACK_IMAGE_HEIGHT
-		(the rows of one slice, the image's height when 0) and
-		GL_UNPACK_SKIP_IMAGES (the slices skipped) are glTexImage3D's and
-		glTexSubImage3D's, and a negative one is GL_INVALID_VALUE; their pack
-		twins are stored and answered. GL_PACK_LSB_FIRST is stored and
-		answered but applies only to GL_BITMAP, which glReadPixels does not
-		take.
+		GL_UNPACK_LSB_FIRST is glBitmap's and glPolygonStipple's bit order.
+		GL_UNPACK_IMAGE_HEIGHT (the rows of one slice, the image's height when
+		0) and GL_UNPACK_SKIP_IMAGES (the slices skipped) are glTexImage3D's
+		and glTexSubImage3D's, and a negative one is GL_INVALID_VALUE; their
+		pack twins are stored and answered. GL_PACK_LSB_FIRST is
+		glGetPolygonStipple's bit order; glReadPixels takes no GL_BITMAP.
 
 		The alignment default is 4 for both, as GL specifies. Alignment pads a
 		ROW, so a row is not always the bytes its pixels occupy, and it bites
@@ -4981,8 +4996,8 @@ mgl.lib/glScaled
 		carry the same guard for that reason.
 
 		A zero scale factor is accepted and produces a singular matrix, which
-		makes eye-linear texgen refuse (it needs the inverse) and collapses
-		the geometry.
+		collapses the geometry; glTexGenfv's GL_EYE_PLANE and glClipPlane then
+		store their plane as given, there being no inverse to take it through.
 
 		SEEALSO
 		glScalef(), glRotated(), glTranslated(), glMultMatrixd()
@@ -5244,17 +5259,22 @@ mgl.lib/glTexEnvi
 
 		THE EXTENDED DRAW. A draw with texture unit 2 or 3 enabled, GL_COMBINE
 		on an enabled unit, a cube map (see glBindTexture), GL_REFLECTION_MAP
-		or GL_NORMAL_MAP texgen, or texgen on an enabled unit 1, 2 or 3 (see
-		glTexGeni) is drawn by shaders generated for its texture state and
-		assembled at the first draw that needs them, every unit's mode taken
-		as GL 1.3's combiner for it. Such a draw takes units 2 and 3's
-		coordinates from glMultiTexCoord2fARB in immediate mode and their
-		current coordinate in an array draw; only unit 0's texture matrix
-		applies, and a lit one ignores GL_COLOR_MATERIAL and a real w. Lit, it
-		takes the shaders glLightfv describes, except that a spot light with
-		the viewer at infinity keeps the one-light shader. A buffer-object
-		draw that is an extended one is gathered (see glBufferData). Every
-		other draw keeps the shaders described above.
+		or GL_NORMAL_MAP texgen, texgen on an enabled unit 1, 2 or 3 (see
+		glTexGeni), a user clip plane enabled (see glClipPlane),
+		GL_COLOR_LOGIC_OP enabled (see glLogicOp), or a polygon with
+		GL_POLYGON_STIPPLE enabled (see glPolygonStipple) is drawn by shaders
+		generated for its texture state and assembled at the first draw that
+		needs them, every unit's mode taken as GL 1.3's combiner for it. Such
+		a draw takes units 2 and 3's coordinates from glMultiTexCoord2fARB in
+		immediate mode and their current coordinate in an array draw, and only
+		unit 0's texture matrix applies. Lit, it takes the shaders glLightfv
+		describes, GL_COLOR_MATERIAL and a real w included; a smooth point and
+		the separate specular colour are drawn as glEnable and glLightModelf
+		describe. A buffer-object draw that is an extended one is gathered
+		(see glBufferData), except a blended one that only a clip plane, the
+		logic op or the stipple makes extended, which is drawn blended from
+		its buffers (see glVertexBlendARB). Every other draw keeps the shaders
+		described above.
 
 		THE MODE IS PER TEXTURE UNIT, as GL 1.1 3.8.9 requires, so binding a
 		different texture does not change it. glActiveTextureARB selects which
@@ -5297,8 +5317,8 @@ mgl.lib/glTexGenfv
 		modelview current at this call, which is exactly what GL specifies. A
 		later glRotate or glTranslate therefore leaves the plane fixed in eye
 		space instead of dragging it along with the object. A singular
-		modelview records GL_INVALID_OPERATION and keeps the previous plane
-		rather than storing infinities.
+		modelview has no inverse: the plane is stored as given, and no error
+		is recorded, GL defining none.
 
 		Two spellings of the mode pname are accepted -- this header's
 		positional GL_TEXTURE_GEN_MODE and the real spec value 0x2500 -- so a
@@ -5968,11 +5988,11 @@ mgl.lib/glCallList
 		NOTES
 		A LIST IS CAPTURED VERTEX BATCHES AND A FEW CALLS, NOT A FULL COMMAND
 		STREAM: its blocks, and the glColor, glNormal3f, glBindTexture,
-		glCallList, glRasterPos, glPixelZoom, glBitmap and glDrawPixels calls
-		made outside them, replay in order. Any other call made between
-		glNewList and glEndList executed immediately and is NOT replayed, so a
-		list whose effect depends on a glMatrixMode or glEnable inside it will
-		not reproduce that; see glNewList.
+		glCallList, glRasterPos, glPixelZoom, glBitmap, glDrawPixels and
+		glPolygonStipple calls made outside them, replay in order. Any other
+		call made between glNewList and glEndList executed immediately and is
+		NOT replayed, so a list whose effect depends on a glMatrixMode or
+		glEnable inside it will not reproduce that; see glNewList.
 		
 		An undefined or zero name is silently ignored, which is what GL says.
 		
@@ -7588,14 +7608,14 @@ mgl.lib/glNewList
 		NOTES
 		WHAT IS RECORDED: glBegin/glEnd geometry, and, outside a block,
 		glColor, glNormal3f, glBindTexture, glCallList, glRasterPos,
-		glPixelZoom, glBitmap and glDrawPixels, replayed in the order they
-		were made. glBitmap and glDrawPixels keep a copy of their image, read
-		with the glPixelStorei state of the moment, as GL reads it. Every
-		other GL call between here and glEndList EXECUTES IMMEDIATELY and is
-		not replayed -- glEnable, the matrix calls, glMaterial, a glTexCoord
-		outside a block; real GL records most of them. A block without a
-		glTexCoord of its own keeps the coordinate current when it was
-		compiled.
+		glPixelZoom, glBitmap, glDrawPixels and glPolygonStipple, replayed in
+		the order they were made. glBitmap, glDrawPixels and glPolygonStipple
+		keep a copy of their image, read with the glPixelStorei state of the
+		moment, as GL reads it. Every other GL call between here and glEndList
+		EXECUTES IMMEDIATELY and is not replayed -- glEnable, the matrix
+		calls, glMaterial, a glTexCoord outside a block; real GL records most
+		of them. A block without a glTexCoord of its own keeps the coordinate
+		current when it was compiled.
 		
 		UNDER GL_COMPILE the recorded calls are not run, and glEndList puts
 		back the colour, the normal and all four units' 2D, cube map and
@@ -8431,7 +8451,9 @@ mgl.lib/glBufferData
 		position is 3 floats from a buffer, the primitive is a point, line,
 		line strip, triangle, strip, fan or polygon, and no texgen, texture
 		matrix, wireframe or second texture unit is in play and the draw is
-		not an extended one (see glTexEnvi). A lit draw
+		not an extended one (see glTexEnvi), a blended one that only a clip
+		plane, the logic op or the stipple makes extended excepted (see
+		glVertexBlendARB). A lit draw
 		needs GL_SMOOTH and its normals as 3 floats from a buffer, and under
 		GL_COLOR_MATERIAL its colour as RGBA GL_UNSIGNED_BYTE from a buffer;
 		a textured one its s,t as 2 floats from a buffer. An unlit
@@ -9660,7 +9682,8 @@ mgl.lib/glVertexBlendARB
 		GL_MODELVIEW alone: a lit or GL_FLAT draw, quads and line loops,
 		immediate mode, display lists, client arrays, a disabled weight array
 		or (under the palette) index array, a second texture unit, an extended
-		draw (see glTexEnvi), texgen, a
+		draw other than one a clip plane, the logic op or the stipple alone
+		makes (see glTexEnvi), texgen, a
 		texture matrix, GL_REPLACE or GL_DECAL, and a GL_LINE or GL_POINT
 		polygon mode.
 
@@ -10179,7 +10202,8 @@ mgl.lib/glRasterPos4f
 		their v forms, z 0 and w 1 where the form has none. The v forms are
 		functions in the headers, so `v` is read once.
 
-		A point outside the view volume makes the raster position invalid
+		A point outside the view volume, or on the clipped side of an enabled
+		user clip plane (see glClipPlane), makes the raster position invalid
 		(GL_CURRENT_RASTER_POSITION_VALID GL_FALSE), and the rest of the
 		raster state is left as it was; glBitmap and glDrawPixels then draw
 		nothing.
@@ -10240,6 +10264,9 @@ mgl.lib/glDrawPixels
 		GL_INVALID_OPERATION. With the raster position invalid, nothing is
 		drawn.
 
+		GAP AGAINST GL: GL_COLOR_LOGIC_OP is not applied to the image's
+		fragments; they are written as with it disabled (see glLogicOp).
+
 		SEEALSO
 		glRasterPos4f(), glPixelZoom(), glPixelStorei(), glTexImage2D()
 
@@ -10285,6 +10312,9 @@ mgl.lib/glBitmap
 		With the raster position invalid, nothing is drawn and the position
 		does not move. A negative size is GL_INVALID_VALUE, a call between
 		glBegin and glEnd GL_INVALID_OPERATION.
+
+		GAP AGAINST GL: GL_COLOR_LOGIC_OP is not applied to a bitmap's
+		fragments; they are written as with it disabled (see glLogicOp).
 
 		SEEALSO
 		glRasterPos4f(), glPixelStorei()
@@ -10475,6 +10505,206 @@ mgl.lib/glTexSubImage3D
 
 		SEEALSO
 		glTexImage3D()
+
+mgl.lib/glClipPlane
+
+		NAME
+		glClipPlane
+
+		SYNOPSIS
+		glClipPlane( plane, equation )
+
+		glClipPlane( GLenum, const GLdouble * )
+
+		FUNCTION
+		Sets user clip plane `plane`. While it is enabled
+		(glEnable(GL_CLIP_PLANEn)), a point whose eye coordinates give a x + b
+		y + c z + d w below 0, against the equation taken into eye space, is
+		clipped.
+
+		INPUTS
+		plane - GL_CLIP_PLANE0 to GL_CLIP_PLANE5
+		equation - a, b, c and d, in object coordinates
+
+		NOTES
+		THE PLANE IS TAKEN INTO EYE SPACE ONCE, HERE, through the inverse of
+		the modelview current at this call, as GL specifies, and kept there: a
+		later glTranslate or glRotate leaves it where it is. A singular
+		modelview has no inverse; the plane is then stored as given, and no
+		error is recorded, GL defining none. It is held as GLfloat.
+		GL_MAX_CLIP_PLANES answers 6.
+
+		THE CLIPPING IS PER FRAGMENT: with a plane enabled, the vertex shader
+		writes each enabled plane's distance, and a fragment whose
+		interpolated distance is below 0 is discarded, which leaves the pixels
+		GL's clipping of the primitive leaves. Every such draw is an extended
+		draw (see glTexEnvi), and its fragment shader writes depth, so the
+		hardware's early depth test is off for it.
+
+		NOT CLIPPED, AS IN GL: glClear, and the fragments glBitmap and
+		glDrawPixels make; a glRasterPos on the clipped side of an enabled
+		plane makes the raster position invalid (see glRasterPos4f).
+
+		A call between glBegin and glEnd records GL_INVALID_OPERATION, and a
+		plane past GL_CLIP_PLANE5 GL_INVALID_ENUM, as GL requires; a NULL
+		equation records GL_INVALID_VALUE, where GL defines no error.
+
+		SEEALSO
+		glGetClipPlane(), glEnable(), glRasterPos4f()
+
+mgl.lib/glGetClipPlane
+
+		NAME
+		glGetClipPlane
+
+		SYNOPSIS
+		glGetClipPlane( plane, equation )
+
+		glGetClipPlane( GLenum, GLdouble * )
+
+		FUNCTION
+		Returns user clip plane `plane`'s equation in eye coordinates, as
+		glClipPlane stored it.
+
+		INPUTS
+		plane - GL_CLIP_PLANE0 to GL_CLIP_PLANE5
+		equation - four values, written
+
+		NOTES
+		The four are the stored GLfloat values widened to GLdouble; a plane
+		never set answers 0 0 0 0, GL's initial value.
+
+		A call between glBegin and glEnd records GL_INVALID_OPERATION, and a
+		plane past GL_CLIP_PLANE5 GL_INVALID_ENUM, as GL requires; a NULL
+		equation records GL_INVALID_VALUE, where GL defines no error.
+
+		SEEALSO
+		glClipPlane()
+
+mgl.lib/glLogicOp
+
+		NAME
+		glLogicOp
+
+		SYNOPSIS
+		glLogicOp( opcode )
+
+		glLogicOp( GLenum )
+
+		FUNCTION
+		Sets the logic op used while GL_COLOR_LOGIC_OP is enabled: each colour
+		channel of a fragment, as an 8-bit value, is combined with the
+		framebuffer's by `opcode`, and the result is written in place of the
+		fragment's colour.
+
+		INPUTS
+		opcode - GL_CLEAR, GL_AND, GL_AND_REVERSE, GL_COPY, GL_AND_INVERTED,
+		GL_NOOP, GL_XOR, GL_OR, GL_NOR, GL_EQUIV, GL_INVERT, GL_OR_REVERSE,
+		GL_COPY_INVERTED, GL_OR_INVERTED, GL_NAND or GL_SET
+
+		NOTES
+		THE OP IS APPLIED BY THE FRAGMENT SHADER: every draw with
+		GL_COLOR_LOGIC_OP enabled is an extended draw (see glTexEnvi), whose
+		fragment shader ends by reading the destination from the tile buffer,
+		rounding the fragment's colour to 8 bits a channel, combining the two
+		and writing the result. GL_LOGIC_OP_MODE answers the op, GL_COPY at
+		first.
+
+		BLENDING IS SKIPPED while GL_COLOR_LOGIC_OP is enabled, whatever the
+		op, GL_COPY included, as GL 1.1 4.1.7 requires; the blend state is
+		kept for when it is disabled (see glBlendFunc).
+
+		NOT APPLIED, AS IN GL: glClear. GAPS AGAINST GL: glBitmap and
+		glDrawPixels are drawn as with GL_COLOR_LOGIC_OP disabled, and
+		GL_INDEX_LOGIC_OP, colour-index mode's, is not implemented (see
+		glEnable).
+
+		A call between glBegin and glEnd records GL_INVALID_OPERATION, and an
+		op outside GL_CLEAR to GL_SET GL_INVALID_ENUM, as GL requires; the op
+		is then unchanged.
+
+		SEEALSO
+		glEnable(), glBlendFunc(), glGetIntegerv()
+
+mgl.lib/glPolygonStipple
+
+		NAME
+		glPolygonStipple
+
+		SYNOPSIS
+		glPolygonStipple( mask )
+
+		glPolygonStipple( const GLubyte * )
+
+		FUNCTION
+		Sets the 32 x 32 polygon stipple: while GL_POLYGON_STIPPLE is enabled,
+		a polygon's fragment at window pixel (x, y) is drawn only where bit x
+		mod 32 of row y mod 32 is 1.
+
+		INPUTS
+		mask - 32 rows of 32 bits, the bottom row first, read as glBitmap
+		reads its image
+
+		NOTES
+		THE PATTERN IS READ AS GL READS A BITMAP: rows padded to
+		GL_UNPACK_ALIGNMENT bytes, GL_UNPACK_ROW_LENGTH and the skips in bits,
+		the most significant bit of each byte first unless GL_UNPACK_LSB_FIRST
+		(see glPixelStorei). GL's initial pattern is all ones.
+
+		IT IS FIXED TO THE WINDOW, as GL specifies: row 0 at the window's
+		bottom, column 0 at its left, and in a framebuffer object the object's
+		own bottom left. It applies to polygons only -- triangles,
+		quadrilaterals, polygons and their strips and fans, from glBegin or
+		from arrays. Points and lines are not stippled, nor is a polygon
+		glPolygonMode draws as points or lines.
+
+		THE STIPPLE IS APPLIED BY THE FRAGMENT SHADER: a polygon drawn with
+		GL_POLYGON_STIPPLE enabled is an extended draw (see glTexEnvi), whose
+		fragment shader reads its window row of the pattern and discards the
+		fragment where the bit is 0. That shader writes depth, so the
+		hardware's early depth test is off for the draw.
+
+		A DISPLAY LIST RECORDS IT, with a copy of the pattern read with the
+		glPixelStorei state of the moment, as GL reads it (see glNewList).
+
+		A call between glBegin and glEnd records GL_INVALID_OPERATION, as GL
+		requires, and the pattern is unchanged.
+
+		SEEALSO
+		glGetPolygonStipple(), glEnable(), glPixelStorei(), glPolygonMode()
+
+mgl.lib/glGetPolygonStipple
+
+		NAME
+		glGetPolygonStipple
+
+		SYNOPSIS
+		glGetPolygonStipple( mask )
+
+		glGetPolygonStipple( GLubyte * )
+
+		FUNCTION
+		Writes the polygon stipple glPolygonStipple set: 32 rows of 32 bits,
+		the bottom row first.
+
+		INPUTS
+		mask - the destination, laid out by the pack state
+
+		NOTES
+		WRITTEN AS GL PACKS A BITMAP: rows padded to GL_PACK_ALIGNMENT bytes,
+		GL_PACK_ROW_LENGTH and the skips in bits, the most significant bit of
+		each byte first unless GL_PACK_LSB_FIRST (see glPixelStorei). The
+		destination's bits outside the 32 x 32 are left as they are. GL's
+		initial pattern is all ones.
+
+		A display list does not record it: between glNewList and glEndList it
+		runs at once, as GL specifies.
+
+		A call between glBegin and glEnd records GL_INVALID_OPERATION, as GL
+		requires, and writes nothing.
+
+		SEEALSO
+		glPolygonStipple(), glPixelStorei()
 
 mgl.lib/gluLookAt
 
