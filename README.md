@@ -46,18 +46,22 @@ Beyond GL 1.1, `glGetString(GL_EXTENSIONS)` names these: `GL_MGL_ARB_multitextur
 - **3D textures**, `GL_EXT_texture3D`: `glTexImage3D` and `glTexSubImage3D`,
   drawn as a cube map is.
 
+Of GL 1.1 itself, the six user clip planes (`glClipPlane`), the logic op
+(`glLogicOp`) and the polygon stipple (`glPolygonStipple`) are drawn on the
+GPU, by shaders generated for the draw. The logic op is not applied to
+`glBitmap` and `glDrawPixels`.
+
 Display lists record `glBegin`/`glEnd` geometry and, outside a block,
 `glColor`, `glNormal3f`, `glBindTexture`, `glCallList`, `glRasterPos`,
-`glPixelZoom`, `glBitmap` and `glDrawPixels`. Every other call made while a
-list is compiled runs at once and is not replayed.
+`glPixelZoom`, `glBitmap`, `glDrawPixels` and `glPolygonStipple`. Every other
+call made while a list is compiled runs at once and is not replayed.
 
 ### What it does not have
 
 - the accumulation buffer and the stencil buffer: their calls keep GL's state
   for `glGet`, the stencil test passes and `glAccum` records
   `GL_INVALID_OPERATION`
-- user clip planes
-- logic ops, line and polygon stipple, and the attribute stacks
+- line stipple and the attribute stacks
 - 1D textures, and the texture queries other than `glGetTexParameter*`:
   `glGetTexImage`, `glGetTexLevelParameter*`, `glGetTexGen*`, `glGetTexEnv*`
 - evaluators and NURBS, selection and feedback
@@ -75,17 +79,19 @@ list is compiled runs at once and is not replayed.
 `lib/libminigl_dispatch.a` (built below).
 
 A program built with these headers needs a minigl.library 31.0 with the
-270-slot table: MiniGLOpen refuses one with fewer (earlier 31.0 libraries had
-231, 232 or 251). The dispatch table has 270 slots and the dispatch ABI is 5.
+275-slot table: MiniGLOpen refuses one with fewer (earlier 31.0 libraries had
+231, 232, 251 or 270). The dispatch table has 275 slots and the dispatch ABI is 5.
 The first 215 slots match the Amiberry MiniGL 30.4 SDK, including
 `glTexParameterf`; 216-232 are the framebuffer-object calls, 233-236
 `glTexParameterfv`/`iv` and `glGetTexParameterfv`/`iv`, 237-251 the
 GL_ARB_vertex_blend and GL_ARB_matrix_palette calls, 252-262 `glStencilFunc`,
 `glStencilOp`, `glStencilMask`, `glClearStencil`, `glAccum`, `glClearAccum`,
 `glDrawRangeElements`, `glColorSubTable` and the three colour-table queries,
-and 263-270 `glRasterPos4f` (every `glRasterPos` form goes through it),
+263-270 `glRasterPos4f` (every `glRasterPos` form goes through it),
 `glDrawPixels`, `glBitmap`, `glPixelZoom`, `glCompressedTexImage2D`,
-`glCompressedTexSubImage2D`, `glTexImage3D` and `glTexSubImage3D`.
+`glCompressedTexSubImage2D`, `glTexImage3D` and `glTexSubImage3D`, 271-272
+`glClipPlane` and `glGetClipPlane`, 273 `glLogicOp`, and 274-275
+`glPolygonStipple` and `glGetPolygonStipple`.
 On PiStorm, `glTexParameterf` accepts the same parameters as
 `glTexParameteri` (filters, wraps, the base/max level, the min/max LOD, the
 anisotropy), as whole numbers; `glTexParameterfv`/`iv` also take
