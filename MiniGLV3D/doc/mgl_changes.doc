@@ -22,7 +22,7 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
-	1.29 (20261212) - 6 AREAS, one revision for the day.
+	1.29 (20261212) - 8 AREAS, one revision for the day.
 	
 	                  GPU BLOCKS THAT ARE OVERWRITTEN WHOLE ARE ALLOCATED UNCLEARED: a texture
 	                  rename's new block and the GPU copies of buffer objects and display lists come
@@ -44,6 +44,14 @@ mgl.lib/--changelog--
 	                  EACH TEXTURE UNIT HAS ITS OWN TEXTURE MATRIX AND STACK, addressed by the
 	                  GL_TEXTURE calls through glActiveTextureARB and applied to that unit's
 	                  coordinates; GL_TEXTURE_MATRIX and GL_TEXTURE_STACK_DEPTH answer the active unit's.
+
+	                  A PALETTE CHANGE EXPANDS THE KEPT INDICES STRAIGHT INTO THE TEXTURE'S GPU BLOCK,
+	                  through the palette. A texture drawn earlier in the frame gets a new block first;
+	                  when level 0 is its only level, nothing is copied into that block.
+
+	                  A TEXTURE UPLOAD, A BUFFER OBJECT'S GPU COPY AND A DISPLAY LIST'S GPU COPY MAKE NO
+	                  CACHE CALL OF THEIR OWN: the clean of the whole data cache before every submit
+	                  covers what the CPU wrote.
 
 	1.28 (20261210) - 5 AREAS, one revision for the day.
 	
