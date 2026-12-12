@@ -79,8 +79,8 @@ call made while a list is compiled runs at once and is not replayed.
 `lib/libminigl_dispatch.a` (built below).
 
 A program built with these headers needs a minigl.library 31.0 with the
-275-slot table: MiniGLOpen refuses one with fewer (earlier 31.0 libraries had
-231, 232, 251 or 270). The dispatch table has 275 slots and the dispatch ABI is 5.
+275-slot table: MiniGLOpen refuses one with fewer. The dispatch table has 275
+slots and the dispatch ABI is 5.
 The first 215 slots match the Amiberry MiniGL 30.4 SDK, including
 `glTexParameterf`; 216-232 are the framebuffer-object calls, 233-236
 `glTexParameterfv`/`iv` and `glGetTexParameterfv`/`iv`, 237-251 the
@@ -151,7 +151,7 @@ and why; `-fno-strict-aliasing` in particular is not optional.
 - **The V3D assembler and hardware headers**: Macoy Madson, MIT licence, with
   code from Mesa (Broadcom 2016 and 2017, VMware 2008).
 - **Buffer objects**, lit vertex arrays with a normal per vertex, buffer copies
-  recycled through the texture pool, display lists drawn from a GPU copy, and
+  held until the GPU has read them, display lists drawn from a GPU copy, and
   the submit task stopping with its context: patches by ladislawv.
   `gl/src/buffer.c` is MIT for its own code.
 - **minigl-shared-library**: started by SteffenHaeuser in his PiStorm-3D_CM4
