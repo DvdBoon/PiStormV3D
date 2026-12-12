@@ -1614,9 +1614,14 @@ static __inline__ void MGLD_glTexCoordPointer(GLint size, GLenum type, GLsizei s
 #undef glTexCoordPointer
 #define glTexCoordPointer MGLD_glTexCoordPointer
 
+/* A float, through glTexEnvfv's slot, so a fractional GL_TEXTURE_LOD_BIAS_EXT
+ * survives; GL_TEXTURE_ENV_COLOR, four floats, stays glTexEnvi's refusal. */
 static __inline__ void MGLD_glTexEnvf(GLenum target, GLenum pname, GLfloat param)
 {
-    MiniGLDispatch->GLTexEnvi(MGLD_CTX, target, pname, (GLint)param);
+    if (pname == GL_TEXTURE_ENV_COLOR)
+        MiniGLDispatch->GLTexEnvi(MGLD_CTX, target, pname, (GLint)param);
+    else
+        MiniGLDispatch->GLTexEnvfv(MGLD_CTX, target, pname, &param);
 }
 #undef glTexEnvf
 #define glTexEnvf MGLD_glTexEnvf

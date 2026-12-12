@@ -56,7 +56,8 @@ enum {
 enum {
     V3D_TEXWRAP_REPEAT = 0,
     V3D_TEXWRAP_CLAMP,
-    V3D_TEXWRAP_BORDER   /* V3D_WRAP_MODE_BORDER, v3d_texture_alloc's default -- GL_CLAMP_TO_BORDER (GL_ARB_texture_border_clamp) is the one GL wrap mode that maps to it */
+    V3D_TEXWRAP_BORDER,  /* V3D_WRAP_MODE_BORDER, v3d_texture_alloc's default -- GL_CLAMP_TO_BORDER (GL_ARB_texture_border_clamp) is the one GL wrap mode that maps to it */
+    V3D_TEXWRAP_MIRROR   /* V3D_WRAP_MODE_MIRROR: GL_MIRRORED_REPEAT (GL_ARB_texture_mirrored_repeat) */
 };
 
 /*
@@ -535,8 +536,12 @@ void v3d_texture_convert_row(v3d_u32* dst, const v3d_u8* src, v3d_u32 count, v3d
  * reference, via *outTextureShaderStateAddress/
  * *outTextureSamplerStateAddress -- caller still owns building the TMU
  * config uniform words and the shader state record itself.
+ *
+ * lod_bias: the unit's GL_TEXTURE_LOD_BIAS_EXT in the sampler's s8.8 form
+ * (256 = 1.0), added by the TMU to every LOD it computes.
  */
 void v3d_texture_emit_state(V3DDevice* device, V3DContext* context, V3DTexture* tex,
-                             ULONG* outTextureShaderStateAddress, ULONG* outTextureSamplerStateAddress);
+                             ULONG* outTextureShaderStateAddress, ULONG* outTextureSamplerStateAddress,
+                             short lod_bias);
 
 #endif /* V3D_TEXTURE_H */

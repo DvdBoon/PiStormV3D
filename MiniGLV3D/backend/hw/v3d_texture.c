@@ -1191,8 +1191,21 @@ static v3d_u32 v3d_texture_border(const V3DTexture* tex, v3d_u32* word)
     return V3D_BORDER_COLOR_FOLLOWS;
 }
 
+/* The sampler's wrap field for a V3D_TEXWRAP_* value. */
+static v3d_u32 v3d_texture_wrap_hw(v3d_u8 wrap)
+{
+    switch (wrap)
+    {
+        case V3D_TEXWRAP_REPEAT: return V3D_WRAP_MODE_REPEAT;
+        case V3D_TEXWRAP_CLAMP:  return V3D_WRAP_MODE_CLAMP;
+        case V3D_TEXWRAP_MIRROR: return V3D_WRAP_MODE_MIRROR;
+    }
+    return V3D_WRAP_MODE_BORDER;
+}
+
 void v3d_texture_emit_state(V3DDevice* device, V3DContext* context, V3DTexture* tex,
-                             ULONG* outTextureShaderStateAddress, ULONG* outTextureSamplerStateAddress)
+                             ULONG* outTextureShaderStateAddress, ULONG* outTextureSamplerStateAddress,
+                             short lod_bias)
 {
     char* tiledData = (char*)V3D_ALIGN_UP((v3d_uintptr)tex->texture_mem.hostptr, 256);
     v3d_texture_shader_state* ts;
@@ -1370,15 +1383,14 @@ void v3d_texture_emit_state(V3DDevice* device, V3DContext* context, V3DTexture* 
      * see tex_GLMipFilterNearest. */
     ss->mip_filter_nearest = tex->mip_filter_nearest ? 1 : 0;
     ss->depth_compare_function = V3D_COMPARE_FUNC_NEVER;
-    ss->wrap_s = (tex->wrap_s == V3D_TEXWRAP_REPEAT) ? V3D_WRAP_MODE_REPEAT :
-                 (tex->wrap_s == V3D_TEXWRAP_CLAMP)  ? V3D_WRAP_MODE_CLAMP  : V3D_WRAP_MODE_BORDER;
-    ss->wrap_t = (tex->wrap_t == V3D_TEXWRAP_REPEAT) ? V3D_WRAP_MODE_REPEAT :
-                 (tex->wrap_t == V3D_TEXWRAP_CLAMP)  ? V3D_WRAP_MODE_CLAMP  : V3D_WRAP_MODE_BORDER;
+    ss->wrap_s = v3d_texture_wrap_hw(tex->wrap_s);
+    ss->wrap_t = v3d_texture_wrap_hw(tex->wrap_t);
     /* A cube map's GL_TEXTURE_WRAP_R, as MESA sets wrap_r from the sampler
      * state; a 2D texture's stays the memset's REPEAT. */
     if (tex->cube || tex->dim3)
-        ss->wrap_r = (tex->wrap_r == V3D_TEXWRAP_REPEAT) ? V3D_WRAP_MODE_REPEAT :
-                     (tex->wrap_r == V3D_TEXWRAP_CLAMP)  ? V3D_WRAP_MODE_CLAMP  : V3D_WRAP_MODE_BORDER;
+        ss->wrap_r = v3d_texture_wrap_hw(tex->wrap_r);
+    /* GL_EXT_texture_lod_bias, s8.8 (MESA's fixed_bias = lod_bias). */
+    ss->fixed_bias = (v3d_u16)lod_bias;
     /* LOD clamp. With a real chain, open the range up to the levels that
      * actually exist -- anything narrower would lock sampling to one level and
      * defeat the point of having uploaded a chain.
@@ -1463,6 +1475,7 @@ void v3d_texture_emit_state(V3DDevice* device, V3DContext* context, V3DTexture* 
     swivel24[1] = temp;
 
     swivel16 = (UWORD*)ss;
+    swivel16[2] = LE16(swivel16[2]);   /* fixed_bias, bytes 4-5 */
     swivel16[3] = LE16(swivel16[3]);
 
     /* The border colour's own four words, little-endian like the rest;

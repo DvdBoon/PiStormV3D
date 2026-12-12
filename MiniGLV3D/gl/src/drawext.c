@@ -1319,7 +1319,8 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 	 * (the variant path's state-record cache is draw.c's). */
 	for (u = 0; u < V3D_GEN_UNITS; u++)
 		if (tex[u] != NULL)
-			v3d_texture_emit_state(&context->device, backend, tex[u], &ts_addr[u], &ss_addr[u]);
+			v3d_texture_emit_state(&context->device, backend, tex[u], &ts_addr[u], &ss_addr[u],
+			                       (short)(context->TexLodBias[u] * 256.0f));
 
 	default_attr_values_address = d_ExtDefaultAttrs(context, sm, sb);
 
@@ -1891,7 +1892,8 @@ GLboolean mglv3d_ExtEmitSkin(GLcontext context, const d_vbo_draw* d, UBYTE primT
 	sm = &backend->state_mem[backend->build_slot];
 	backend->current_buf = sb;
 	if (t0 != NULL)
-		v3d_texture_emit_state(&context->device, backend, t0, &ts_addr[0], &ss_addr[0]);
+		v3d_texture_emit_state(&context->device, backend, t0, &ts_addr[0], &ss_addr[0],
+		                       (short)(context->TexLodBias[0] * 256.0f));
 	default_attr_values_address = d_ExtDefaultAttrs(context, sm, sb);
 	/* The current colour, four bytes read at stride 0, for a draw with no
 	 * colour array (fixed_color lies in memory as R,G,B,A). */

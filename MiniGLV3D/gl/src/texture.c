@@ -795,12 +795,47 @@ static void tex_SetCombine(GLcontext context, GLenum pname, GLint iv, GLfloat fv
  * clamps the shader's result anyway, but a negative component would darken
  * rather than count as zero.
  */
+/* GL_EXT_texture_lod_bias: the active unit's bias, held to
+ * +-GL_MAX_TEXTURE_LOD_BIAS_EXT (TEX_MAX_LOD_BIAS, the TMU's LOD range). */
+#define TEX_MAX_LOD_BIAS 15.0f
+
+static void tex_SetLodBias(GLcontext context, GLenum pname, GLfloat bias)
+{
+	int unit = (int)context->ActiveTexture;
+
+	if (pname != GL_TEXTURE_LOD_BIAS_EXT || unit >= MGL_TEXUNITS)
+	{
+		GLFlagError(context, 1, GL_INVALID_ENUM);
+		return;
+	}
+	if (bias > TEX_MAX_LOD_BIAS)  bias = TEX_MAX_LOD_BIAS;
+	if (bias < -TEX_MAX_LOD_BIAS) bias = -TEX_MAX_LOD_BIAS;
+	context->TexLodBias[unit] = bias;
+}
+
+/* glTexEnvf: a float, as GL defines it, so a fractional LOD bias survives;
+ * every other pname as glTexEnvi takes it. */
+void GLTexEnvf(GLcontext context, GLenum target, GLenum pname, GLfloat param)
+{
+	if (target == GL_TEXTURE_FILTER_CONTROL_EXT)
+		tex_SetLodBias(context, pname, param);
+	else if (target == GL_TEXTURE_ENV && pname != GL_TEXTURE_ENV_COLOR)
+		GLTexEnvfv(context, target, pname, &param);
+	else
+		GLTexEnvi(context, target, pname, (GLint)param);
+}
+
 void GLTexEnvfv(GLcontext context, GLenum target, GLenum pname, const GLfloat *params)
 {
 	int unit = (int)context->ActiveTexture;
 	GLfloat *colour;
 	int i;
 
+	if (target == GL_TEXTURE_FILTER_CONTROL_EXT && params != NULL)
+	{
+		tex_SetLodBias(context, pname, params[0]);
+		return;
+	}
 	if (target != GL_TEXTURE_ENV || params == NULL)
 	{
 		GLFlagError(context, 1, GL_INVALID_ENUM);
@@ -925,7 +960,8 @@ void tex_SetMagFilter(GLcontext context, GLenum mag)
  * TMU's clamp -- which IS clamp-to-edge (GL_CLAMP's blend into the border
  * colour at the edge under GL_LINEAR is not done) -- and GL_CLAMP_TO_BORDER
  * (GL_ARB_texture_border_clamp) on the TMU's border, which samples the
- * texture's GL_TEXTURE_BORDER_COLOR outside [0,1]. Anything else is
+ * texture's GL_TEXTURE_BORDER_COLOR outside [0,1], and GL_MIRRORED_REPEAT
+ * (GL_ARB_texture_mirrored_repeat) on the TMU's mirror. Anything else is
  * GL_INVALID_ENUM and leaves the mode as it was. */
 static int tex_WrapMode(GLcontext context, GLenum wrap, v3d_u8 *mode)
 {
@@ -935,6 +971,7 @@ static int tex_WrapMode(GLcontext context, GLenum wrap, v3d_u8 *mode)
 		case GL_CLAMP:
 		case GL_CLAMP_TO_EDGE:   *mode = V3D_TEXWRAP_CLAMP;  return 1;
 		case GL_CLAMP_TO_BORDER: *mode = V3D_TEXWRAP_BORDER; return 1;
+		case GL_MIRRORED_REPEAT: *mode = V3D_TEXWRAP_MIRROR; return 1;
 		default:
 			GLFlagError(context, 1, GL_INVALID_ENUM);
 			return 0;
@@ -981,15 +1018,20 @@ void tex_SetWrapT(GLcontext context, GLenum wrap_t)
 void GLTexEnvi(GLcontext context, GLenum target, GLenum pname, GLint param)
 {
 	/*
-	 * target, pname AND param ARE ALL VALIDATED. gl.h maps glTexEnvf and
-	 * glTexEnviv onto this function, so an unchecked `param` would be installed
-	 * as the environment mode from any of those spellings.
+	 * target, pname AND param ARE ALL VALIDATED. gl.h maps glTexEnviv onto
+	 * this function, and a library client's glTexEnvi comes here, so an
+	 * unchecked `param` would be installed as the environment mode.
 	 *
 	 * GL_TEXTURE_ENV_COLOR is refused here: it needs four floats, which this
 	 * signature cannot carry, and GLTexEnvfv takes it instead. Every glTexEnv*
 	 * call across glquake, quake2, ioq3 and h2 passes GL_TEXTURE_ENV_MODE, so
 	 * no game reaches that refusal.
 	 */
+	if (target == GL_TEXTURE_FILTER_CONTROL_EXT)
+	{
+		tex_SetLodBias(context, pname, (GLfloat)param);
+		return;
+	}
 	if (target != GL_TEXTURE_ENV)
 	{
 		GLFlagError(context, 1, GL_INVALID_ENUM);
@@ -1454,6 +1496,7 @@ static GLint tex_V3DWrap2GL(v3d_u8 wrap, int gl_clamp)
 	{
 		case V3D_TEXWRAP_CLAMP:  return gl_clamp ? GL_CLAMP : GL_CLAMP_TO_EDGE;
 		case V3D_TEXWRAP_BORDER: return GL_CLAMP_TO_BORDER;
+		case V3D_TEXWRAP_MIRROR: return GL_MIRRORED_REPEAT;
 	}
 	return GL_REPEAT;
 }

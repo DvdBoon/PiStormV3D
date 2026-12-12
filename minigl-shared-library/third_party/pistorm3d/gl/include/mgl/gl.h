@@ -666,6 +666,18 @@ typedef unsigned int    GLenum;
 #define GL_CLAMP_TO_BORDER               0x812D
 #define GL_CLAMP_TO_BORDER_ARB           0x812D
 #define GL_CLAMP_TO_BORDER_SGIS          0x812D
+
+/* GL_ARB_texture_mirrored_repeat (GL 1.4's GL_MIRRORED_REPEAT), a wrap mode
+ * that repeats the texture mirrored every other time, and
+ * GL_EXT_texture_lod_bias: glTexEnvf(GL_TEXTURE_FILTER_CONTROL_EXT,
+ * GL_TEXTURE_LOD_BIAS_EXT, bias), added to every LOD the active unit
+ * computes, within GL_MAX_TEXTURE_LOD_BIAS_EXT either way (texture.c,
+ * others.c). APPENDED, with REAL OpenGL values. */
+#define GL_MIRRORED_REPEAT               0x8370
+#define GL_MIRRORED_REPEAT_ARB           0x8370
+#define GL_TEXTURE_FILTER_CONTROL_EXT    0x8500
+#define GL_TEXTURE_LOD_BIAS_EXT          0x8501
+#define GL_MAX_TEXTURE_LOD_BIAS_EXT      0x84FD
 #define GL_TEXTURE_MAX_ANISOTROPY_EXT    0x84FE
 #define GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT 0x84FF
 
@@ -870,6 +882,7 @@ void        GLTexCoord2fv(GLcontext context, GLfloat *v);
 void        GLTexCoord4f(GLcontext context, GLfloat s, GLfloat t, GLfloat r, GLfloat q);
 void        GLTexCoord4fv(GLcontext context, GLfloat *v);
 void        GLTexEnvi(GLcontext context, GLenum target, GLenum pname, GLint param);
+void        GLTexEnvf(GLcontext context, GLenum target, GLenum pname, GLfloat param);
 void        GLTexEnvfv(GLcontext context, GLenum target, GLenum pname, const GLfloat *params);
 void        GLTexGeni(GLcontext context, GLenum coord, GLenum mode, GLenum map);
 void        GLCopyTexSubImage2D(GLcontext context, GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint x, GLint y, GLsizei width, GLsizei height);
@@ -2003,7 +2016,7 @@ void        GLGetPolygonStipple(GLcontext context, GLubyte *mask);
 
 #define glcopTexEnvi(target, pname, param) GLTexEnvi(mini_CurrentContext, target, pname, param)
 
-#define glTexEnvf(target, pname, param)  GLTexEnvi(mini_CurrentContext, target, pname, (GLint)param)
+#define glTexEnvf(target, pname, param)  GLTexEnvf(mini_CurrentContext, target, pname, (GLfloat)(param))
 
 #define glTexEnvi(target, pname, param)  GLTexEnvi(mini_CurrentContext, target, pname, (GLint)param)
 

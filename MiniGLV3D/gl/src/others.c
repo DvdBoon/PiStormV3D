@@ -801,6 +801,8 @@ static int mgl_QueryState(GLcontext context, GLenum pname, GLfloat *v)
 		/* GL_EXT_texture_filter_anisotropic: the sampler's own top step,
 		 * 16x (v3d_texture_emit_state). */
 		case GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT: v[0] = 16.0f; return 1;
+		/* GL_EXT_texture_lod_bias: the TMU's LOD range (texture.c, tex_SetLodBias). */
+		case GL_MAX_TEXTURE_LOD_BIAS_EXT:  v[0] = 15.0f; return 1;
 		/* A cube map's face is a 2D texture's level 0, the same limit. */
 		case GL_MAX_CUBE_MAP_TEXTURE_SIZE: v[0] = (GLfloat)MGL_MAX_TEXTURE_SIZE; return 1;
 		case GL_MAX_3D_TEXTURE_SIZE:       v[0] = (GLfloat)MGL_MAX_3D_TEXTURE_SIZE; return 1;
@@ -1062,7 +1064,7 @@ const GLubyte * GLGetString(GLcontext context, GLenum name)
 			 * (texcube.c). GL_ARB_texture_compression with
 			 * GL_EXT_texture_compression_s3tc's four formats, kept as the
 			 * TMU's BC1-3; GL_EXT_texture3D, drawn as a cube map is. */
-			return (const GLubyte*)"GL_MGL_ARB_multitexture GL_EXT_compiled_vertex_array GL_MGL_packed_pixels GL_EXT_color_table GL_EXT_paletted_texture GL_EXT_shared_texture_palette GL_ARB_vertex_buffer_object GL_EXT_framebuffer_object GL_EXT_texture_env_add GL_SGIS_texture_edge_clamp GL_EXT_texture_edge_clamp GL_EXT_bgra GL_EXT_rescale_normal GL_SGIS_texture_lod GL_EXT_separate_specular_color GL_ARB_texture_border_clamp GL_EXT_texture_filter_anisotropic GL_ARB_texture_env_combine GL_ARB_texture_env_dot3 GL_ARB_texture_env_crossbar GL_ARB_texture_cube_map GL_EXT_texture_cube_map GL_ARB_texture_compression GL_EXT_texture_compression_s3tc GL_EXT_texture3D";
+			return (const GLubyte*)"GL_MGL_ARB_multitexture GL_EXT_compiled_vertex_array GL_MGL_packed_pixels GL_EXT_color_table GL_EXT_paletted_texture GL_EXT_shared_texture_palette GL_ARB_vertex_buffer_object GL_EXT_framebuffer_object GL_EXT_texture_env_add GL_SGIS_texture_edge_clamp GL_EXT_texture_edge_clamp GL_EXT_bgra GL_EXT_rescale_normal GL_SGIS_texture_lod GL_EXT_separate_specular_color GL_ARB_texture_border_clamp GL_EXT_texture_filter_anisotropic GL_ARB_texture_mirrored_repeat GL_EXT_texture_lod_bias GL_ARB_texture_env_combine GL_ARB_texture_env_dot3 GL_ARB_texture_env_crossbar GL_ARB_texture_cube_map GL_EXT_texture_cube_map GL_ARB_texture_compression GL_EXT_texture_compression_s3tc GL_EXT_texture3D";
 
 		/*
 		 * GL says an unrecognised name is GL_INVALID_ENUM and the return is 0.

@@ -1488,6 +1488,9 @@ struct GLcontext_t
 	 * upload: each texture's own palette and its level 0 index image, kept so
 	 * the texels can be expanded again when the palette in effect changes. */
 	void                   *TexPalettes;
+	/* GL_EXT_texture_lod_bias, per unit (texture.c, tex_SetLodBias): added to
+	 * every LOD the unit's TMU computes (the sampler's fixed bias). 0 at first. */
+	GLfloat                 TexLodBias[MGL_TEXUNITS];
 };
 
 /* Stencil bitplanes in the framebuffer: none (see StencilTest_State). */

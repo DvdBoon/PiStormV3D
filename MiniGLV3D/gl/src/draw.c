@@ -1642,6 +1642,7 @@ typedef struct
 	v3d_u32     lod_key;            /* V3DTexture.lod_key: the four GL_SGIS_texture_lod values */
 	v3d_u32     border_key;         /* V3DTexture.border_key: GL_TEXTURE_BORDER_COLOR */
 	v3d_u8      max_aniso, no_alpha;
+	short       lod_bias;           /* the unit's GL_TEXTURE_LOD_BIAS_EXT, s8.8 (d_LodBias) */
 } d_texcache_entry;
 
 static d_texcache_entry s_texcache[D_TEXCACHE_SIZE];
@@ -1653,11 +1654,19 @@ static inline d_texcache_entry* d_TexCacheSlot(const V3DTexture* tex)
 	return &s_texcache[((p >> 4) ^ (p >> 10)) & (D_TEXCACHE_SIZE - 1)];
 }
 
-static inline int d_TexCacheHit(const d_texcache_entry* e, const V3DTexture* tex, const v3d_u8* sb_start, ULONG fpcr)
+/* A unit's GL_TEXTURE_LOD_BIAS_EXT in the sampler's s8.8 (texture.c holds it
+ * to +-15, so it fits). */
+static inline short d_LodBias(GLcontext context, int unit)
+{
+	return (short)(context->TexLodBias[unit] * 256.0f);
+}
+
+static inline int d_TexCacheHit(const d_texcache_entry* e, const V3DTexture* tex, const v3d_u8* sb_start, ULONG fpcr,
+                                short lod_bias)
 {
 	/* Every field XORed and ORed into one word, so a hit costs one branch
 	 * rather than one per field. */
-	return (((ULONG)e->tex ^ (ULONG)tex) | (e->gen ^ g_v3d_cl_generation) |
+	return (((ULONG)e->tex ^ (ULONG)tex) | (e->gen ^ g_v3d_cl_generation) | (ULONG)(e->lod_bias ^ lod_bias) |
 	        ((ULONG)e->sb_start ^ (ULONG)sb_start) | (e->fpcr ^ fpcr) |
 	        ((ULONG)e->hostptr ^ (ULONG)tex->texture_mem.hostptr) | (e->level0_offset ^ tex->levels[0].offset) |
 	        (ULONG)(e->width ^ tex->width) | (ULONG)(e->height ^ tex->height) |
@@ -1672,9 +1681,10 @@ static inline int d_TexCacheHit(const d_texcache_entry* e, const V3DTexture* tex
 /* After v3d_texture_emit_state: sb_start is read now, so a claim that grew
  * state_buf is already reflected in the key. */
 static inline void d_TexCacheFill(d_texcache_entry* e, V3DTexture* tex, const v3d_static_buffer* sb, ULONG fpcr,
-                                  ULONG ts_addr, ULONG ss_addr)
+                                  ULONG ts_addr, ULONG ss_addr, short lod_bias)
 {
 	e->tex                = tex;
+	e->lod_bias           = lod_bias;
 	e->sb_start           = sb->start;
 	e->hostptr            = tex->texture_mem.hostptr;
 	e->gen                = g_v3d_cl_generation;
@@ -3298,8 +3308,9 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	if (textured)
 	{
 		d_texcache_entry* e = d_TexCacheSlot(bound_tex);
+		short bias = d_LodBias(context, 0);
 
-		if (d_TexCacheHit(e, bound_tex, sb->start, fpcr))
+		if (d_TexCacheHit(e, bound_tex, sb->start, fpcr, bias))
 		{
 			textureShaderStateAddress = e->ts_addr;
 			textureSamplerStateAddress = e->ss_addr;
@@ -3307,8 +3318,8 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 		else
 		{
 			v3d_texture_emit_state(&context->device, backend, bound_tex,
-			                        &textureShaderStateAddress, &textureSamplerStateAddress);
-			d_TexCacheFill(e, bound_tex, sb, fpcr, textureShaderStateAddress, textureSamplerStateAddress);
+			                        &textureShaderStateAddress, &textureSamplerStateAddress, bias);
+			d_TexCacheFill(e, bound_tex, sb, fpcr, textureShaderStateAddress, textureSamplerStateAddress, bias);
 		}
 		tex0_entry = e;
 	}
@@ -3329,8 +3340,9 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	if (multitextured)
 	{
 		d_texcache_entry* e = d_TexCacheSlot(bound_tex2);
+		short bias = d_LodBias(context, 1);
 
-		if (d_TexCacheHit(e, bound_tex2, sb->start, fpcr))
+		if (d_TexCacheHit(e, bound_tex2, sb->start, fpcr, bias))
 		{
 			textureShaderStateAddress2 = e->ts_addr;
 			textureSamplerStateAddress2 = e->ss_addr;
@@ -3338,8 +3350,8 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 		else
 		{
 			v3d_texture_emit_state(&context->device, backend, bound_tex2,
-			                        &textureShaderStateAddress2, &textureSamplerStateAddress2);
-			d_TexCacheFill(e, bound_tex2, sb, fpcr, textureShaderStateAddress2, textureSamplerStateAddress2);
+			                        &textureShaderStateAddress2, &textureSamplerStateAddress2, bias);
+			d_TexCacheFill(e, bound_tex2, sb, fpcr, textureShaderStateAddress2, textureSamplerStateAddress2, bias);
 		}
 	}
 
