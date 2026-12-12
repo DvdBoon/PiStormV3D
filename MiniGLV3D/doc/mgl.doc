@@ -294,7 +294,7 @@ mgl.lib/glutSolidDodecahedron
 
 mgl.lib/--info--
 
-	$VER: 1.28 (20261210)
+	$VER: 1.29 (20261212)
 
 	THE CHANGELOG IS NOT HERE. It is mgl.lib/--changelog-- in doc/mgl_changes.doc, its
 	own AutoDoc.

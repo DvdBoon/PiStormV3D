@@ -22,6 +22,15 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
+	1.29 (20261212) - 2 AREAS, one revision for the day.
+	
+	                  GPU BLOCKS THAT ARE OVERWRITTEN WHOLE COME FROM AN EXEC MEMORY POOL: a texture
+	                  rename's new block and the GPU copies of buffer objects and display lists, one pool
+	                  per context, not cleared. The driver keeps no recycled blocks of its own.
+	
+	                  A CONTEXT FREES ITS OWN MEMORY WITHOUT WRITING INTO IT AFTERWARDS, in
+	                  mglDeleteContext and when a create fails.
+
 	1.28 (20261210) - 5 AREAS, one revision for the day.
 	
 	                  USER CLIP PLANES. glClipPlane and glGetClipPlane, six planes enabled as GL_CLIP_PLANE0
