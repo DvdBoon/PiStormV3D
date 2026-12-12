@@ -2724,7 +2724,25 @@ typedef struct {
 	GLenum   own_format;
 	GLubyte *index;      /* level 0's indices, w x h, tightly packed; NULL: none */
 	GLint    w, h;
+	GLint    next, prev; /* the slots with indices, in a list headed by slot 0 */
 } tex_PalSlot;
+
+/* Slot 0 heads the list of slots holding indices (name 0 has no slot), so a
+ * palette change visits those and not every texture name. */
+static void tex_PalLink(tex_PalSlot *t, GLint name)
+{
+	t[name].prev = t[0].prev;
+	t[name].next = 0;
+	t[t[0].prev].next = name;
+	t[0].prev = name;
+}
+
+static void tex_PalUnlink(tex_PalSlot *t, GLint name)
+{
+	t[t[name].prev].next = t[name].next;
+	t[t[name].next].prev = t[name].prev;
+	t[name].next = t[name].prev = 0;
+}
 
 /* Texture `name`'s slot, NULL for name 0 or none; `create` makes the table. */
 static tex_PalSlot *tex_PalGet(GLcontext context, GLint name, int create)
@@ -2751,6 +2769,8 @@ static void tex_PalDropIndex(GLcontext context, GLint name)
 
 	if (s == NULL)
 		return;
+	if (s->index != NULL)
+		tex_PalUnlink((tex_PalSlot *)context->TexPalettes, name);
 	free(s->index);
 	s->index = NULL;
 	s->w = s->h = 0;
@@ -2820,6 +2840,7 @@ static void tex_PalKeep(GLcontext context, GLint name, const GLubyte *pixels, in
 		memcpy(s->index + (size_t)y * (size_t)width, src + y * rowBytes, (size_t)width);
 	s->w = width;
 	s->h = height;
+	tex_PalLink((tex_PalSlot *)context->TexPalettes, name);
 }
 
 /* A level 0 sub-image: into the kept indices, or, from anything but indices,
@@ -2884,8 +2905,8 @@ static void tex_PalExpandShared(GLcontext context)
 
 	if (t == NULL)
 		return;
-	for (i = 1; i <= context->textureObjectCount; i++)
-		if (t[i].index != NULL && !tex_PalOwnInEffect(context, &t[i]))
+	for (i = t[0].next; i != 0; i = t[i].next)
+		if (!tex_PalOwnInEffect(context, &t[i]))
 			tex_PalExpand(context, i);
 }
 
@@ -2898,8 +2919,8 @@ void tex_PalSharedChanged(GLcontext context)
 
 	if (t == NULL)
 		return;
-	for (i = 1; i <= context->textureObjectCount; i++)
-		if (t[i].index != NULL && t[i].own != NULL)
+	for (i = t[0].next; i != 0; i = t[i].next)
+		if (t[i].own != NULL)
 			tex_PalExpand(context, i);
 }
 
