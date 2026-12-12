@@ -2485,6 +2485,17 @@ static void tex_SyncBeforeModify(GLcontext context, V3DTexture *tex)
 	tex_SyncRename(context, tex, 1);
 }
 
+/* glDrawPixels' own texture, about to get a w x h tile: when that is its
+ * size and level 0 is all it holds, the upload overwrites every byte, so a
+ * rename copies nothing. A failed upload draws nothing either. */
+void tex_SyncForOverwrite(GLcontext context, V3DTexture *tex, GLint w, GLint h)
+{
+	if (tex != NULL && tex->width == (v3d_u16)w && tex->height == (v3d_u16)h && !tex->cube &&
+	    !tex->dim3 && !tex->block_bytes && tex->num_levels == 1 &&
+	    tex->levels[0].padded_w == tex->width && tex->levels[0].padded_h == tex->height)
+		tex_SyncRename(context, tex, 0);
+}
+
 /*
  * GL 1.1's OTHER COMPONENT TYPES (3.6.4, table 3.5): GL_FLOAT, GL_BYTE,
  * GL_SHORT, GL_INT and the unsigned 16/32-bit ones. The upload paths read

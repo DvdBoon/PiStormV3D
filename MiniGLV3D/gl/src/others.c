@@ -2105,6 +2105,7 @@ extern GLboolean  dl_RecordBitmap(GLcontext context, GLsizei width, GLsizei heig
 extern GLboolean  dl_RecordDrawPixels(GLcontext context, GLsizei width, GLsizei height, GLenum format,
                                       GLenum type, const GLvoid *pixels);
 extern int        tex_PixelBytes(GLenum format, GLenum type, int *elem, GLenum *err);   /* texture.c */
+extern void       tex_SyncForOverwrite(GLcontext context, V3DTexture *tex, GLint w, GLint h);
 extern GLboolean  dl_RecordPolygonStipple(GLcontext context, const GLubyte *mask);
 
 /* The 32 x 32 stipple read as glBitmap reads its image -- the unpack state,
@@ -2464,6 +2465,7 @@ void GLDrawPixels(GLcontext context, GLsizei width, GLsizei height, GLenum forma
 			context->CurUnpackSkipPixels = sp + x0;
 			context->CurUnpackSkipRows = sr + y0;
 			context->CurrentBinding = own;
+			tex_SyncForOverwrite(context, context->textureObjects[own], tw, th);
 			GLTexImage2D(context, GL_TEXTURE_2D, 0, GL_RGBA, tw, th, 0, format, type, pixels);
 			tex = context->textureObjects[own];
 			if (tex == NULL || tex->width != (v3d_u16)tw || tex->height != (v3d_u16)th)
