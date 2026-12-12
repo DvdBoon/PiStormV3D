@@ -52,12 +52,9 @@
  *     64,516 fits; a longer block is truncated at capture exactly as it would be
  *     when drawn directly, with GL_OUT_OF_MEMORY already flagged by GLVertex4f.
  *
- *   - One list namespace, file-static rather than per-context. GL scopes lists to a
- *     context share group; this driver runs one context at a time (MGLCreateContext
- *     hands back the single mini_CurrentContext the gl* macros dereference), so a
- *     per-context table would hold the same thing. It is kept out of GLcontext
- *     deliberately: that struct's size is part of the shared library's structSize
- *     contract, and display lists do not need to move it.
+ *   - One list namespace per context. The working state is file-static;
+ *     dl_SwapContext saves it into the outgoing context and loads the
+ *     incoming one's (see SEVERAL CONTEXTS below).
  * ========================================================================== */
 
 #include "sysinc.h"
@@ -230,8 +227,8 @@ static GLboolean dl_Grow(GLuint need)
     GLuint   n = (s_nlist == 0) ? 64 : s_nlist;
     dl_list *p;
 
-    /* FIRST: glNewList(0xFFFFFFFF) asks for list + 1 = 0, which "fits", and
-     * wrote s_list[0xFFFFFFFF]; from 2^31 the doubling below never ends, from
+    /* FIRST: glNewList(0xFFFFFFFF) asks for list + 1 = 0, which "fits" and
+     * writes s_list[0xFFFFFFFF]; from 2^31 the doubling below never ends, from
      * 2^27 the byte size wraps. A name of 2^20 or more is no memory. */
     if (need == 0 || need > (1UL << 20))
         return GL_FALSE;
@@ -270,8 +267,8 @@ static void dl_FreeBatches(dl_list *L)
 
 /*
  * Context teardown. The name table only ever grows, and glDeleteLists frees a
- * list's batches without returning the table itself, so nothing here was ever
- * given back. These are file statics, so in the resident library the next
+ * list's batches without returning the table itself, so nothing else gives it
+ * back. These are file statics, so in the resident library the next
  * program would inherit this one's table. Safe on an already-deleted entry:
  * dl_FreeBatches left count 0 and batch NULL.
  */
@@ -327,10 +324,10 @@ GLenum dl_CompilingMode(void)
 
 /* SEVERAL CONTEXTS (draw.c, mglv3d_ContextSwitch): the lists, their names and
  * the list being compiled belong to the context that made them, so all of
- * this file's state travels with it. One namespace for every program let two
+ * this file's state travels with it. One namespace for every program lets two
  * programs that name their lists themselves (glNewList(1, ...) without
- * glGenLists) overwrite each other's, and another context's glEnd was
- * captured into a list being compiled. With no context to switch to (before
+ * glGenLists) overwrite each other's, and captures another context's glEnd
+ * into a list being compiled. With no context to switch to (before
  * a create) the state is empty; MGLDeleteContext frees the running context's
  * lists (dl_FreeAll). */
 void dl_SwapContext(GLcontext from, GLcontext to)
@@ -450,8 +447,8 @@ void GLDeleteLists(GLcontext context, GLuint list, GLsizei range)
         GLuint n = list + i;
 
         /* Past the table no name is a list: stop there (glDeleteLists(1,
-         * 0x7FFFFFFF) went round 2^31 times; a range that wraps to 0 would
-         * have deleted names below `list`). */
+         * 0x7FFFFFFF) would go round 2^31 times; a range that wraps to 0
+         * would delete names below `list`). */
         if (n >= s_nlist)
             break;
         if (n == 0 || !s_list[n].inuse)
@@ -651,8 +648,8 @@ GLboolean dl_RecordNormal(GLcontext context, GLfloat x, GLfloat y, GLfloat z)
 
 /* Recorded with the unit active now, and done now as well, under GL_COMPILE
  * too: texture calls a list does not record (glTexImage2D, glTexParameter)
- * act on the bound texture at compile time, as they did before lists
- * recorded binds. glEndList puts GL_COMPILE's bindings back. */
+ * act on the bound texture at compile time. glEndList puts GL_COMPILE's
+ * bindings back. */
 void dl_RecordBindTexture(GLcontext context, GLenum target, GLuint texture)
 {
     dl_batch *e;
@@ -1108,7 +1105,7 @@ static const GLubyte *dl_GpuCopy(GLcontext context, dl_batch *b)
  */
 /* A colour as backend.fixed_color packs it. NOT inlined: float code in
  * dl_ReplayBatch, which GCC inlines into GLCallList, makes every glCallList
- * save another FP register (state.calllist.empty lost 27 % that way once). */
+ * save another FP register (27 % of state.calllist.empty). */
 static __attribute__((noinline)) v3d_u32 dl_PackColour(const MGLColor *c)
 {
     return ((v3d_u32)(c->a * 255.0f) << 24) | ((v3d_u32)(c->b * 255.0f) << 16)
@@ -1202,7 +1199,7 @@ static void dl_ReplayBatch(GLcontext context, dl_batch *b)
      * are sized for a whole chunk. The batch's arrays are not: its norms are the
      * block's immediate normals only (usually just slot 0), and with
      * GL_NORMAL_ARRAY on the gather writes one normal per vertex -- through the
-     * batch's norms that ran past the allocation. Nothing the gather reads is in
+     * batch's norms, past their end. Nothing the gather reads is in
      * the batch's own arrays.
      */
     if (b->elems == NULL)
@@ -1231,7 +1228,7 @@ static void dl_ReplayBatch(GLcontext context, dl_batch *b)
      * because GLEnd would re-enter dl_CaptureBatch on a nested glCallList inside a
      * list being compiled.
      *
-     * The fog step is one of them and is a no-op today -- see the note on fog_Set
+     * The fog step is one of them and is a no-op -- see the note on fog_Set
      * above. Mirrored for fidelity, not effect.
      */
     if (context->FogDirty && context->Fog_State)
@@ -1348,8 +1345,7 @@ static int dl_Runnable(GLuint list)
  * A list calling a list does NOT recurse: the callers' places wait on this
  * stack, so 64 levels (GL_MAX_LIST_NESTING; a call past it is ignored) cost
  * no more of the caller's stack than one. One stack is enough: a list's
- * replay never reaches GLCallList (its calls are taken here), and the lists
- * are shared by every context anyway.
+ * replay never reaches GLCallList (its calls are taken here).
  */
 static struct { GLuint list, i; } s_callstack[DL_MAX_NESTING];
 

@@ -1,11 +1,6 @@
 /*
- * Phase I follow-up: real interactive version of milestone_bounce.c,
- * closing the "no ESC key" gap that file's own header comment has
- * tracked since Stage 18 -- fullscreen keyboard input was a confirmed
- * hang until the backdrop-window-hang investigation root-caused and
- * fixed it (see gl/src/context.c's own header comment, FIX ATTEMPT 3 /
- * MGLV3D_UNIFIED_PERFRAME_LOCK, and Claude memory
- * project_minigl_v3d_backdrop_window_hang). REQUIRES building context.c
+ * Real interactive version of milestone_bounce.c: ESC quits.
+ * REQUIRES building context.c
  * (and this file) with -DMGLV3D_TEST_BACKDROP_WINDOW -- without it,
  * vid_OpenDisplay never opens the backdrop window, mglGetWindowHandle()
  * returns NULL, and MGLMainLoop's own ModifyIDCMP(window, ...) call would
@@ -14,13 +9,13 @@
  * Everything else is identical to milestone_bounce.c -- same physics,
  * same ball/cage geometry and GL state setup, same drawBall/drawCage/draw
  * functions verbatim. The only real differences:
- *  - idle() no longer calls draw() directly in a fixed-count for loop;
+ *  - idle() is not called from a fixed-count for loop;
  *    it's registered via MGLIdleFunc and MGLMainLoop drives it instead,
  *    running until ESC is pressed (or the window is otherwise closed).
  *  - A real KeyHandlerFn (keyHandler) checks for ASCII ESC (27, the code
  *    IDCMP_VANILLAKEY delivers) and calls MGLExit() to stop MGLMainLoop's
  *    own while(context->Running) loop cleanly.
- *  - No DateStamp()/E() timing block -- frame count is unbounded now (run
+ *  - No DateStamp()/E() timing block -- frame count is unbounded (run
  *    until the user quits), so "ms/frame over N frames" isn't a
  *    meaningful measurement here the way it is in milestone_bounce.c's
  *    own fixed-BOUNCE_FRAMES timing runs. This file is for demonstrating

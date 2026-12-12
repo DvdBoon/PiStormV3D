@@ -3,7 +3,7 @@
  */
 
 /* const char*, not STRPTR: every caller passes a string literal, and STRPTR is
- * unsigned char* -- which made each of those a -Wpointer-sign warning. The
+ * unsigned char* -- which would make each a -Wpointer-sign warning. The
  * RawDoFmt call inside casts once instead. */
 void kprintf(const char* format, ...);
 
@@ -17,6 +17,5 @@ void kprintf(const char* format, ...);
 
 /* E() for a failure that can recur every frame. Unconditional like E(), but
  * each call site keeps its own counter and goes quiet after three -- a
- * persistent refusal to submit would otherwise fill the serial line, which is
- * why these were D() before and invisible. */
+ * persistent refusal to submit would otherwise fill the serial line. */
 #define E_FEW(x) do { static int s_e_few = 0; if (s_e_few++ < 3) kprintf x; } while (0)

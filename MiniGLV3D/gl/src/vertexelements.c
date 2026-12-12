@@ -2,17 +2,12 @@
  * This file is part of the MiniGL library project
  * See the file Licence.txt for more details
  *
- * Originally MiniGL/src/vertexelements.c, (C) 1999 by Hyperion, revision
- * 1.1.1.1 of 2000-04-07 by hfrieden.
+ * Originally MiniGL/src/vertexelements.c, (C) 1999 by Hyperion.
  */
 
 /*
 ** glDrawElements pipeline by Christian 'Surgeon' Michael
 ** Thanks to Olivier Fabre for bug-hunting
-**
-** major revision 05-07 april 2002:
-** optimized path for GL_EXT_compiled_vertex_array
-**
 */
 
 /*
@@ -151,7 +146,7 @@ static int ReadIndex(GLenum type, const GLvoid *indices, int i)
  * carries no byte-order field. The direct path honours that by letting the
  * hardware read them. EVERY OTHER READER MUST HONOUR IT TOO -- a draw whose
  * shape the records cannot serve still has to gather, and reading little-endian
- * data as native is how it produced garbage geometry.
+ * data as native gives garbage geometry.
  *
  * `le` is decided once per vertex from context->VertexArrayPipeline, so the
  * ordinary path keeps a single predictable branch and no swap.
@@ -401,7 +396,7 @@ DrawLockedRuns(GLcontext context, int n, GLenum type, const GLvoid *indices,
 	 * index range lies inside the lock, so the loop that checks it already
 	 * has lo and hi. The narrow switch below is left alone: it runs for every
 	 * locked draw the games make and never needs the range (this is that
-	 * scan, moved here so the hot path does not step over it). */
+	 * scan, kept here so the hot path does not step over it). */
 
 	switch (type)
 	{
@@ -503,7 +498,7 @@ DrawLockedRuns(GLcontext context, int n, GLenum type, const GLvoid *indices,
 	 * still produces long runs. Both come from a scan already done. Indices
 	 * that jump between distant clusters inside that bound can still make
 	 * one run per triangle, each gathering its own span: slow, but drawn. A
-	 * stricter price measured worse on real programs (Quake III's wide locks
+	 * stricter price is slower on real programs (Quake III's wide locks
 	 * run faster as runs than unlocked, even gathering more than one vertex
 	 * per index), so it is not applied. */
 	if (span >= n || span > 8 * chunk_cap)
@@ -514,11 +509,11 @@ DrawLockedRuns(GLcontext context, int n, GLenum type, const GLvoid *indices,
 		return 0;
 	}
 
-	/* FROM THE FIRST TRIANGLE: the validation scan above ran `i` to n, and
-	 * starting the runs there drew nothing at all and still reported the draw
+	/* FROM THE FIRST TRIANGLE: the validation scan above runs `i` to n, and
+	 * starting the runs there would draw nothing and report the draw
 	 * done -- every locked glDrawElements whose index span exceeds one gather
 	 * (a lock of more than 1024 vertices, RadeonGL's Landscape terrain)
-	 * vanished. */
+	 * would vanish. */
 	i = 0;
 	while (i < n)
 	{
@@ -658,9 +653,8 @@ static int DrawLockedTriangles(GLcontext context, int count, GLenum type, const 
 
 	/* THE DECISION IS MADE HERE, BEFORE THE GATHER IT SKIPS. mglv3d_direct_shape
 	 * is stricter than the emitter's own predicate on purpose: a gather skipped
-	 * for a draw the emitter then declines leaves the emitter packing from a
-	 * vertex buffer nobody filled, which is exactly how this path produced
-	 * garbage before. Everything the records read is the app's own array. */
+	 * for a draw the emitter then declines leaves the emitter packing garbage
+	 * from a vertex buffer nobody filled. Everything the records read is the app's own array. */
 	if (!direct)
 	{
 		if (mglv3d_gather_fast(context, first, nverts))
@@ -912,8 +906,7 @@ void GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLenum type, 
 		/* glPolygonMode GL_LINE / GL_POINT: the quads go to the wireframe
 		 * WHOLE, four vertices each in their own order, as immediate mode's
 		 * d_DrawQuads sends them. Split into triangles first (the branch
-		 * below), d_DrawWireframe saw GL_TRIANGLES and outlined both
-		 * triangles of every quad -- the diagonal included. */
+		 * below), d_DrawWireframe would outline each quad's diagonal too. */
 		int quads = count / 4;
 		int quads_per_chunk = chunk_cap / 4;
 		int q = 0;

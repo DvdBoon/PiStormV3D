@@ -1,9 +1,4 @@
 /*
- * $Id: hclip.c,v 1.1.1.1 2000/04/07 19:44:51 hfrieden Exp $
- *
- * $Date: 2000/04/07 19:44:51 $
- * $Revision: 1.1.1.1 $
- *
  * (C) 1999 by Hyperion
  * All rights reserved
  *

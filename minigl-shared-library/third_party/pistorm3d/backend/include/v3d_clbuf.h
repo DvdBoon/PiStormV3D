@@ -25,11 +25,10 @@
  * v3d_cl_reset takes both *mem and *buf (not just *buf) because it must
  * restore buf->capacity from mem->size, not just reset buf->used to 0.
  *
- * AlignBuffer (v3d_commands.c, originally ported verbatim from
- * rpiv3d.library)
- * must only advance buffer->used, like v3d_buffer_align, and never touch
- * capacity: a shrinking capacity makes v3d_cl_claim_grow's capacity check
- * fail and reallocate a buffer that did not need to grow.
+ * AlignBuffer (v3d_commands.c) must only advance buffer->used, like
+ * v3d_buffer_align, and never touch capacity: a shrinking capacity makes
+ * v3d_cl_claim_grow's capacity check fail and reallocate a buffer that did
+ * not need to grow.
  *
  * The old block is not freed immediately: v3d_frame_defer_free puts it on
  * the retire list, which releases it once the frame's render has completed

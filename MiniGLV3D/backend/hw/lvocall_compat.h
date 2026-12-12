@@ -34,7 +34,7 @@
  * rt must not be const-qualified in the LP1/LP2 macros: the GCC branch
  * writes the result into a register variable, and a const-qualified
  * local can't be an asm output. Const on a by-value return type has no
- * observable effect in C (the returned rvalue was never assignable
+ * observable effect in C (the returned rvalue is not assignable
  * anyway), so callers that had "CONST FOO" in the original vbcc-only
  * declaration should just drop the CONST here.
  */

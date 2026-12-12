@@ -1,9 +1,4 @@
 /*
- * $Id: fog.c,v 1.1.1.1 2000/04/07 19:44:51 hfrieden Exp $
- *
- * $Date: 2000/04/07 19:44:51 $
- * $Revision: 1.1.1.1 $
- *
  * (C) 1999 by Hyperion
  * All rights reserved
  *
@@ -145,8 +140,7 @@ void GLFogfv(GLcontext context, GLenum pname, GLfloat *param)
 		/* FOUR components, as GL defines the fog colour: RGBA. The alpha is
 		 * stored and nothing reads it -- GL 1.1's fog blend applies to R, G
 		 * and B only -- so it exists for the query to answer. Callers must
-		 * pass four floats; three was tolerated for as long as nothing read
-		 * the fourth. */
+		 * pass four floats. */
 		case GL_FOG_COLOR:
 			context->backend.fog_r = fog_ClampToByte(*param);
 			context->backend.fog_g = fog_ClampToByte(*(param+1));

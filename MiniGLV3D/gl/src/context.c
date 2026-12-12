@@ -1,9 +1,4 @@
 /*
- * $Id: context.c,v 1.1.1.1 2000/04/07 19:44:51 hfrieden Exp $
- *
- * $Date: 2000/04/07 19:44:51 $
- * $Revision: 1.1.1.1 $
- *
  * (C) 1999 by Hyperion
  * All rights reserved
  *
@@ -141,7 +136,7 @@
  *      W3D_Context field writes) are dropped entirely -- no such struct
  *      exists here. The plain pointer/stride fields
  *      (ArrayPointer.colors/texcoords/verts) ARE ported, using the
- *      corrected MGLVertex_t field paths: `.color` (top-level field, not
+ *      MGLVertex_t field paths: `.color` (top-level field, not
  *      `.v.color`) and `.v.u0`/`.v.v0` (not `.v.u`/`.v.v`).
  *
  * GLDepthFunc -- GL_NEVER..GL_ALWAYS map onto the V3D_Z_* IDs
@@ -285,10 +280,10 @@ static void mglv3d_fp_calibrate(void)
 	 * per-LIBRARY and the library stays resident between games, so a second
 	 * game finds the first one's g_fp_us_per_read still set while
 	 * mglv3d_fp_close has already shut the timer -- guarding on the value
-	 * then skipped the reopen and the block clock read zero all run.
-	 * Recalibrated per context on purpose: the per-read cost has come out at
-	 * 91 ns and at 123 ns in different sessions, so the previous game's
-	 * figure is not this one's. */
+	 * would skip the reopen and the block clock would read zero all run.
+	 * Recalibrated per context on purpose: the per-read cost differs between
+	 * sessions (91 ns, 123 ns), so the previous game's figure is not this
+	 * one's. */
 	if (g_fp_io)
 		return;
 
@@ -427,8 +422,8 @@ int MGLDebugLevel;
 
 /* Default values for new context */
 
-/* Surgeon: bumped vertexBufferSize from 40 because of increased
- * requirement for clipping space due to buffering (MiniGL source).
+/* Surgeon: vertexBufferSize is above 40 for the clipping space that
+ * buffering requires (MiniGL source).
  *
  * 1024 is where it stops paying: chunk_cap is min(VertexBufferSize,
  * MGL_MAXVERTS), so a larger value cannot widen a gather, and every
@@ -554,9 +549,8 @@ static int s_live_contexts = 0;
  * still be showing it (vid_DeletePointer). */
 static UWORD *MousePointer = 0;
 
-/* OF: AllocVec size 8 (was 12) with MEMF_PUBLIC, and the SetPointer
- * arguments 0, 0, 0, 0 (were 1, 16, 0, 0) -- marked "OF" in the MiniGL
- * source. */
+/* OF: AllocVec size 8 with MEMF_PUBLIC, and the SetPointer arguments
+ * 0, 0, 0, 0 -- marked "OF" in the MiniGL source. */
 static void vid_Pointer(struct Window *window)
 {
 	if (!MousePointer)
@@ -620,7 +614,7 @@ void MGLClearPointer(GLcontext context)
 void GLScissor(GLcontext context, GLint x, GLint y, GLsizei width, GLsizei height)
 {
 	/* GL 1.1 4.1.2: a negative width or height is GL_INVALID_VALUE. Without
-	 * this the cast below turned one into a huge unsigned rectangle, which
+	 * this the cast below makes one a huge unsigned rectangle, which
 	 * DISABLES scissoring rather than reporting the mistake -- the opposite of
 	 * what a caller passing a bad rect wants. State is left untouched. */
 	if (width < 0 || height < 0)
@@ -636,8 +630,7 @@ void GLScissor(GLcontext context, GLint x, GLint y, GLsizei width, GLsizei heigh
 	context->ScissorBox[2] = (GLint)width;
 	context->ScissorBox[3] = (GLint)height;
 
-	/* Unconditional -- see this file's header comment on why the
-	 * original's enabled-vs-disabled dual destination is gone. */
+	/* Unconditional -- see this file's header comment on GLScissor. */
 	context->backend.scissor_x = (v3d_u16)x;
 	context->backend.scissor_y = context->DrawFBO ? (v3d_u16)y   /* a texture is not flipped */
 	                           : (v3d_u16)(context->backend.height - y - height);
@@ -744,8 +737,8 @@ static void mgl_FindPlaneWord(GLcontext context)
 }
 
 /* Show the frame before this one rather than the one just submitted, so the
- * flip costs no render wait. One frame of latency; 0 restores the in-step
- * flip without reverting anything. */
+ * flip costs no render wait. One frame of latency; 0 gives the in-step
+ * flip. */
 #ifndef MGLV3D_FLIP_ONE_BEHIND
 #define MGLV3D_FLIP_ONE_BEHIND 1
 #endif
@@ -840,7 +833,7 @@ static void vid_CloseDisplay(GLcontext context, GLboolean keep_backend)
 	 * the release under Forbid, and the display must not go while a render
 	 * still writes into it. The STOP only from the task that owns it, as in
 	 * vid_CloseWindow: it waits on the owner's reply port and signals, so a
-	 * fullscreen context deleted from another task hung there for good. Such
+	 * fullscreen context deleted from another task would hang there. Such
 	 * a context keeps its submit task instead. */
 	MGLFlushPendingRender(context);
 	if (MGLSubmitterIsCallers(context))
@@ -1377,7 +1370,7 @@ Duh:
  * 0 = B,G,R,A (r_b_swap on; PIXFMT_BGRA32), 1 = R,G,B,A (r_b_swap off;
  * PIXFMT_RGBA32), 2 = R5G6B5PC (V3D's BGR565 store), -1 = neither (ARGB32,
  * ABGR32, the other 15/16-bit layouts, 24-bit, or not a CGX bitmap). The store as used here can swap R and B but not move alpha to the
- * front, so the alpha-first layouts keep the B,G,R,A store they always had.
+ * front, so the alpha-first layouts get the B,G,R,A store.
  */
 /* r_b_swap for the colour buffer's tile stores and loads (TargetRGBA). */
 #define MGLV3D_RBSWAP(context) ((context)->TargetRGBA ? FALSE : TRUE)
@@ -1400,7 +1393,7 @@ static int vid_TargetOrder(struct BitMap *bm)
 		return 1;
 	/* 16 bits: R5G6B5PC (little-endian words, red high), V3D's BGR565 store.
 	 * MEASURED on a PiStorm CM4: r_b_swap does not turn that store into
-	 * B5G6R5PC (orange came out 31,0,248), and big-endian R5G6B5 would need
+	 * B5G6R5PC (orange reads back 31,0,248), and big-endian R5G6B5 would need
 	 * its bytes swapped -- both refused. */
 	if (fmt == PIXFMT_RGB16PC)
 		return 2;
@@ -1411,10 +1404,10 @@ static void vid_CloseWindow(GLcontext context)
 {
 	/* The submit task goes first, as in vid_CloseDisplay: collect the frame in
 	 * flight (which releases the lock the task holds), then wind the task down.
-	 * Without this a bitmap or window context left its task running -- polling
+	 * Without this a bitmap or window context leaves its task running -- polling
 	 * a freed context off its timer tick -- and three signals allocated in the
-	 * caller's task: after a few programs from one shell the signals ran out
-	 * and every frame of every later program took ~47 ms until a reset.
+	 * caller's task: after a few programs from one shell the signals run out
+	 * and every frame of every later program takes ~47 ms until reset.
 	 *
 	 * The collect runs from any task: it busy-waits for the render and claims
 	 * the release under Forbid, and the bitmap and the backend must not go
@@ -1514,7 +1507,7 @@ static GLboolean vid_OpenWindow(GLcontext context, int w, int h)
 	if (!context->v3dBitMap) goto Duh;
 
 	/* An RGBA32 screen's friend bitmap is R,G,B,A: store without the swap.
-	 * Anything else keeps the B,G,R,A store it always had. */
+	 * Anything else gets the B,G,R,A store. */
 	context->TargetRGBA = (vid_TargetOrder(context->v3dBitMap) == 1) ? GL_TRUE : GL_FALSE;
 
 	context->v3dRastPort = malloc(sizeof(struct RastPort));
@@ -1597,7 +1590,7 @@ static GLboolean vid_AdoptWindow(GLcontext context, struct Window *window, int w
 	if (!context->v3dBitMap) goto Duh;
 
 	/* An RGBA32 screen's friend bitmap is R,G,B,A: store without the swap.
-	 * Anything else keeps the B,G,R,A store it always had. */
+	 * Anything else gets the B,G,R,A store. */
 	context->TargetRGBA = (vid_TargetOrder(context->v3dBitMap) == 1) ? GL_TRUE : GL_FALSE;
 
 	context->v3dRastPort = malloc(sizeof(struct RastPort));
@@ -1717,12 +1710,11 @@ static GLboolean vid_AdoptBitMap(GLcontext context, struct BitMap *bitmap, int w
 			goto Duh;
 		}
 
-		/* AND IN THE BITMAP'S OWN ORDER WHERE THE STORE CAN WRITE IT. The
-		 * colour store wrote B,G,R,A into every bitmap, so an R8G8B8A8 one came
-		 * out with red and blue swapped; R,G,B,A is the same store without
-		 * r_b_swap. The alpha-first layouts (A8R8G8B8, A8B8G8R8) have no store
-		 * order here and keep the B,G,R,A they always got -- wrong colours, as
-		 * before, but a context: refusing it would hand a program that never
+		/* AND IN THE BITMAP'S OWN ORDER WHERE THE STORE CAN WRITE IT. A
+		 * B,G,R,A store into an R8G8B8A8 bitmap swaps red and blue; R,G,B,A is
+		 * the same store without r_b_swap. The alpha-first layouts (A8R8G8B8,
+		 * A8B8G8R8) have no store order here and get B,G,R,A -- wrong colours,
+		 * but a context: refusing it would hand a program that never
 		 * checked the result a NULL context, and a friend bitmap of the
 		 * Workbench is alpha-first whenever the Workbench is. */
 		{
@@ -1849,12 +1841,11 @@ void mglChooseVertexBufferSize(int size)
 /*
  * THE PER-VERTEX BUFFERS GROW WITH THE BLOCK. Every one of them -- the vertex
  * buffer, the normal buffer, the glArrayElement index and texcoord snapshots,
- * and draw.c's vertex-number table s_seq -- was sized once, at MGLInitContext,
- * to mglChooseVertexBufferSize's value (1024 by default), and a glBegin/glEnd
- * block longer than that lost every vertex past the limit with
- * GL_OUT_OF_MEMORY. GL has no such limit and clients do not expect one: a
- * 1,000-vertex mesh or a few hundred particles as one GL_QUADS block are
- * ordinary, and RadeonGL's and GLTron's demos stopped on it.
+ * and draw.c's vertex-number table s_seq -- is sized at MGLInitContext to
+ * mglChooseVertexBufferSize's value (1024 by default). GL has no limit on a
+ * glBegin/glEnd block and clients do not expect one: a 1,000-vertex mesh or a
+ * few hundred particles as one GL_QUADS block are ordinary, and RadeonGL's and
+ * GLTron's demos run past it.
  *
  * Called by GLVertex4f, GLNormal3f (inside a block only) and GLArrayElement
  * when the block reaches the end: the size doubles, up to MGL_VB_GROW_MAX
@@ -1864,7 +1855,7 @@ void mglChooseVertexBufferSize(int size)
  * pointers MGLInitContext aims at VertexBuffer as placeholders (and
  * GLGetPointerv recognises by address), which are moved along. So moving them
  * mid-block is safe. All-or-nothing: on a failed allocation the old buffers
- * stay, s_seq included, and the caller reports GL_OUT_OF_MEMORY as before.
+ * stay, s_seq included, and the caller reports GL_OUT_OF_MEMORY.
  * The grown size stays for the context's life. WBuffer is not grown: nothing
  * in the core reads it.
  */
@@ -2014,7 +2005,7 @@ void mglProposeCloseDesktop(GLboolean closeme)
 }
 
 /* MGLInit calls this, so every program starts from the documented default.
- * Capturing the flag into the context fixes a change made DURING a context's
+ * Capturing the flag into the context covers a change made DURING a context's
  * life, but not the carry-over: the request is a library-wide static and the
  * library is resident, so one program's GL_TRUE would still be read when the
  * next program's display opens. Reset at MGLInit rather than at context
@@ -2043,19 +2034,17 @@ void mglChooseWindowMode(GLboolean flag)
 
 /*
  * GLclampf means what the name says: GL clamps these components to [0,1] at
- * specification time, and this did not.
+ * specification time.
  *
  * Without the clamp a negative component is scaled to a negative float and then
  * cast to GLubyte, which wraps rather than saturating -- so a component crossing
- * zero jumps from 0 to near 255 instead of staying at black. An application
- * fading a sky past black by subtracting a growing value from each component
- * showed this as the WHOLE sky stepping blue -> red -> yellow -> white -> grey,
- * as red, then green, then blue went negative in turn and wrapped high.
+ * zero jumps from 0 to near 255 instead of staying at black. A sky faded past
+ * black by subtracting a growing value from each component would step blue ->
+ * red -> yellow -> white -> grey as red, then green, then blue wrap high.
  *
- * Only the clamp is added. In-range values keep exactly the conversion they had,
- * so nothing that was already correct moves, and deliberately no rounding term
- * is introduced -- on this target a float-to-integer cast rounds under the
- * caller's FPCR, and adding 0.5 first makes every exact integer a tie.
+ * In-range values take the plain conversion, deliberately with no rounding
+ * term -- on this target a float-to-integer cast rounds under the caller's
+ * FPCR, and adding 0.5 first makes every exact integer a tie.
  */
 static GLclampf ctx_ClampUnit(GLclampf v)
 {
@@ -2567,8 +2556,8 @@ static void MGLSubmitterEntry(void)
 
 		/* Both belong to this task: CreateMsgPort allocates the signal for
 		 * whoever calls it. Without the timer the lock is simply held until
-		 * the application asks, which is the old behaviour, so a failure here
-		 * is worth a line but not worth refusing to run. */
+		 * the application asks, so a failure here is worth a line but not
+		 * worth refusing to run. */
 		s->timerPort = CreateMsgPort();
 		if (s->timerPort)
 			s->timerIO = (struct timerequest *)CreateIORequest(s->timerPort,
@@ -2616,8 +2605,7 @@ static void MGLSubmitterEntry(void)
 
 			while ((m = GetMsg(&port)) != NULL)
 			{
-				/* COLLECT and STOP both mean the same thing now: leave
-				 * nothing locked. */
+				/* COLLECT and STOP both mean: leave nothing locked. */
 				MGLSubmitterCollect(s);
 				ReplyMsg(m);
 			}
@@ -3101,8 +3089,8 @@ static v3d_wait_result gl_FramePresent(GLcontext context)
 			 * itself and never from another game's frame.
 			 *
 			 * With no clock the shares are not printed at all: a zero frame
-			 * time once produced "CPU not waiting -1721 us = 0 percent",
-			 * which reads as data and is not. SPINS ARE ALWAYS REPORTED --
+			 * time would print a negative wait at 0 percent, which reads as
+			 * data and is not. SPINS ARE ALWAYS REPORTED --
 			 * they are what the hardware did, and they need no calibration. */
 			if (fr > 0.0)
 			{
@@ -3169,24 +3157,20 @@ static v3d_wait_result gl_FramePresent(GLcontext context)
 #ifndef MGLV3D_PCTR_BASELINE
 #define MGLV3D_PCTR_BASELINE 2702895UL
 #endif
-		/* FRAMES PER BLOCK. 100 was too few: a block then covers one stretch
-		 * of the demo, the scene varies enormously within a run (core swung
+		/* FRAMES PER BLOCK. 100 is too few: a block then covers one stretch
+		 * of the demo, the scene varies enormously within a run (core
 		 * 3.4M..9.8M a frame), and two runs' blocks are not comparable. A
 		 * thousand averages over enough scene that the per-block scatter stops
 		 * swamping the effect being measured. */
 #ifndef MGLV3D_PCTR_FRAMES
 #define MGLV3D_PCTR_FRAMES 1000UL
 #endif
-		/* v3d_init has enabled these since the beginning and nothing has ever
-		 * read one -- V3D_PCTR had no read site anywhere in the tree. One
-		 * snapshot a frame here, deltas accumulated, a line every 100 frames
-		 * so the output is about one a second rather than one a frame.
+		/* v3d_init enables these. One snapshot a frame here, deltas
+		 * accumulated, a line per block rather than one a frame.
 		 *
 		 * CLE bin and render (slots 12 and 13) are the KNOWN-POSITIVE: both
 		 * must be non-zero with render well above bin. If they read zero the
-		 * event map is wrong, not the shaders -- nothing in this driver had
-		 * ever read a counter, so the mapping itself is unproven until a run
-		 * shows those two alive. */
+		 * event map is wrong, not the shaders. */
 		{
 			static ULONG pc_prev[16];
 			static ULONG pc_sum[16];
@@ -3201,11 +3185,10 @@ static v3d_wait_result gl_FramePresent(GLcontext context)
 			}
 			if (++pc_n >= MGLV3D_PCTR_FRAMES)
 			{
-				/* THE ANSWER FIRST, AND NAMED IN FULL. An earlier version of
-				 * this printed `frag` and `fragstall` side by side on one
-				 * line, which is two different things sharing a prefix and is
-				 * nobody's job to disentangle. The headline is the only line
-				 * that has to be read; the rest is detail below it.
+				/* THE ANSWER FIRST, AND NAMED IN FULL -- not `frag` beside
+				 * `fragstall`, two different things sharing a prefix. The
+				 * headline is the only line that has to be read; the rest is
+				 * detail below it.
 				 *
 				 * MGLV3D_PCTR_BASELINE is the measured fragment-shading figure
 				 * to compare against, so the percentage is computed here
@@ -3607,7 +3590,7 @@ static v3d_wait_result gl_FramePresent(GLcontext context)
 		   (LONG)backend->binning_buf[backend->build_slot].overflowed, (LONG)backend->state_buf[backend->build_slot].overflowed,
 		   (LONG)backend->render_buf[backend->build_slot].overflowed, (LONG)backend->tile_list_buf[backend->build_slot].overflowed));
 		/* Nothing to release: this function holds no lock, and
-		 * context->bitmapLock belongs to MGLLockBack now, so touching it here
+		 * context->bitmapLock belongs to MGLLockBack, so touching it here
 		 * would unlock a bitmap the application still holds. */
 		backend->frame_active = FALSE;
 		g_mglv3d_frames_dropped++;
@@ -3705,7 +3688,7 @@ static v3d_wait_result gl_FramePresent(GLcontext context)
 	{
 		struct MGLSubmitter *s = context->submitter;
 
-		/* The same bitmap choice the old acquire point made: v3dBitMap is THE
+		/* The bitmap choice: v3dBitMap is THE
 		 * off-screen-render-target invariant (windowed, adopted window,
 		 * adopted bitmap) and NULL only for fullscreen; double buffering
 		 * renders into the back buffer, never the one on display. */
@@ -3746,7 +3729,7 @@ static v3d_wait_result gl_FramePresent(GLcontext context)
 		 * only while every buffer but the one on display is still in flight --
 		 * never at two buffers, and at three only when the application is
 		 * running faster than the display. Counted, not a boolean: draining
-		 * without counting is what made every frame wait a second field. */
+		 * without counting makes every frame wait a second field. */
 		if (context->dbufPort)
 		{
 			while (context->flipsOut > 0 && GetMsg(context->dbufPort) != NULL)
@@ -4293,7 +4276,7 @@ static void gl_ClearViaQuad(GLcontext context, GLbitfield mask)
 	GLColorMask(context, s_cr, s_cg, s_cb, s_ca);
 
 	/* fixed_color with it: GLColor4f above set both, and the flat shaders read
-	 * fixed_color -- a flat draw after the clear came out in the clear colour. */
+	 * fixed_color -- or a flat draw after the clear takes the clear colour. */
 	context->CurrentColor = s_color;
 	context->backend.fixed_color = s_fixed;
 	context->UpdateCurrentColor = s_updatecolor;
@@ -4869,12 +4852,11 @@ void MGLSwitchDisplay(GLcontext context)
 
 	/* Windowed mode: the original's ClipBlit, with two corrections.
 	 *
-	 * NEVER WIDER THAN THE RENDER TARGET. The size used to be the window's
-	 * CURRENT inner area, while the off-screen bitmap keeps the size it had
-	 * at create (MGLResizeContext leaves window contexts alone). A window
-	 * the user or the program enlarged made ClipBlit read past the bitmap
-	 * into whatever memory follows it. Clamped to the context's own size,
-	 * the area beyond it is simply left to the window.
+	 * NEVER WIDER THAN THE RENDER TARGET. The off-screen bitmap keeps the size
+	 * it had at create (MGLResizeContext leaves window contexts alone), so the
+	 * CURRENT inner area of an enlarged window would make ClipBlit read past
+	 * the bitmap into whatever memory follows it. Clamped to the context's
+	 * own size, the area beyond it is simply left to the window.
 	 *
 	 * A GIMMEZEROZERO WINDOW'S RastPort IS ALREADY THE INNER AREA, so its
 	 * origin is (0,0); the border offsets put the picture down and to the
@@ -4998,22 +4980,17 @@ GLboolean MGLInitContext(GLcontext context)
 	 * application that never sets one therefore draws its whole scene with
 	 * slot 0.
 	 *
-	 * A zero there would not be harmless even though this port has no lighting,
-	 * because the normal's other reader is sphere-map texgen (draw.c's
-	 * v_GenTexCoords, which transforms it through InvRot). A zero normal makes
-	 * the reflection vector degenerate, so a reflected environment map lands at
-	 * an arbitrary horizontal offset instead of beneath its light source.
-	 *
-	 * Bounded: only an application that uses texgen WITHOUT ever calling
-	 * glNormal3f can observe this. In practice glquake, quake2, ioq3 and
-	 * dethrace use no texgen at all, and h2 sets a normal wherever it does.
+	 * It is GL's initial current normal, (0,0,1). A zero there would not be
+	 * harmless: lighting reads it, and so does sphere-map texgen (draw.c's
+	 * v_GenTexCoords, through InvRot), where a zero normal makes the
+	 * reflection vector degenerate.
 	 */
 	context->NormalBuffer[0].x = 0.f;
 	context->NormalBuffer[0].y = 0.f;
 	context->NormalBuffer[0].z = 1.f;
 
 	/* Second check, at the line whose product must not wrap. The setter is the
-	 * only writer today; this is here so that stays true of any future one. */
+	 * only writer; this keeps that true of any other. */
 	if (g_req.textureBufferSize < 1 || g_req.textureBufferSize > MGL_MAX_TEXTURE_NAMES)
 		g_req.textureBufferSize = MGL_DEF_TEXTURE_NAMES;
 
@@ -5268,15 +5245,15 @@ GLboolean MGLInitContext(GLcontext context)
 	 * below (MiniGL source). */
 	context->VertexArrayPipeline  = GL_TRUE;
 
-	/* Corrected MGLVertex_t field paths -- `.color` is top-level, `.v.u0`/
+	/* MGLVertex_t field paths -- `.color` is top-level, `.v.u0`/
 	 * `.v.v0` (see this file's header comment). These defaults only matter
 	 * if GLDrawArrays/GLDrawElements are ever called with the corresponding
 	 * GLCS_* client-state bit NOT enabled (not real GL usage, but harmless
 	 * to default sensibly rather than leave pointing at garbage) -- the real
 	 * GLVertexPointer/GLColorPointer/GLTexCoordPointer overwrite all of this
-	 * the moment an app actually calls them. w_buffer/w_off (Warp3D
-	 * hardware-array-pointer-only fields) are gone -- see MGLAPointer's own
-	 * comment (context.h) for why; colormode and the sizes have real
+	 * the moment an app actually calls them. MGLAPointer has no w_buffer/w_off
+	 * (Warp3D hardware-array-pointer-only fields) -- see its own comment
+	 * (context.h) for why; colormode and the sizes have real
 	 * V3D-native defaults (MGLAColorMode, texcoordsize/vertexsize) instead
 	 * of the original's Warp3D colormode/vertexmode enums. */
 	context->ArrayPointer.colors = (UBYTE *)&context->VertexBuffer->color;
@@ -5748,8 +5725,8 @@ void MGLDeleteContext(GLcontext context)
 	if (context->GeneratedTextures) free (context->GeneratedTextures);
 
 	/* Allocated unconditionally at context creation whether a paletted texture
-	 * is ever uploaded or not, so every context leaked 1 KB. In the resident
-	 * minigl.library that accumulates across every program that runs. */
+	 * is ever uploaded or not: unfreed, 1 KB per context accumulates across
+	 * every program the resident minigl.library runs. */
 	if (context->PaletteData) free(context->PaletteData);
 
 	{
@@ -5778,7 +5755,7 @@ void MGLDeleteContext(GLcontext context)
 	 * In the resident minigl.library this matters beyond one program: the
 	 * pointer is a library-side global, so it OUTLIVES the process that set it
 	 * and the next program to run would start with it aimed at the dead one's
-	 * memory. glut.c already cleared it by hand for exactly this reason.
+	 * memory. glut.c clears it by hand for the same reason.
 	 *
 	 * Only when it is this context: deleting some other context must not
 	 * disturb a current one.
@@ -5943,7 +5920,7 @@ void MGLSetState(GLcontext context, const GLenum cap, const GLboolean flag)
 			break;
 		/* Accepted and stored; nothing to drive (see context.h). Games enable
 		 * GL_NORMALIZE for scaled models and GL_LINE_SMOOTH for nicer lines
-		 * as a matter of course; refusing them set GL_INVALID_ENUM, which a
+		 * as a matter of course; a refusal sets GL_INVALID_ENUM, which a
 		 * client that checks glGetError takes as fatal. */
 		case GL_NORMALIZE:
 			context->Normalize_State = flag;
@@ -6056,7 +6033,7 @@ void MGLSetState(GLcontext context, const GLenum cap, const GLboolean flag)
 		 * glIsEnabled says, so it is no error. A reset that switches
 		 * everything off must not leave GL_INVALID_ENUM behind for the next
 		 * glGetError -- GLBench's T&L set-up disables GL_TEXTURE_GEN_R, and
-		 * every T&L check then counted as not offered. Enabling one stays
+		 * an error there marks every T&L check not offered. Enabling one stays
 		 * GL_INVALID_ENUM: it cannot be honoured. */
 		case GL_LINE_STIPPLE:
 		case GL_POLYGON_SMOOTH:

@@ -1314,7 +1314,7 @@ void v3d_texture_emit_state(V3DDevice* device, V3DContext* context, V3DTexture* 
      * level_0_is_strictly_uif for BOTH UIF_XOR and UIF_NO_XOR; this driver
      * deliberately narrows it to the UIF_XOR branch, so UIF_NO_XOR textures
      * are emitted with these bits at 0, level_0_ubpad included even when
-     * their ub_pad is non-zero. Setting them there as MESA does changed no
+     * their ub_pad is non-zero. Setting them there as MESA does changes no
      * sampled pixel of a 480x270 UIF_NO_XOR texture (ub_pad 4): the TMU pads
      * such a level on its own, which is why the uploads tile it with its
      * padded height (v3d_texture_tiling_h). Every other tiling_format's
@@ -1335,7 +1335,7 @@ void v3d_texture_emit_state(V3DDevice* device, V3DContext* context, V3DTexture* 
     swivel[4] = LE32(swivel[4]);
 
     /* Sampler state (from the author's earlier rpiv3d.library). filter/wrap
-     * taken from the V3DTexture object instead of hardcoded.
+     * come from the V3DTexture object.
      *
      * A *_MIPMAP min filter keeps its within-level filter: the test must
      * accept V3D_TEXFILTER_LINEAR_MIPMAP as well as V3D_TEXFILTER_LINEAR,
@@ -1355,7 +1355,7 @@ void v3d_texture_emit_state(V3DDevice* device, V3DContext* context, V3DTexture* 
     /* The border colour, decided before the record is claimed: one of its
      * own (FOLLOWS) puts the record on a 32-byte boundary, as MESA
      * allocates every sampler record that carries one. No wrap on the
-     * border, or a standard colour, leaves the record exactly as it was. */
+     * border, or a standard colour, leaves it on a 16-byte boundary. */
     borderMode = V3D_BORDER_COLOR_0000;
     if (tex->wrap_s == V3D_TEXWRAP_BORDER || tex->wrap_t == V3D_TEXWRAP_BORDER ||
         tex->wrap_r == V3D_TEXWRAP_BORDER)
@@ -1421,14 +1421,14 @@ void v3d_texture_emit_state(V3DDevice* device, V3DContext* context, V3DTexture* 
      * been uploaded; the hardware has no "no mip filter", so the LOD is held
      * at the base level exactly as for a texture without a chain -- MESA does
      * the same for PIPE_TEX_MIPFILTER_NONE. Opened for any chain, a minified
-     * GL_LINEAR texture read level 1 (GLBench tex.filter.nearest/linear). */
+     * GL_LINEAR texture would read level 1. */
     if (tex->max_level_uploaded > 0 &&
         (tex->min_filter == V3D_TEXFILTER_NEAREST_MIPMAP || tex->min_filter == V3D_TEXFILTER_LINEAR_MIPMAP))
     {
         /* GL_SGIS_texture_lod's clamps, relative to the base level as the
          * TMU applies them (MESA's min/max_lod): the LOD stays within
          * [MIN_LOD, MAX_LOD]. Its top is also held to the levels there are
-         * (the base level to the top one, as in ts), as before these clamps -- but
+         * (the base level to the top one, as in ts) -- but
          * never below 1/256 when that range is one level, for the reason the
          * arm below gives: the hardware has to be able to tell minification
          * from magnification. A MIN_LOD past the range lifts the top with it;

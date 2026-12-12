@@ -8,7 +8,7 @@
 /*
  * GL 1.1 fixed-function lighting: the state half.
  *
- * New in MiniGLV3D -- base MiniGL has no lighting at all, so there is no
+ * MiniGLV3D's own -- base MiniGL has no lighting at all, so there is no
  * original to fork here. The split between this file and the shader is the
  * design's main decision and worth stating once:
  *
@@ -38,9 +38,7 @@
  *     shapes ignore both). A parameter dropped on the way in cannot be
  *     answered later.
  *
- *   - All eight lights exist. The demo that drove this work uses exactly one,
- *     but the state is the cheap half and a second light later is then a shader
- *     variant and nothing else.
+ *   - All eight lights exist: the state is the cheap half.
  *
  * GL_LIGHT_MODEL_TWO_SIDE: there is no front/back varying select at this
  * vertex stage, so a back-facing vertex cannot be given a different material
@@ -68,8 +66,8 @@
  * GL_LIGHTi -> 0..7, or -1 for anything else.
  *
  * Both spellings again, and here the positional one needs a word: GL_LIGHT0 is
- * 0x4000 and there is no positional alias, because lighting never existed in
- * this header before. So only the real values are legal, and the range test is
+ * 0x4000 and there is no positional alias, because base MiniGL has no
+ * lighting. So only the real values are legal, and the range test is
  * the whole validation.
  */
 static int light_Index(GLenum light)
@@ -141,7 +139,7 @@ void light_Fold(GLcontext context)
 	 * colour. Every term it touches stays LINEAR in that colour, so each one
 	 * folds to K0 + K1 * C: the tracked component is taken as ZERO in K0 and
 	 * its light-side factor becomes K1. With colour material off every K1 is
-	 * zero and K0 is exactly what this function always computed. */
+	 * zero and K0 is the whole fold. */
 	GLboolean on = context->ColorMaterial_State;
 	GLenum    md = context->ColorMaterialMode;
 	GLboolean tE = (GLboolean)(on && md == GL_EMISSION);
@@ -412,7 +410,7 @@ void GLLightf(GLcontext context, GLenum light, GLenum pname, GLfloat param)
 		case GL_LINEAR_ATTENUATION:
 		case GL_QUADRATIC_ATTENUATION:
 			/* GL 1.1: a negative factor is GL_INVALID_VALUE, the light left
-			 * as it was. It would reach the shader's recip now -- and so would
+			 * as it was. It would reach the shader's recip -- and so would
 			 * a NaN, which this form refuses too. */
 			if (!(param >= 0.0f))
 			{
@@ -672,7 +670,7 @@ void GLGetMaterialfv(GLcontext context, GLenum face, GLenum pname, GLfloat *para
 	}
 
 	/* GL_BACK answers the back material; GL_FRONT_AND_BACK is not a legal
-	 * query face in GL, and is answered from the front one as before. */
+	 * query face in GL, and is answered from the front one. */
 	{
 		const MGLMaterial *m = (light_FaceMask(face) == 2) ? &context->BackMaterial : &context->Material;
 

@@ -1,9 +1,4 @@
 /*
- * $Id: init.c,v 1.4 2001/12/25 00:55:26 tfrieden Exp $
- *
- * $Date: 2001/12/25 00:55:26 $
- * $Revision: 1.4 $
- *
  * (C) 1999 by Hyperion
  * All rights reserved
  *
@@ -35,7 +30,7 @@
 
 
 
-//surgeon: added 11-04-02 - initializes glDrawArrays to glDrawElements wrapper for clipping with compiled arrays
+//surgeon: initializes glDrawArrays to glDrawElements wrapper for clipping with compiled arrays
 
 extern void Init_ArrayToElements_Warpper(void);
 
@@ -134,14 +129,13 @@ GLboolean MGLInit(void)
 	 *
 	 * These four are not the driver's private handles: in a statically linked
 	 * program they are the SAME globals the host's own proto/ inlines
-	 * dereference. A host that opened intuition.library for its own window had
-	 * its pointer overwritten here, and MGLTerm then closed and NULLed it --
-	 * so the host's next CloseWindow() went through a null base, after the
-	 * driver had finished and looked blameless.
+	 * dereference. Overwriting a host's intuition.library base here, and
+	 * closing and NULLing it in MGLTerm, would send the host's next
+	 * CloseWindow() through a null base, after the driver had finished.
 	 *
 	 * Opening a library twice is harmless in itself (OpenLibrary just bumps the
-	 * count and returns the same base), so the overwrite was survivable. NULLing
-	 * a base the driver did not open is not.
+	 * count and returns the same base). NULLing a base the driver did not open
+	 * is not.
 	 */
 	if (!IntuitionBase)
 	{
@@ -181,7 +175,7 @@ GLboolean MGLInit(void)
 #endif
 
 
-	Init_ArrayToElements_Warpper(); //11-04-02
+	Init_ArrayToElements_Warpper(); //surgeon
 
 	return GL_TRUE;
 
@@ -203,9 +197,8 @@ void MGLTerm(void)
 	/*
 	 * Close and NULL only the bases this driver opened. The rest belong to the
 	 * host: in a static link they are the same globals its own proto/
-	 * inlines read, so nulling one left its next CloseWindow() or similar
-	 * dereferencing NULL -- after the driver had finished, which made it look
-	 * like the host's own bug.
+	 * inlines read, so nulling one would leave its next CloseWindow() or
+	 * similar dereferencing NULL, after the driver had finished.
 	 *
 	 * The flags are reset too, so a program that calls MGLInit again after
 	 * MGLTerm reopens whatever it needs rather than inheriting stale state.

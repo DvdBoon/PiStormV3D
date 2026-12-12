@@ -1,9 +1,4 @@
 /*
- * $Id: vertexarray.c,v 1.3 2001/02/05 16:56:03 tfrieden Exp $
- *
- * $Date: 2001/02/05 16:56:03 $
- * $Revision: 1.3 $
- *
  * (C) 1999 by Hyperion
  * All rights reserved
  *
@@ -640,7 +635,7 @@ void GLInterleavedArrays(GLcontext context, GLenum format, GLsizei stride, const
 
 		/* The formats with a normal (GL 1.1 table 2.5): n before v, after t
 		 * and c. GLBench's Car Showroom draws its body from GL_T2F_N3F_V3F;
-		 * refused, the body was never drawn. The T4F formats are left out:
+		 * refused, the body is not drawn. The T4F formats are left out:
 		 * the vertex carries two texcoords. */
 		case GL_N3F_V3F:
 			context->ClientState = GLCS_VERTEX | GLCS_NORMAL;
@@ -792,7 +787,7 @@ void mglv3d_ub2f_sync(GLcontext context)
  * carries no byte-order field. The direct path honours that by letting the
  * hardware read them. EVERY OTHER READER MUST HONOUR IT TOO -- a draw whose
  * shape the records cannot serve still has to gather, and reading little-endian
- * data as native is how it produced garbage geometry.
+ * data as native gives garbage geometry.
  *
  * `le` is decided once per vertex from context->VertexArrayPipeline, so the
  * ordinary path keeps a single predictable branch and no swap.
@@ -1047,7 +1042,7 @@ static int gf_decode(GLcontext context, gf_layout *L, int elem_snapshots)
 	 * is straight-line code; carrying a normal would either add a third
 	 * specialisation dimension or put a test in the per-vertex path. Declining
 	 * costs a lit array draw the fast loop and costs an unlit one nothing at
-	 * all, which is the point -- the existing loops stay byte-identical.
+	 * all, which is the point.
 	 */
 	if ((context->ClientState & GLCS_NORMAL) && context->NormalArrayPointer != NULL)
 		return 0;
@@ -1518,8 +1513,7 @@ void GLDrawArrays(GLcontext context, GLenum mode, GLint first, GLsizei count)
 		/* glPolygonMode GL_LINE / GL_POINT: the quads go to the wireframe
 		 * WHOLE, four vertices each in their own order, as immediate mode's
 		 * d_DrawQuads sends them. Split into triangles first (the branch
-		 * below), d_DrawWireframe saw GL_TRIANGLES and outlined both
-		 * triangles of every quad -- the diagonal included. */
+		 * below), d_DrawWireframe would outline each quad's diagonal too. */
 		int quads = count / 4;
 		int quads_per_chunk = chunk_cap / 4;
 		int q = 0;

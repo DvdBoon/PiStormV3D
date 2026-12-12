@@ -1,9 +1,7 @@
 /* Math compatibility layer for the PiStorm3D static archive.
  *
- * libm.a's IEEE-double transcendental functions use the classic AmigaOS
- * mathieeedoubtrans.library through MathIeeeDoubTransBase.  A normal program
- * startup would normally arrange this base, but minigl.library has no program
- * startup and therefore owns/opens the base itself.
+ * The library links the FPU's own libm (libm881), which needs no
+ * mathieeedoubtrans.library, so MiniGL_OpenMathLibrary opens nothing.
  *
  * The supplied PiStorm3D archive also references cexp().  The installed libm
  * does not provide it, so it is implemented locally using exp/sin/cos from

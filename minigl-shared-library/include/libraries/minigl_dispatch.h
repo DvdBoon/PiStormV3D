@@ -10,7 +10,7 @@
 #endif
 #include <mgl/gl.h>
 #include <mgl/context.h>
-/* GLUT, for the 22 GLUT entry points appended for 28.0. USE_MGLAPI is defined
+/* GLUT, for its 22 dispatch entries. USE_MGLAPI is defined
  * above, which suppresses this header's own direct-call glut* macros so the
  * dispatch wrappers below win instead. */
 #include <mgl/glut.h>
@@ -31,28 +31,21 @@ extern "C"
 #endif
 
 /*
- * 3 -> 4 (2026-10-01): the GL tokens in mgl/gl.h carry OpenGL's own values now
- * instead of being auto-numbered, so a client compiled against the old header
- * passes different integers for the same name. structSize cannot catch that --
- * it only guards the other direction, a NEW client refusing an OLD library, and
- * an old client's smaller structSize sails through. Nothing fails to link
- * either; the values are simply wrong at runtime. The ABI version is the only
- * thing that can refuse such a pairing out loud, which is what it is for.
+ * The GL tokens in mgl/gl.h carry OpenGL's own values, so a client compiled
+ * against a header with other token values passes different integers for the
+ * same name. structSize cannot catch that -- it only guards a NEW client
+ * refusing an OLD library -- and nothing fails to link; the values are simply
+ * wrong at runtime. The ABI version is the only thing that can refuse such a
+ * pairing out loud, which is what it is for.
  *
- * 4 -> 5 (2026-10-05): minigl.library 29.0, on the user's word, together with
- * MINIGL_VERSION 28 -> 29. Nothing in the ABI's own shape forced this one --
- * no token value moved and no field changed -- so it is a DECLARED RELEASE
- * BOUNDARY rather than a repair: it refuses every old pairing in both
- * directions at once, which is what makes 29.0 a clean line to ship from.
- *
- * The consequence is the point of it and has to be honoured: minigl_open.c
- * tests this for EQUALITY, so a client built against an ABI 4 header is refused
- * by 29.0 and every later library. There are FIVE -- glquakelib, Quake 2's
- * ref_gl_shared.dll, Heretic II's ref_minigl.dll, ioq3's minigllib build and
- * glxsglut -- and minigl.h names the build script for each, because every one
- * of those games ALSO has a static build that is unaffected. An APPENDED
- * dispatch slot still does not move this number; structSize stays the guard
- * for that direction.
+ * 5 goes with minigl.library 29.0 (MINIGL_VERSION 29) and is a RELEASE
+ * BOUNDARY: minigl_open.c tests this for EQUALITY, so a client built against
+ * an ABI 4 header is refused by 29.0 and every later library. There are FIVE
+ * -- glquakelib, Quake 2's ref_gl_shared.dll, Heretic II's ref_minigl.dll,
+ * ioq3's minigllib build and glxsglut -- and minigl.h names the build script
+ * for each, because every one of those games ALSO has a static build that is
+ * unaffected. A slot at the end of the table does not move this number;
+ * structSize is the guard for that direction.
  */
 #define MINIGL_DISPATCH_ABI_VERSION 5UL
 #define MINIGL_BACKEND_FLAG_STUB      (1UL << 0)
@@ -195,26 +188,16 @@ typedef struct MGLDispatchTable {
     void (*mglProposeCloseDesktop)(GLboolean closeme);
     void (*GLPolygonOffset)(GLcontext context, GLfloat factor, GLfloat units);
 
-    /* APPENDED 2026-09-08. New entries go at the END, never in the middle:
+    /* New entries go at the END, never in the middle:
      * MiniGLDispatchTable's initialiser is POSITIONAL, so inserting anywhere
      * else silently shifts every later pointer. Appending keeps all existing
      * offsets stable, and MiniGLOpen's guard is
      *   dispatch->structSize < sizeof(MGLDispatchTable)
-     * i.e. the client compares the LIBRARY's size against its OWN -- so an
-     * existing client built on the shorter struct still accepts this longer
-     * library untouched, while a client rebuilt on this header correctly
-     * refuses an older library. ABI version stays 3; structSize is the real
-     * guard and already behaves correctly. */
-    /* ORDER FIXED 2026-09-11 to match the PUBLISHED V23 ABI (Steffen's
-     * minigl-shared-library branch, commit 0081bda): the seven entries after
-     * GLPolygonOffset are, in this order, ClientActiveTextureARB,
-     * InterleavedArrays, MultiDrawArrays, BlendEquation, BlendFuncSeparate,
-     * IsTexture, mglChooseZBufferDepth. The 2026-09-08 growth of this header
-     * had appended them in a different order and without MultiDrawArrays, so
-     * a client built on that header (glquakelib v185 and earlier) called the
-     * wrong slot from the third appended entry on against a V23 library built
-     * from the published tree. Any client compiled against the old order must
-     * be rebuilt. The prefix up to GLPolygonOffset is unchanged. */
+     * i.e. the client compares the LIBRARY's size against its OWN -- so a
+     * client built on a shorter struct accepts a longer library untouched,
+     * while a client built on this header refuses an older library.
+     * structSize is the guard; the ABI version does not move for it. */
+    /* The seven entries after GLPolygonOffset follow the V23 ABI order. */
     void (*GLClientActiveTextureARB)(GLcontext context, GLenum unit);
     void (*GLInterleavedArrays)(GLcontext context, GLenum format, GLsizei stride, const GLvoid *pointer);
     void (*GLMultiDrawArrays)(GLcontext context, GLenum mode, const GLint *first, const GLsizei *count, GLsizei primcount);
@@ -222,34 +205,25 @@ typedef struct MGLDispatchTable {
     void (*GLBlendFuncSeparate)(GLcontext context, GLenum srcRGB, GLenum dstRGB, GLenum srcAlpha, GLenum dstAlpha);
     GLboolean (*GLIsTexture)(GLcontext context, GLuint texture);
     void (*mglChooseZBufferDepth)(int bits);
-    /* APPENDED 2026-09-12 (GL 1.1 audit fix 4). glLineWidth had no entry
-     * point at all until today, so shared-library clients had no way to ask
-     * for a line wider than one pixel. At the END for the reason spelled out
-     * above -- this table grows to 137 entries and every existing offset is
-     * untouched, so a customer binary built on the 136-entry struct keeps
-     * working against this library unchanged; only a client rebuilt on THIS
-     * header needs a library at least this new, which is what structSize
-     * already enforces. */
+    /* glLineWidth, so a shared-library client can ask for a line wider than
+     * one pixel. 137th entry, at the END for the reason spelled out above: a
+     * client built on the 136-entry struct keeps working, and structSize
+     * makes a client built on THIS header refuse a shorter library. */
     void (*GLLineWidth)(GLcontext context, GLfloat width);
-    /* APPENDED 2026-09-12 (audit fix 7). glTexGenfv is what makes
+    /* glTexGenfv is what makes
      * GL_OBJECT_LINEAR and GL_EYE_LINEAR reachable at all -- they are
      * defined by plane equations, and without this there is no way to
      * supply one. 138th entry, at the END for the reason above: every
      * existing offset is untouched. */
     void (*GLTexGenfv)(GLcontext context, GLenum coord, GLenum pname, const GLfloat *params);
-    /* APPENDED 2026-09-12 (audit fix 9), entries 139 and 140. The two
-     * framebuffer-to-texture copies: without these a shared-library client
-     * cannot reach the one capability the audit says a game cannot work
-     * around. Order matches the audit row and the GL spec, defining form
+    /* Entries 139 and 140, the two framebuffer-to-texture copies, a
+     * capability a game cannot work around. GL spec order, defining form
      * first. At the END, so every existing offset is untouched. */
     void (*GLCopyTexImage2D)(GLcontext context, GLenum target, GLint level, GLenum internalformat, GLint x, GLint y, GLsizei width, GLsizei height, GLint border);
     void (*GLCopyTexSubImage2D)(GLcontext context, GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint x, GLint y, GLsizei width, GLsizei height);
-    /* APPENDED 2026-09-12 (GL 1.1 audit item 10), entries 141 to 151. The
-     * eleven entry points whose gl* macros had no function behind them: the
-     * static archive has had real ones since that fix, and without these
-     * slots a shared-library client still cannot reach any of them. Order is
-     * gl.h's own prototype order. At the END, so every existing offset is
-     * untouched and a client built on the 140-entry struct keeps working. */
+    /* Entries 141 to 151: eleven GL 1.1 entry points, in gl.h's own
+     * prototype order. At the END, so every existing offset is untouched
+     * and a client built on the 140-entry struct keeps working. */
     GLboolean (*GLAreTexturesResident)(GLcontext context, GLsizei n, const GLuint *textures, GLboolean *residences);
     void (*GLEdgeFlag)(GLcontext context, GLboolean flag);
     void (*GLEdgeFlagPointer)(GLcontext context, GLsizei stride, const GLvoid *pointer);
@@ -262,33 +236,31 @@ typedef struct MGLDispatchTable {
     void (*GLPrioritizeTextures)(GLcontext context, GLsizei n, const GLuint *textures, const GLclampf *priorities);
     void (*GLReadBuffer)(GLcontext context, GLenum mode);
 
-    /* APPENDED 2026-09-20. Every existing offset stays put; a positional
-     * initialiser rebinds silently if anything is inserted above. ABI version
-     * deliberately NOT bumped -- structSize is the real guard, and its direction
-     * is already right (new library + old client passes untouched, old library +
-     * client built on this header is cleanly refused). */
+    /* Every existing offset stays put; a positional initialiser rebinds
+     * silently if anything is inserted above. The ABI version does not move:
+     * structSize is the guard, and its direction is right (new library + old
+     * client passes untouched, old library + client built on this header is
+     * cleanly refused). */
     void * (*MGLCreateContextFromWindow)(struct Window *window);
 
-    /* APPENDED 2026-09-20, after MGLCreateContextFromWindow. Same rule: end of
-     * the struct, all three tables together, ABI version untouched. */
+    /* Same rule: end of the struct, all three tables together, ABI version
+     * untouched. */
     void * (*MGLCreateContextFromBitMap)(struct BitMap *bitmap);
 
-    /* APPENDED 2026-09-27 for minigl.library 28.0 -- 47 entries, slots 153..199,
-     * taking the table from 153 to 200. Everything before this block is
-     * untouched, which is what keeps existing clients working: MiniGLOpen's
-     * guard is `dispatch->structSize < sizeof(MGLDispatchTable)`, so a client
-     * built on the shorter struct still accepts this longer library, while one
-     * rebuilt on this header correctly refuses an older one. ABI version stays
-     * 3; structSize is the real guard.
+    /* Slots 153..199, 47 entries, minigl.library 28.0. Everything before this
+     * block is untouched, which is what keeps existing clients working:
+     * MiniGLOpen's guard is `dispatch->structSize < sizeof(MGLDispatchTable)`,
+     * so a client built on a shorter struct accepts this longer library, while
+     * one built on this header refuses an older one. structSize is the guard.
      *
      * ALL THREE TABLES GROW TOGETHER. A short positional initialiser zero-fills
      * the trailing slots while sizeof still reports the full struct, so the ABI
      * check passes and the call NULL-derefs.
      *
-     * These 47 are what made GL, GLU and GLUT reachable through the library
-     * rather than only through the static archive: fixed-function lighting,
-     * display lists, the GLU quadrics and mipmap builder, and GLUT. Base MiniGL
-     * has none of them, so the classic table answers every one with a stub. */
+     * These 47 make GL, GLU and GLUT reachable through the library rather
+     * than only through the static archive: fixed-function lighting, display
+     * lists, the GLU quadrics and mipmap builder, and GLUT. The classic table
+     * answers every one with a stub. */
 
     /* core GL -- fixed-function lighting */
     void (*GLLightf)(GLcontext context, GLenum light, GLenum pname, GLfloat param);
@@ -344,29 +316,29 @@ typedef struct MGLDispatchTable {
     void (*GLUTSolidCone)(GLdouble base, GLdouble height, GLint slices, GLint stacks);
     void (*GLUTSolidTorus)(GLdouble innerRadius, GLdouble outerRadius, GLint sides, GLint rings);
     void (*GLUTSolidDodecahedron)(void);
-    /* APPENDED, and it must stay last: this table is a POSITIONAL initialiser,
+    /* This table is a POSITIONAL initialiser,
      * so a member inserted anywhere above shifts every pointer after it in all
      * three tables at once. structSize is what lets an older library be
      * refused; the ABI version does not move for an append. */
     void (*GLNormalPointer)(GLcontext context, GLenum type, GLsizei stride, const GLvoid *pointer);
-    /* Slot 202, appended 2026-10-03. A quadric's GLU_ERROR callback, which is
+    /* Slot 202. A quadric's GLU_ERROR callback, which is
      * the only error channel GLU gives a quadric -- every argument rejection in
      * gluCylinder, gluSphere, gluDisk and the three validating setters reports
      * through it. Takes no GLcontext: a quadric is not context state. */
     void (*GLUQuadricCallback)(GLUquadricObj *q, GLenum which, MGLUfuncptr fn);
-    /* Slot 203, appended 2026-10-04. GL_COLOR_MATERIAL's parameter: which
+    /* Slot 203. GL_COLOR_MATERIAL's parameter: which
      * material component tracks the per-vertex colour. The capability itself
      * goes through glEnable and needs no slot. */
     void (*GLColorMaterial)(GLcontext context, GLenum face, GLenum mode);
-    /* Slot 204, appended 2026-10-04. GL_TEXTURE_ENV_COLOR, the constant
+    /* Slot 204. GL_TEXTURE_ENV_COLOR, the constant
      * GL_BLEND's equation blends toward. The integer GLTexEnvi cannot carry
      * four floats and refuses that pname. */
     void (*GLTexEnvfv)(GLcontext context, GLenum target, GLenum pname, const GLfloat *params);
-    /* Slot 205, appended 2026-10-05. glNormal3fv reaches its own entry point
+    /* Slot 205. glNormal3fv reaches its own entry point
      * rather than expanding to GLNormal3f in the header, so the NULL guard the
      * driver carries is reachable from both linkages. */
     void (*GLNormal3fv)(GLcontext context, GLfloat *n);
-    /* Slots 206-214, appended 2026-10-24 (minigl-build): buffer objects,
+    /* Slots 206-214: buffer objects,
      * GL_ARB_vertex_buffer_object / GL 1.5. One slot per entry point; the
      * ARB names are macros onto the same slots. */
     void (*GLGenBuffers)(GLcontext context, GLsizei n, GLuint *buffers);
@@ -378,7 +350,7 @@ typedef struct MGLDispatchTable {
     void (*GLGetBufferParameteriv)(GLcontext context, GLenum target, GLenum pname, GLint *params);
     GLvoid * (*GLMapBuffer)(GLcontext context, GLenum target, GLenum access);
     GLboolean (*GLUnmapBuffer)(GLcontext context, GLenum target);
-    /* Slot 215: match the released MiniGL 30.4 SDK before adding FBOs. */
+    /* Slot 215. */
     void (*GLTexParameterf)(GLcontext context, GLenum target, GLenum pname, GLfloat param);
     /* Slots 216-232: framebuffer objects, GL_EXT_framebuffer_object, in the
      * extension's own order. */
@@ -399,9 +371,9 @@ typedef struct MGLDispatchTable {
     void (*GLFramebufferRenderbuffer)(GLcontext context, GLenum target, GLenum attachment, GLenum renderbuffertarget, GLuint renderbuffer);
     void (*GLGetFramebufferAttachmentParameteriv)(GLcontext context, GLenum target, GLenum attachment, GLenum pname, GLint *params);
     void (*GLGenerateMipmap)(GLcontext context, GLenum target);
-    /* Slots 233-236: the vector texture parameters, whole (glTexParameterfv
-     * went through slot 215 with its first value only, which cannot carry
-     * GL_TEXTURE_BORDER_COLOR), and their queries. */
+    /* Slots 233-236: the vector texture parameters, whole (slot 215 takes
+     * one value, which cannot carry GL_TEXTURE_BORDER_COLOR), and their
+     * queries. */
     void (*GLTexParameterfv)(GLcontext context, GLenum target, GLenum pname, const GLfloat *params);
     void (*GLTexParameteriv)(GLcontext context, GLenum target, GLenum pname, const GLint *params);
     void (*GLGetTexParameterfv)(GLcontext context, GLenum target, GLenum pname, GLfloat *params);
@@ -471,8 +443,7 @@ static __inline__ void MGLD_glActiveTextureARB(GLenum unit)
  * EVERY dispatch name is #undef'd before it is defined. <mgl/gl.h> has already
  * defined 173 of these as function-like macros calling the entry points
  * directly, and redefining a macro with a different body is a diagnostic --
- * one warning per name per translation unit, which buried real warnings under
- * hundreds of lines of noise in every library-client build. The dispatch
+ * one warning per name per translation unit. The dispatch
  * wrappers are meant to win here; saying so explicitly is the difference
  * between winning quietly and winning loudly.
  */
@@ -1627,10 +1598,8 @@ static __inline__ void MGLD_glTexEnvf(GLenum target, GLenum pname, GLfloat param
 #define glTexEnvf MGLD_glTexEnvf
 
 /* glTexEnvfv is NOT here: it has a real dispatch slot further down, which
- * forwards all four floats. The version that used to sit here passed only
- * (GLint)*param to GLTexEnvi, so GL_TEXTURE_ENV_COLOR could not be expressed
- * at all -- and leaving both in place is two conflicting definitions of one
- * static inline, which is a hard error for every library client. */
+ * forwards all four floats. A second definition here would conflict with
+ * that static inline, a hard error for every library client. */
 
 static __inline__ void MGLD_glTexEnvi(GLenum target, GLenum pname, GLint param)
 {
@@ -1880,7 +1849,7 @@ static __inline__ void * MGLD_mglCreateContextFromID(GLint id, GLint *w, GLint *
 /* Render into a window the host already opened. Sets the client's current
  * context on success, exactly like the two above -- without this the caller
  * would get a valid context back and every subsequent gl* call would still go
- * to whatever was current before. (2026-09-20) */
+ * to whatever was current before. */
 static __inline__ void * MGLD_mglCreateContextFromWindow(struct Window *window)
 {
     GLcontext context = (GLcontext)MiniGLDispatch->MGLCreateContextFromWindow(window);
@@ -1891,7 +1860,7 @@ static __inline__ void * MGLD_mglCreateContextFromWindow(struct Window *window)
 #define mglCreateContextFromWindow MGLD_mglCreateContextFromWindow
 
 /* Render into a bitmap the host owns and presents itself. Sets the client's
- * current context, like every other creator here. (2026-09-20) */
+ * current context, like every other creator here. */
 static __inline__ void * MGLD_mglCreateContextFromBitMap(struct BitMap *bitmap)
 {
     GLcontext context = (GLcontext)MiniGLDispatch->MGLCreateContextFromBitMap(bitmap);
@@ -2010,9 +1979,9 @@ static __inline__ void MGLD_mglPrintMatrixStack(GLenum mode)
 #undef mglPrintMatrixStack
 #define mglPrintMatrixStack MGLD_mglPrintMatrixStack
 
-/* Returns GL_FALSE when the reopen failed and the display is now closed. The
- * table holds a POINTER, so widening the return moved no field and structSize
- * is unchanged; a caller built against the old void declaration ignores d0. */
+/* Returns GL_FALSE when the reopen failed and the display is closed. The
+ * table holds a POINTER, so the return type moves no field; a caller built
+ * against a void declaration ignores d0. */
 static __inline__ GLboolean MGLD_mglResizeContext(GLsizei width, GLsizei height)
 {
     return MiniGLDispatch->MGLResizeContext(MGLD_CTX, width, height);
@@ -2146,7 +2115,7 @@ static __inline__ void * MGLD_mglGetInputWindowHandle(void)
 #undef mglGetInputWindowHandle
 #define mglGetInputWindowHandle MGLD_mglGetInputWindowHandle
 
-/* --- APPENDED 2026-09-08, matching the four new table entries --- */
+/* --- matching the table entries after GLPolygonOffset --- */
 
 static __inline__ void MGLD_glClientActiveTextureARB(GLenum unit)
 {
@@ -2197,7 +2166,7 @@ static __inline__ void MGLD_glBlendFuncSeparate(GLenum srcRGB, GLenum dstRGB, GL
 #undef glBlendFuncSeparate
 #define glBlendFuncSeparate MGLD_glBlendFuncSeparate
 
-/* --- APPENDED 2026-09-12 (audit item 10), matching table entries 141 to 151 --- */
+/* --- matching table entries 141 to 151 --- */
 
 static __inline__ GLboolean MGLD_glAreTexturesResident(GLsizei n, const GLuint *textures, GLboolean *residences)
 {
@@ -2277,7 +2246,7 @@ static __inline__ void MGLD_glReadBuffer(GLenum mode)
 #define glReadBuffer MGLD_glReadBuffer
 
 
-/* Client wrappers for the 47 entries appended for 28.0. Same shape as every
+/* Client wrappers for slots 153..199. Same shape as every
  * wrapper above: the context-taking ones inject MGLD_CTX, and the void ones that
  * DRAW are guarded on a current context the way gluPerspective is. The GLUT
  * lifecycle calls are deliberately NOT guarded -- glutInit runs before a context
@@ -2521,19 +2490,14 @@ static __inline__ void MGLD_gluDisk(GLUquadricObj *q, GLdouble inner, GLdouble o
 
 /*
  * THE REMAINING GL 1.1 SPELLINGS of glTexCoord and glVertex. GL names every
- * combination of 1-4 components and d/f/i/s, each with a vector form; this
- * header carried five and seven of them, so a program written against standard
- * GL headers failed to compile rather than failing at run time.
+ * combination of 1-4 components and d/f/i/s, each with a vector form, and a
+ * program written against standard GL headers needs them all to compile.
  *
  * Pure aliases onto entry points that already exist, which is why they need no
  * dispatch slot: 1-component texcoords default t to 0, 3-component ones pass r
  * and the driver drops it, 2-component vertices go to the 2f entry point and
  * 3-component ones default w to 1. Vector forms expand elementwise, there being
  * no GL*4dv entry point to call.
- *
- * Generated rather than typed, and every one of them is called once by
- * D:\tmp\alias_probe\probe_spellings.c on both linkages -- 44 macros here and
- * 44 more in <libraries/minigl_dispatch.h> cannot be checked by eye.
  */
 #define glTexCoord1d(s) MGLD_glTexCoord2f((GLfloat)(s), 0.f)
 #define glTexCoord1dv(v) MGLD_glTexCoord2f((GLfloat)(v)[0], 0.f)
@@ -2586,7 +2550,7 @@ static __inline__ void MGLD_gluDisk(GLUquadricObj *q, GLdouble inner, GLdouble o
 #define glUnlockArraysEXT()   MGLD_glUnlockArrays()
 
 /*
- * Three more of exactly that kind, added with the unsuffixed multitexture
+ * Three more of exactly that kind, beside the unsuffixed multitexture
  * tokens GL_TEXTURE0..3. The tokens themselves come from <mgl/gl.h> and are
  * not suppressed -- only its gl* macro block is -- so they need nothing here.
  *
@@ -2657,7 +2621,7 @@ static __inline__ void MGLD_glutMainLoop(void)
 #undef glutMainLoop
 #define glutMainLoop MGLD_glutMainLoop
 
-/* freeglut's name for leaving the main loop, which GLUT 3.7 had no way to do.
+/* freeglut's name for leaving the main loop.
  * GLUTMainLoop ends when the context's Running flag clears and MGLExit clears
  * it, so this is the existing mechanism under the name a freeglut program
  * expects -- no dispatch slot of its own. MGLD_mglExit is defined above. */

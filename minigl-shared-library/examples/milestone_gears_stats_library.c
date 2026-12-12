@@ -8,28 +8,22 @@
  * (toggles whether the overlay draws), unlike milestone_gears.c where
  * bShowFPS is inert (no overlay code there at all).
  *
- * Real gears.c (MiniGL/demos/gears.c) hardware milestone -- the actual
- * motivation for Phase J's texgen work. Gear geometry-generation code
- * (gear/tooth_side/flat_face/draw_inside/draw_outside) is copied
+ * Real gears.c (MiniGL/demos/gears.c) hardware milestone. Gear geometry
+ * code (gear/tooth_side/flat_face/draw_inside/draw_outside) is copied
  * VERBATIM from the original -- pure math + glBegin/glVertex3f/glNormal3f/
- * glEnd calls, zero MGL/backend-specific risk, already proven by every
- * earlier milestone in this project.
+ * glEnd calls, zero MGL/backend-specific risk.
  *
- * Three things this project has NEVER hardware-tested before, all genuinely
- * exercised here:
+ * Three things exercised here:
  *  - GL_RGB (3-byte, no alpha) texture upload -- tex_GLFormatToSrcFmt maps
- *    it to V3D_SRCFMT_RGB8, v3d_texture_convert_row forces alpha=0xff. Real,
- *    documented, but never run on hardware until now.
- *  - glFrustum real perspective projection -- every demo so far used
- *    glOrtho. GLHint(MGL_W_ONE_HINT, GL_FASTEST) is also used, verified by
- *    reading v_Transform's own two branches: the "fast" path still computes
+ *    it to V3D_SRCFMT_RGB8, v3d_texture_convert_row forces alpha=0xff.
+ *  - glFrustum real perspective projection. GLHint(MGL_W_ONE_HINT,
+ *    GL_FASTEST) is also used: v_Transform's "fast" path still computes
  *    the true perspective w via the matrix's bottom row, it only skips
  *    multiplying by an incoming w known to be 1 -- safe, not an
  *    approximation that breaks perspective.
  *  - GL_TEXTURE_ENV_MODE (GL_REPLACE for gear 1, GL_MODULATE + glColor3f for
- *    gear 2) -- confirmed real and GPU-consulted (tex_SetEnv writes
- *    V3DTexture's own texenv_mode field, v3d_texture_emit_state reads it),
- *    not yet exercised end-to-end on hardware.
+ *    gear 2) -- GPU-consulted (tex_SetEnv writes
+ *    V3DTexture's own texenv_mode field, v3d_texture_emit_state reads it).
  *
  * PPM texture loading (LoadPPM) is a faithful, real port of the original's
  * own function -- reads a real P6 file from disk (default
@@ -43,10 +37,9 @@
  * untested risk on top of the above three real things:
  *  - No mglChoosePixelDepth(16)/mglChooseNumberOfBuffers(3) -- untested
  *    combinations unrelated to what this milestone is actually about.
- * MGLLockMode(MGL_LOCK_MANUAL)/MGLLockDisplay() (Phase K) now called,
- * matching the original exactly -- see milestone_gears.c's own header
- * comment and oneFrame()'s own comment below for the full account of
- * why this is confirmed harmless/no-op re: hardware.
+ * MGLLockMode(MGL_LOCK_MANUAL)/MGLLockDisplay() are called, matching the
+ * original exactly -- see milestone_gears.c's own header comment for why
+ * this is harmless/no-op re: hardware.
  */
 
 #include <proto/minigl.h>
@@ -399,15 +392,12 @@ static GLubyte *LoadPPM(char *name, GLint *w, GLint *h)
 		return NULL;
 	}
 
-	/* Two real header-parsing bugs fixed here -- see milestone_gears.c's
-	 * own copy of this function for the full writeup: (1) maxval is now
-	 * read as a real number and verified in code instead of a fragile
-	 * literal "255" match in the scanf format, which could silently leave
-	 * the file position misaligned if a real deployed file's header ever
-	 * differs even slightly from what was tested during porting; (2) the
-	 * exactly-one required separator byte before binary pixel data is now
-	 * consumed explicitly via fgetc(), not a greedy `\n` scanf directive
-	 * that could over-consume into real (dark, low-byte-value) pixel
+	/* See milestone_gears.c's own copy of this function: (1) maxval is
+	 * read as a number and checked in code, not a literal "255" match in
+	 * the scanf format, which could leave the file position misaligned on
+	 * a slightly different header; (2) the exactly-one separator byte
+	 * before binary pixel data is consumed via fgetc(), not a greedy `\n`
+	 * scanf directive that could over-consume dark (low-byte-value) pixel
 	 * data. */
 	i = fscanf(f, "P6\n%lu %lu\n%lu", &x, &y, &maxval);
 	if (i != 3 || maxval != 255)
@@ -520,9 +510,8 @@ static void DrawFPSOverlay(void)
 
 static void oneFrame(void)
 {
-	/* Restored (Phase K) -- see milestone_gears.c's own oneFrame()
-	 * comment for the full account of why this is confirmed harmless/
-	 * no-op re: hardware. */
+	/* See milestone_gears.c's own oneFrame() comment for why this is
+	 * harmless/no-op re: hardware. */
 	mglLockDisplay();
 
 	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -627,7 +616,7 @@ if (!GfxBase)
 }	
 
 	/* Same arg set as milestone_gears.c -- see its own comment on -envmap
-	 * (real PPM path now) and -window's real limitations here. */
+	 * (real PPM path) and -window's real limitations here. */
 	for (i = 1; i < argc; i++)
 	{
 		if (0 == local_stricmp(argv[i], "-width"))
@@ -720,8 +709,8 @@ if (!GfxBase)
 
 			D(("milestone_gears_stats_library: setup done, entering MGLMainLoop (ESC to quit, 1/2/3 to pick gear(s), f toggles FPS overlay, e toggles envmap)\n"));
 
-			/* Restored (Phase K) -- matches the original's own main()
-			 * exactly; see milestone_gears.c's own comment. */
+			/* Matches the original's own main() exactly; see
+			 * milestone_gears.c's own comment. */
 			mglLockMode(MGL_LOCK_MANUAL);
 
 

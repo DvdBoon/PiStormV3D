@@ -1,9 +1,4 @@
 /*
- * $Id: context.h,v 1.1.1.1 2000/04/07 19:44:51 tfrieden Exp $
- *
- * $Date: 2000/04/07 19:44:51 $
- * $Revision: 1.1.1.1 $
- *
  * (C) 1999 by Hyperion
  * All rights reserved
  *
@@ -18,43 +13,24 @@
  */
 
 /*
- * MiniGLV3D fork of MiniGL/include/mgl/context.h.
- *
- * GLcontext_t is redefined around V3DDevice/V3DContext instead of
- * W3D_Context. MiniGL's GL-API bookkeeping (matrix stacks, vertex/normal
- * buffers, boolean GL_* state) is kept -- this is not a redesign of
- * MiniGL's state machine. The original's fields that named a Warp3D type
- * directly could not compile without Warp3D.h; they, and its other w3d*
- * fields, are handled as follows:
- *  - W3D_Context* w3dContext -> V3DDevice device and V3DContext backend,
- *    embedded directly rather than through a pointer.
- *  - W3D_Fog w3dFog, W3D_Scissor scissor -> dropped; the backend context
- *    holds this state (backend.fog_*, backend.scissor_*). w3dFogMode is
- *    dropped too: backend.fog_mode is the one source of truth.
- *  - W3D_Color CurrentColor -> MGLColor CurrentColor (a plain r/g/b/a
- *    float struct).
- *  - W3D_Double ClearDepth -> double, W3D_Double's own underlying type.
- *  - W3D_Texture** w3dTexBuffer, GLubyte** w3dTexMemory, GLint
- *    TexBufferSize -> V3DTexture** textureObjects (backend texture objects
- *    indexed by GL texture name) + textureObjectCount. w3dTexMemory (a
- *    parallel raw-CPU-data mirror per Warp3D texture) has no analog --
- *    V3DTexture owns its uploaded GPU memory directly (texture_mem), with
- *    no separate CPU-side copy. The texture CURRENTLY BOUND to each unit
- *    (as opposed to this all-textures-by-name array) is V3DContext's job
- *    (backend.bound_texture[V3D_MAX_TEXUNIT]); texture.c binds by writing
- *    backend.bound_texture[unit].
- *  - ULONG w3dChipID, w3dFormat, w3dAlphaFormat; GLint w3dBytesPerTexel
- *    -> dropped. They held the Warp3D chip ID (for a chip-specific
- *    texcoord quirk) and the texture formats and texel size used on that
- *    card; V3D is one fixed, known target (RGBA8 always), with nothing to
- *    choose.
- *  - struct Window* w3dWindow, struct Screen* w3dScreen, struct BitMap*
- *    w3dBitMap, struct RastPort* w3dRastPort, GLboolean w3dLocked -> kept
- *    (not Warp3D types), renamed v3dWindow, v3dScreen, v3dBitMap,
- *    v3dRastPort, v3dLocked. struct ScreenBuffer* Buffers[3] is kept
- *    unchanged. The fields bitmapLock, vmembase and bprow are new: the
- *    bitmap lock, and the direct framebuffer address and stride it
- *    provides (context.c).
+ * GLcontext_t holds MiniGL's GL-API bookkeeping (matrix stacks,
+ * vertex/normal buffers, boolean GL_* state) around an embedded V3DDevice
+ * device and V3DContext backend:
+ *  - fog and scissor state live in the backend context (backend.fog_*,
+ *    backend.scissor_*); backend.fog_mode is the one source of truth.
+ *  - CurrentColor is an MGLColor (a plain r/g/b/a float struct);
+ *    ClearDepth is a double.
+ *  - textureObjects (+ textureObjectCount) holds the backend texture
+ *    objects indexed by GL texture name; each V3DTexture owns its uploaded
+ *    GPU memory (texture_mem), with no CPU-side copy. The texture BOUND to
+ *    each unit is backend.bound_texture[V3D_MAX_TEXUNIT]; texture.c binds
+ *    by writing backend.bound_texture[unit].
+ *  - V3D is one fixed, known target (RGBA8 always): there is no chip ID or
+ *    texture format to choose.
+ *  - v3dWindow, v3dScreen, v3dBitMap, v3dRastPort, v3dLocked and
+ *    Buffers[3] are the display; bitmapLock, vmembase and bprow are the
+ *    bitmap lock and the direct framebuffer address and stride it provides
+ *    (context.c).
  */
 
 #ifndef __CONTEXT_H
@@ -71,8 +47,7 @@
 /* Amiga alignment for the OS structs intuition.h declares, and for
  * LockTimeHandle below. VBCC needs it told; GCC lays these out that way of its
  * own accord and only warns -Wunknown-pragmas at every include site, so the
- * pair is guarded rather than dropped. Guarding changes no layout for either
- * compiler -- GCC already ignored both lines. */
+ * pair is guarded, which changes no layout for either compiler. */
 #ifdef __VBCC__
 #pragma amiga-align
 #endif
@@ -146,21 +121,12 @@ We define all pointers as UBYTE to avoid problems with badly aligned arrays.
 
 
 /*
- * The original's w_buffer/w_off fields existed purely to feed Warp3D's own
- * hardware array-pointer register a synthetic W component via raw pointer
- * arithmetic (see the MiniGL source's own GLTexCoordPointer/
- * GLVertexPointer) -- a hardware-interface trick with no V3D equivalent,
- * since this port always gathers app-array data into
- * context->VertexBuffer[] itself rather than handing a raw pointer+stride
- * to a hardware register the way Warp3D did. They are dropped;
- * texcoordsize/vertexsize are added instead (the gather step needs to
- * know how many components the app actually supplied, not a byte offset
- * into someone else's buffer). colormode is repurposed too -- see
- * MGLAColorMode below. GL_INT vertex arrays keep the original's
+ * App-array data is always gathered into context->VertexBuffer[], so
+ * texcoordsize/vertexsize record how many components the app supplied.
+ * colormode is an MGLAColorMode (below). GL_INT vertex arrays set the
  * AP_FIXPOINT flag in `state` (set/cleared by GLVertexPointer, cleared by
- * GLInterleavedArrays); the gather step converts the ints with (float),
- * which is the original's value semantics -- see vertexarray.c's header
- * comment.
+ * GLInterleavedArrays); the gather step converts the ints with (float) --
+ * see vertexarray.c's header comment.
  */
 typedef enum
 {
@@ -170,16 +136,14 @@ typedef enum
 	MGLA_COLOR_FLOAT_RGBA = 3,
 
 	/* glColorPointer(4, MGL_UBYTE_ARGB, ...): a real, distinct memory
-	 * layout, not just a differently-named alias for RGBA. Byte order as
-	 * in the original's Convert_UB_ARGB: byte0=A, byte1=R, byte2=G,
-	 * byte3=B, a genuine 4-way permutation. See vertexarray.c's own
-	 * GLColorPointer/GatherVertexFromArray comments for the gather-side
-	 * implementation. */
+	 * layout, not just a differently-named alias for RGBA. Byte order:
+	 * byte0=A, byte1=R, byte2=G, byte3=B, a genuine 4-way permutation.
+	 * See vertexarray.c's own GLColorPointer/GatherVertexFromArray
+	 * comments for the gather-side implementation. */
 	MGLA_COLOR_UBYTE_ARGB = 4,
 
-	/* MGL_UBYTE_BGRA: the original's Convert_UB_BGR/Convert_UB_BGRA read
-	 * byte0=B, byte1=G, byte2=R and, for size 4, byte3=A. Size 3 -> BGR,
-	 * size 4 -> BGRA. */
+	/* MGL_UBYTE_BGRA: byte0=B, byte1=G, byte2=R and, for size 4, byte3=A.
+	 * Size 3 -> BGR, size 4 -> BGRA. */
 	MGLA_COLOR_UBYTE_BGR  = 5,
 	MGLA_COLOR_UBYTE_BGRA = 6
 } MGLAColorMode;
@@ -201,7 +165,7 @@ typedef struct MGLAPointer_s
 
 	GLubyte	*colors;	//application array
 	GLint	colorstride;
-	ULONG	colormode;	//MGLAColorMode, NOT a w3d bitfield
+	ULONG	colormode;	//MGLAColorMode
 
 	GLubyte	*verts;		//application array
 	GLint	vertexstride;
@@ -257,10 +221,8 @@ typedef struct GLarray_t
  * failing loudly: glxsglut's credits scroller alone is 512x2048, and it is the
  * only one of its 121 textures above 1024.
  *
- * 4096 agrees with MESA: V3D_MAX_MIP_LEVELS is 13 (v3d_limits.h), i.e. 4096
- * down to 1x1. Base MiniGL answers 256, which is not a hardware limit either,
- * and an application that sizes its textures from the answer downscales
- * anything larger to fit it.
+ * V3D_MAX_MIP_LEVELS is 13, i.e. 4096 down to 1x1. An application that sizes
+ * its textures from the answer downscales anything larger to fit it.
  *
  * COST, stated rather than implied: nothing, until an application asks for it.
  * A 4096x4096 RGBA8 level 0 would be 64MB plus a third for its chain, which is
@@ -340,15 +302,15 @@ typedef struct MGLBufferObject_t
 } MGLBufferObject;
 
 /*
- * A texture unit's state beyond the original two units' fields (GL 1.3,
+ * A texture unit's state beyond units 0 and 1's context fields (GL 1.3,
  * GL_ARB_multitexture's four units and GL_ARB_texture_env_combine). Units 0
- * and 1 keep their enable, binding, environment mode and colour where they
- * always were (Texture2D_State[], CurrentBinding / VirtualBinding, TexEnv[],
- * TexEnvColor[]): every draw reads those, and minigl.h's inlines bake the
+ * and 1 have their enable, binding, environment mode and colour in
+ * Texture2D_State[], CurrentBinding / VirtualBinding, TexEnv[] and
+ * TexEnvColor[]: every draw reads those, and minigl.h's inlines bake the
  * context's offsets. Units 2 and 3 have theirs here, in the first four fields
  * (unused for units 0 and 1); the combine state is here for all four.
- * texture.c's tex_Unit* accessors pick the field for a unit. Stage C's
- * per-unit target and texgen belong here too.
+ * texture.c's tex_Unit* accessors pick the field for a unit. The per-unit
+ * cube map, 3D texture and texgen state follow.
  */
 #define MGL_TEXUNITS 4
 typedef struct MGLTexUnit_t
@@ -368,10 +330,10 @@ typedef struct MGLTexUnit_t
 
 	/*
 	 * GL_ARB_texture_cube_map and texture coordinate generation per unit
-	 * (stage C, texcube.c). APPENDED. The cube-map enable and binding are
+	 * (texcube.c). The cube-map enable and binding are
 	 * here for all four units -- a cube map takes precedence over the unit's
 	 * 2D texture, and its binding is a separate one (GL 1.3 3.8.12). Texgen:
-	 * S, T and R of units 1-3 and R of unit 0 here; unit 0's S and T keep
+	 * S, T and R of units 1-3 and R of unit 0 here; unit 0's S and T are in
 	 * TextureGenS/T_State, TexGenModeS/T and their planes, which every draw
 	 * of the variant path reads (draw.c, v_GenTexCoords). texcube.c's
 	 * tex_Gen* accessors pick the field for a unit and coordinate.
@@ -382,7 +344,7 @@ typedef struct MGLTexUnit_t
 	GLenum      GenMode[3];         /* GL_TEXTURE_GEN_MODE (unit 0: R only) */
 	GLfloat     ObjectPlane[3][4];  /* GL_OBJECT_PLANE (unit 0: R only) */
 	GLfloat     EyePlane[3][4];     /* GL_EYE_PLANE, through the inverse modelview */
-	/* GL 1.2's 3D texture, enable and binding, APPENDED: below the cube map
+	/* GL 1.2's 3D texture, enable and binding: below the cube map
 	 * and above the 2D texture in precedence, drawn as a cube map is. */
 	GLboolean   Enabled3D;          /* glEnable(GL_TEXTURE_3D) */
 	GLint       Binding3D;          /* the GL_TEXTURE_3D binding's name */
@@ -595,8 +557,7 @@ struct GLcontext_t
 	DrawFn      CurrentDraw;
 
 	/*
-	** V3D backend -- in place of the original's Warp3D-specific fields
-	** (see this file's header comment for the field-by-field mapping).
+	** V3D backend (see this file's header comment).
 	*/
 
 	/* Named "backend", not "context" -- almost every MiniGL function takes
@@ -684,25 +645,23 @@ struct GLcontext_t
 	 * 2 for any request of 2 or more. glDrawBuffer/glReadBuffer
 	 * validate the BACK names against this, so a program that asked for double
 	 * buffering may name the second buffer and one that never asked still gets
-	 * GL 1.1's GL_INVALID_OPERATION. Reused from the reserved slots below. */
+	 * GL 1.1's GL_INVALID_OPERATION. */
 	GLuint                  RequestedBuffers;
 	/* glPolygonMode's BACK mode; CurPolygonMode is the front one. GL keeps a
-	 * mode per face and glGetIntegerv(GL_POLYGON_MODE) returns both. Reused
-	 * from the reserved slots above rather than appended, so the struct does
-	 * not grow. */
+	 * mode per face and glGetIntegerv(GL_POLYGON_MODE) returns both. */
 	GLenum                  CurPolygonModeBack;
 	/* mglProposeCloseDesktop's request, captured when the display opens so the
 	 * close path reopens the Workbench only if THIS context closed it. The
 	 * request itself stays a file static like the other mglChoose* ones, but a
 	 * static in the resident library is per-LIBRARY, so without this capture
-	 * one program's choice reached the next. Reused from the reserved slots. */
+	 * one program's choice would reach the next. */
 	GLboolean               CloseWorkbench;
 	/* mglSetState(MGL_PERSPECTIVE_MAPPING)'s flag, stored so glIsEnabled can
 	 * answer it. Nothing reads it to render: perspective correction is not
 	 * optional on this hardware and the non-perspective CL packet is never
 	 * emitted, so this records what the application asked for, the way the
 	 * three state-only capabilities below do. Defaults GL_TRUE, which is what
-	 * the hardware does. Reused from the reserved slots. */
+	 * the hardware does. */
 	GLboolean               PerspectiveMapping_State;
 
 	GLfloat                 FogRange;
@@ -733,12 +692,12 @@ struct GLcontext_t
 	 * glPolygonOffset's `units` are MULTIPLES OF THE MINIMUM RESOLVABLE
 	 * DEPTH DIFFERENCE (the GL definition, and what the DEPTH_OFFSET
 	 * packet's field means). MGLSetZOffset's value is a DIRECT depth delta
-	 * in [0,1] -- the Warp3D-era convention. Passing a value like 0.0009 as
+	 * in [0,1]. Passing a value like 0.0009 as
 	 * an MRD multiple makes it vanish.
 	 *
 	 * So they are tracked separately and draw.c converts the ZOffset one.
-	 * ZOffset is the MGLSetZOffset value verbatim; do not "simplify" these
-	 * back into one field. */
+	 * ZOffset is the MGLSetZOffset value verbatim; do not merge these into
+	 * one field. */
 	GLfloat         ZOffset;              /* MGLSetZOffset: direct [0,1] delta */
 	GLfloat         PolygonOffsetFactor;  /* glPolygonOffset: slope factor */
 	GLfloat         PolygonOffsetUnits;   /* glPolygonOffset: MRD multiples */
@@ -747,7 +706,7 @@ struct GLcontext_t
 	GLenum          PaletteFormat;
 	GLint           PaletteSize;
 
-/* Begin Joe Sera Sept. 23 2000 */
+/* Begin Joe Sera */
 	/*
 	** GL Current Modes and States for glGetIntegerv
 	*/
@@ -759,21 +718,21 @@ struct GLcontext_t
 	GLint CurUnpackSkipPixels ; /* GL_UNPACK_SKIP_PIXELS */
 	GLint CurUnpackSkipRows ;   /* GL_UNPACK_SKIP_ROWS   */
 
-/* End Joe Sera Sept. 23 2000 */
+/* End Joe Sera */
 
-/* Begin Joe Sera Oct. 21, 2000  */
+/* Begin Joe Sera */
 	/*
 	 * RESERVED, two more 4-byte slots -- GLboolean is unsigned int here, so
 	 * these hold anything the GLenum-sized four above could. Depth
 	 * state lives in DepthMask and DepthTest_State, the fields draw.c and
-	 * mgl_QueryState read. Renamed rather than deleted: removing a field moves
+	 * mgl_QueryState read. Kept rather than deleted: removing a field moves
 	 * every field after it, and minigl.h bakes offsets into compiled clients.
 	 */
 	GLboolean unused_5 ;
 	GLboolean unused_6 ;
 
 
-/* End Joe Sera Oct. 21 2000 */
+/* End Joe Sera */
 
 	/*
 	** Client state
@@ -862,7 +821,7 @@ struct GLcontext_t
 	 * None of it reaches a pixel, and each for a reason GL itself gives. The
 	 * current index and the index array have no effect in RGBA mode, the only
 	 * mode this context has. The edge flag and its array only mark boundary
-	 * edges for glPolygonMode GL_LINE/GL_POINT; GL_LINE draws now, but the flag
+	 * edges for glPolygonMode GL_LINE/GL_POINT; GL_LINE draws, but the flag
 	 * cannot be honoured without a per-vertex field in MGLVertex, whose layout
 	 * is part of the compiled-client ABI -- see GLEdgeFlag's own comment. The
 	 * read buffer can only ever be the front, which is where
@@ -915,8 +874,8 @@ struct GLcontext_t
 	 * turn the depth-store skip off for the rest of the session. */
 	GLboolean       PassContinuesSplit;
 
-	/* THE TEXTURE MATRIX. GL_TEXTURE is a standard GL 1.1 matrix mode that
-	 * base MiniGL does not have. Every matrix-mode selector must test for
+	/* THE TEXTURE MATRIX, GL 1.1's GL_TEXTURE matrix mode. Every matrix-mode
+	 * selector must test for
 	 * GL_TEXTURE explicitly: CMATRIX/OMATRIX/SMATRIX below and the selectors
 	 * in GLLoadIdentity, GLPushMatrix and GLPopMatrix (matrix.c). Their
 	 * fall-through arms differ -- PROJECTION in CMATRIX and GLLoadIdentity,
@@ -1075,8 +1034,8 @@ struct GLcontext_t
 	 * set. K0 is the existing LitBase/LitDiffuse/LitSpecular -- with the
 	 * tracked material component taken as zero there -- and the three arrays
 	 * here are K1. With colour material off every K1 is zero, which is why the
-	 * uniform tail could be EXTENDED rather than rearranged: words 0..34 keep
-	 * their meaning and the five shaders that read them are untouched.
+	 * K1 words follow words 0..34 of the uniform tail: those keep their
+	 * meaning for the five shaders that read them.
 	 *
 	 * LitBaseC's alpha is the alpha half of the same split: GL gives a lit
 	 * vertex the material DIFFUSE alpha, so tracking diffuse makes the vertex
@@ -1289,7 +1248,7 @@ struct GLcontext_t
 	 * A 16-bit target (an R5G6B5PC bitmap): the final colour store and its
 	 * load use V3D's BGR565 output (Target565Swap would choose the swapped
 	 * order, but B5G6R5PC is refused: r_b_swap does not give it). The internal scratch buffer stays 32-bit (TargetRGBA's
-	 * order). FALSE: a 32-bit target, as before.
+	 * order). FALSE: a 32-bit target.
 	 */
 	GLboolean               Target565;
 	GLboolean               Target565Swap;
@@ -1403,13 +1362,13 @@ struct GLcontext_t
 	 * array, which would move every field after it. */
 	GLint                   DlCompileBind23[2];
 
-	/* Every unit's cube map binding at glNewList (stage C, TexUnit[].
+	/* Every unit's cube map binding at glNewList (TexUnit[].
 	 * CubeBinding), saved like DlCompileBind[] while another context runs:
 	 * GL_COMPILE puts them back at glEndList too (dlist.c). */
 	GLint                   DlCompileCube[MGL_TEXUNITS];
 
 	/*
-	 * THE r TEXTURE COORDINATE (stage C: a cube map's third coordinate).
+	 * THE r TEXTURE COORDINATE (a cube map's third coordinate).
 	 * APPENDED. CurTexR is each unit's current r (glTexCoord3f/4f for unit
 	 * 0, as r/q like its s/q and t/q; GLMultiTexCoord4fARB); glTexCoord2f
 	 * and glMultiTexCoord2fARB make it 0, as GL says.

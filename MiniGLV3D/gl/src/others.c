@@ -1,9 +1,4 @@
 /*
- * $Id: others.c,v 1.1.1.1 2000/04/07 19:44:51 hfrieden Exp $
- *
- * $Date: 2000/04/07 19:44:51 $
- * $Revision: 1.1.1.1 $
- *
  * (C) 1999 by Hyperion
  * All rights reserved
  *
@@ -158,7 +153,7 @@ void GLDrawBuffer(GLcontext context, GLenum mode)
 		 * or 3 and silently delivers 1 (context.c), so a program that asked for
 		 * double buffering is entitled to name the second buffer -- H2 asks for 2
 		 * in its context setup, then draws to GL_BACK and asserts glGetError() ==
-		 * GL_NO_ERROR, which refusing it turned into a blank screen. A program
+		 * GL_NO_ERROR, so refusing it blanks the screen. A program
 		 * that never asked still gets GL 1.1's GL_INVALID_OPERATION.
 		 */
 		case GL_BACK:
@@ -613,8 +608,8 @@ static int mgl_QueryState(GLcontext context, GLenum pname, GLfloat *v)
 			v[0] = (GLfloat)(context->LightModelSeparateSpecular ? GL_SEPARATE_SPECULAR_COLOR : GL_SINGLE_COLOR);
 			return 1;
 		case GL_LINE_SMOOTH:         v[0] = (GLfloat)context->LineSmooth_State;          return 1;
-		/* Display lists (dlist.c). GL 1.1 lists all four as glGet names, and
-		 * a client asking set GL_INVALID_ENUM. GL_LIST_BASE is 0: there is no
+		/* Display lists (dlist.c). GL 1.1 lists all four as glGet names.
+		 * GL_LIST_BASE is 0: there is no
 		 * glListBase here. GL_MAX_LIST_NESTING is GL's own minimum. */
 		case GL_LIST_INDEX:          v[0] = (GLfloat)dl_CompilingList();                 return 1;
 		case GL_LIST_MODE:           v[0] = (GLfloat)dl_CompilingMode();                 return 1;
@@ -840,7 +835,7 @@ static int mgl_QueryState(GLcontext context, GLenum pname, GLfloat *v)
 			v[0] = context->DrawHasDepth ? (GLfloat)context->backend.zbuffer_bits : 0.0f;
 			return 1;
 		case GL_RGBA_MODE:   v[0] = 1.0f; return 1;
-		case GL_INDEX_MODE:  v[0] = 0.0f; return 1;   /* and it never was */
+		case GL_INDEX_MODE:  v[0] = 0.0f; return 1;   /* RGBA only */
 		case GL_DOUBLEBUFFER: v[0] = 0.0f; return 1;  /* disabled project-wide */
 
 		/* ---- the index, edge-flag and read-buffer state. None of it
@@ -1054,8 +1049,8 @@ const GLubyte * GLGetString(GLcontext context, GLenum name)
 			/* GL_EXT_texture_env_add: GL_ADD is accepted on both units and
 			 * drawn on unit 0 (the plain textured shapes) and unit 1
 			 * (multitexture, with and without fog). Clients look for the
-			 * name before they use GL_ADD at all (Zod drew its hit flash
-			 * plain on PiStorm3D for want of it). */
+			 * name before they use GL_ADD at all (without it Zod draws its
+			 * hit flash plain). */
 			/* GL_ARB_texture_env_combine, _dot3 and _crossbar: GL_COMBINE on
 			 * any of the four units, drawn through shaders generated for the
 			 * texture state (drawext.c, mglv3d_ExtEmit). GL_ARB_texture_cube_map
@@ -1072,7 +1067,7 @@ const GLubyte * GLGetString(GLcontext context, GLenum name)
 		 * NULL gets a valid pointer and goes on to compare or print something
 		 * meaningless, with no error flagged to find it by.
 		 *
-		 * Checked before changing it: every glGetString call across glquake,
+		 * Every glGetString call across glquake,
 		 * quake2, ioq3 and h2 passes one of the four names above, so nothing in
 		 * the games can reach this arm.
 		 */
@@ -1527,7 +1522,7 @@ void MGLWriteShotPPM(GLcontext context, char *filename)
  * ERRORS (pixels untouched): GL_INVALID_OPERATION between glBegin and glEnd;
  * GL_INVALID_VALUE for a negative width or height; GL_INVALID_ENUM for an
  * unknown type or format; GL_INVALID_OPERATION for GL_COLOR_INDEX (this is
- * an RGBA context) and, for now, GL_DEPTH_COMPONENT (the depth buffer is
+ * an RGBA context) and GL_DEPTH_COMPONENT (the depth buffer is
  * stored in the tile layout and its CPU decoding is not verified on this
  * hardware). GL_STENCIL_INDEX and GL_BITMAP are not declared in gl.h, so
  * they arrive as unknown values.
@@ -1840,8 +1835,8 @@ void GLReadPixels(GLcontext context, GLint x, GLint y, GLsizei width, GLsizei he
  *
  * RGBA, not RGB: this framebuffer HAS an alpha channel -- mgl_ReadColor reads
  * it out of the BGRA32 target's fourth byte -- so GL requires a copy into an
- * alpha internalformat to carry it. Reading RGB forced every copied texel
- * opaque, and no internalformat could get the alpha back. An RGB destination
+ * alpha internalformat to carry it. Reading RGB makes every copied texel
+ * opaque, and no internalformat can get the alpha back. An RGB destination
  * still ends up opaque, decided by the destination rather than here:
  * glCopyTexImage2D's internalformat goes through tex_InternalFormatNoAlpha and
  * glCopyTexSubImage2D's uses the texture's own recorded tex->no_alpha. */
@@ -2053,9 +2048,8 @@ void MGLMainLoop(GLcontext context)
 					 * vid_ResizeWindow uses (context.c). A fullscreen context
 					 * reads its events from a BACKDROP window, whose borders are
 					 * zero, so the identical arithmetic reduces to the y flip
-					 * there. Handed over raw before this, so a handler written
-					 * against GL's frame saw x shifted by the border and y
-					 * mirrored.
+					 * there. Handed over raw, a handler written against GL's
+					 * frame would see x shifted by the border and y mirrored.
 					 *
 					 * NOT clamped on purpose: an event over the border or past
 					 * the edge during a drag names a point outside the drawable,

@@ -12,7 +12,7 @@
  * function here is still written purely in terms of the public gl and mgl entry
  * points, so nothing in it needs driver internals.
  *
- * The enum values below are the REAL GLUT values, not positional ones, so an
+ * The enum values below are the REAL GLUT values, so an
  * application compiled against a genuine glut.h elsewhere passes the same
  * numbers here and behaves identically.
  *
@@ -172,7 +172,7 @@ extern void GLUTSolidDodecahedron(void);
 /*
  * The glut* spellings an application writes, mapped onto the driver entry
  * points above. Same shape as every gl* and glu* macro in <mgl/gl.h>: the
- * exported name is prefixed so that it can carry a library dispatch stub later,
+ * exported name is prefixed so that it can carry a library dispatch stub,
  * while the application keeps writing standard GLUT.
  */
 #define glutCreateWindow(title) GLUTCreateWindow(title)
@@ -188,7 +188,7 @@ extern void GLUTSolidDodecahedron(void);
 #define glutInitWindowSize(w, h) GLUTInitWindowSize(w, h)
 #define glutKeyboardFunc(fn) GLUTKeyboardFunc(fn)
 #define glutLeaveGameMode() GLUTLeaveGameMode()
-/* freeglut's name for leaving the main loop, which GLUT 3.7 had no way to do.
+/* freeglut's name for leaving the main loop.
  * GLUTMainLoop ends when the context's Running flag clears, and MGLExit is
  * what clears it -- GLUTLeaveGameMode already relies on that. So this is the
  * existing mechanism under the name a freeglut program expects, not a new

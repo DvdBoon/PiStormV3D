@@ -1,9 +1,4 @@
 /*
- * $Id: gl.h,v 1.10 2000/03/15 17:58:19 hfrieden Exp $
- *
- * $Date: 2000/03/15 17:58:19 $
- * $Revision: 1.10 $
- *
  * (C) 1999 by Hyperion
  * All rights reserved
  *
@@ -64,9 +59,7 @@ typedef double          GLclampd;
 typedef unsigned int    GLenum;
 
 /*
-	GL enum
-	Mostly positional values, not the real OpenGL constants; see the
-	notes on the members that carry real ones
+	GL tokens
 */
 
 #define MAX_TEXUNIT 2
@@ -74,9 +67,8 @@ typedef unsigned int    GLenum;
 /*
  * GL TOKENS CARRY OPENGL'S OWN VALUES.
  *
- * Auto-numbering, as in the enum inherited from Hyperion's MiniGL, would give
- * GL_INVALID_ENUM 0x58 rather than 0x0500, so a program written against a real
- * GL header would pass values that mean something else here.
+ * A program written against a real GL header passes the same values, so each
+ * one means here what it means there.
  *
  * #defines, not an enum, because real GL tokens legitimately SHARE values:
  * GL_ZERO, GL_POINTS, GL_FALSE and GL_NONE are all 0. An enum can hold
@@ -109,7 +101,7 @@ typedef unsigned int    GLenum;
 #define GL_BLEND_DST                     0x0BE0
 /* The separate-blend query names. GL assigns DST before SRC in this range --
  * 0x80C8 is the DESTINATION factor -- which is the reverse of how the pairs
- * are usually written. Values checked against Mesa's glext.h. */
+ * are usually written. */
 #define GL_BLEND_DST_ALPHA               0x80CA
 #define GL_BLEND_DST_RGB                 0x80C8
 #define GL_BLEND_SRC                     0x0BE1
@@ -330,14 +322,12 @@ typedef unsigned int    GLenum;
 #define GL_T                             0x2001
 #define GL_S                             0x2000
 #define GL_FILL                          0x1B02
-	/* These four carry their real OpenGL values (0x84C0-0x84C3), not
-	 * positional ones: a client built against standard GL headers passes
-	 * the real value across the API boundary, and the driver takes the unit
-	 * as `unit - GL_TEXTURE0_ARB` (GLActiveTextureARB,
+	/* These four carry their real OpenGL values (0x84C0-0x84C3): a client
+	 * built against standard GL headers passes the real value across the
+	 * API boundary, and the driver takes the unit as
+	 * `unit - GL_TEXTURE0_ARB` (GLActiveTextureARB,
 	 * GLClientActiveTextureARB, GLMultiTexCoord2fARB), refusing one outside
-	 * the first MAX_TEXUNIT units with GL_INVALID_ENUM.
-	 * GL_MAX_TEXTURE_UNITS_ARB is re-anchored to GL_FILL+1 so the members
-	 * after it continue the positional numbering. */
+	 * the first MAX_TEXUNIT units with GL_INVALID_ENUM. */
 #define GL_TEXTURE0_ARB                  0x84C0
 #define GL_TEXTURE1_ARB                  0x84C1
 #define GL_TEXTURE2_ARB                  0x84C2
@@ -351,10 +341,9 @@ typedef unsigned int    GLenum;
 #define GL_TEXTURE3                      0x84C3
 #define GL_MAX_TEXTURE_UNITS_ARB         0x84E2
 	/* Four texture units (GL_MAX_TEXTURE_UNITS_ARB answers 4), and the active
-	 * and client-active unit as glGet reads them. MAX_TEXUNIT above stays 2:
-	 * it sizes the context's original per-unit arrays, which units 0 and 1
-	 * keep; units 2 and 3 live in the context's appended TexUnit[] (context.h).
-	 * Real GL values, as GL_TEXTURE0_ARB's. */
+	 * and client-active unit as glGet reads them. MAX_TEXUNIT above is 2:
+	 * it sizes the context's per-unit arrays for units 0 and 1; units 2 and
+	 * 3 live in the context's TexUnit[] (context.h). Real GL values. */
 #define GL_ACTIVE_TEXTURE_ARB            0x84E0
 #define GL_CLIENT_ACTIVE_TEXTURE_ARB     0x84E1
 #define GL_ACTIVE_TEXTURE                0x84E0
@@ -421,12 +410,8 @@ typedef unsigned int    GLenum;
 #define MGL_PERSPECTIVE_MAPPING          0x7015
 #define MGL_W_ONE_HINT                   0x7016
 #define MGL_Z_OFFSET                     0x7017
-	/* Positional value, kept as-is: a client compiled against this header
-	 * references it by name. A client with its own GL headers must pass the
-	 * shared-palette target below instead, which carries the genuine spec
-	 * value -- same distinction as GL_TEXTURE0_ARB above. glColorTable
-	 * accepts these two targets and refuses any other with
-	 * GL_INVALID_OPERATION (texture.c). */
+	/* glColorTable accepts this and the shared-palette target below and
+	 * refuses any other with GL_INVALID_OPERATION (texture.c). */
 #define GL_COLOR_TABLE                   0x80D0
 	/* GL_EXT_bgra (GL 1.2's BGR and BGRA): pixel data with blue first, for
 	 * glTexImage2D, glTexSubImage2D and glReadPixels. */
@@ -504,64 +489,34 @@ typedef unsigned int    GLenum;
 #define MGL_UNSIGNED_SHORT_4_4_4_4       0x701B
 #define MGL_FIXPOINTTRANS_HINT           0x701C
 #define MGL_ARRAY_TRANSFORMATIONS        0x701D
-	/* APPEND ONLY, and this is why: the enum above is auto-numbered, so a
-	 * name inserted in alphabetical order silently renumbers every constant
-	 * after it and breaks every object file and prebuilt archive compiled
-	 * against the older header, and every third-party client compiled
-	 * against base MiniGL's own gl.h, which passes that header's numbers at
-	 * runtime (they match this enum from GL_BASE through GL_FILL). Do not
-	 * insert; add at the end.
-	 *
-	 * GL_COLOR_WRITEMASK: the glColorMask state (ColorMaskR..A), answered
+	/* GL_COLOR_WRITEMASK: the glColorMask state (ColorMaskR..A), answered
 	 * with all four elements by the glGet* queries in others.c. */
 #define GL_COLOR_WRITEMASK               0x0C23
 	/* GL_LINE_WIDTH: the width glLineWidth sets, read back the same way. */
 #define GL_LINE_WIDTH                    0x0B21
-	/* Texture coordinate generation. These carry their REAL GL VALUES rather
-	 * than the next positional numbers, for the same reason GL_TEXTURE0_ARB
-	 * does above: a client with its own GL headers passes
-	 * 0x2400/0x2401/0x2501/0x2502 across the boundary, and a positional value
-	 * here would silently mean something else. GL_SPHERE_MAP and
-	 * GL_TEXTURE_GEN_MODE above keep their positional values, so the driver
-	 * accepts BOTH spellings of those two (texture.c, draw.c).
-	 *
-	 * The positional numbering STOPS here: every member from this one on has
-	 * an explicit value. A name appended without one continues from the last
-	 * member's value, so give it an explicit value or re-anchor it the way
-	 * GL_MAX_TEXTURE_UNITS_ARB does. */
+	/* Texture coordinate generation, REAL GL VALUES. */
 #define GL_EYE_LINEAR                    0x2400
 #define GL_OBJECT_LINEAR                 0x2401
 #define GL_OBJECT_PLANE                  0x2501
 #define GL_EYE_PLANE                     0x2502
 
 	/* GL_TEXTURE, the third matrix mode, accepted by glMatrixMode (matrix.c).
-	 * Base MiniGL does not have it. APPENDED, per the rule above, and with an
-	 * EXPLICIT value, per the note above.
-	 *
-	 * 0x1702 is the REAL OpenGL value for GL_TEXTURE and collides with no
-	 * other member (the positional ones end at 240, GL_LINE_WIDTH), so an
-	 * application built against standard GL headers, which passes 0x1702,
-	 * reaches the texture matrix too. */
+	 * Real GL value. */
 #define GL_TEXTURE                       0x1702
 
 	/* The two read-back queries that go with it, matching what the other two
 	 * matrix modes answer in others.c (GL_MODELVIEW_MATRIX /
-	 * GL_MODELVIEW_STACK_DEPTH and the projection pair). Real GL values, same
-	 * reasoning as GL_TEXTURE above; no collision with the auto-numbered
-	 * members, which end at 240. */
+	 * GL_MODELVIEW_STACK_DEPTH and the projection pair). Real GL values. */
 #define GL_TEXTURE_MATRIX                0x0BA8
 #define GL_TEXTURE_STACK_DEPTH           0x0BA5
 
 	/* GL_POINT_SIZE: the size glPointSize sets, read back the same way --
-	 * the sibling of GL_LINE_WIDTH above. Real GL value, per the rule
-	 * above; no collision with the auto-numbered members, which end at 240. */
+	 * the sibling of GL_LINE_WIDTH above. Real GL value. */
 #define GL_POINT_SIZE                    0x0B11
 
-/* The correct spelling of the enum member above that reads
- * GL_TEXTURE_DOOR_ARRAY_POINTER -- a typo inherited from base MiniGL's header
- * -- so glGetPointerv's texcoord query can be named by its GL name. An alias
- * rather than a rename, so the member keeps its position and value and the
- * old spelling still compiles. */
+/* The correct spelling of GL_TEXTURE_DOOR_ARRAY_POINTER above, so
+ * glGetPointerv's texcoord query can be named by its GL name. Both spellings
+ * compile. */
 #define GL_TEXTURE_COORD_ARRAY_POINTER GL_TEXTURE_DOOR_ARRAY_POINTER
 
 /* ==========================================================================
@@ -575,14 +530,9 @@ typedef unsigned int    GLenum;
  * GL_INVALID_ENUM; disabling one is no error, the capability being off. The
  * list is in glEnable's AutoDoc entry.
  *
- * APPENDED, per the rule above, and every one carries its REAL OpenGL value for
- * the same reason GL_TEXTURE0_ARB and the texgen four do: a client with its own
- * GL headers passes the real number across the boundary. None collides with the
- * auto-numbered members, which end at 240, nor with any name already here.
- *
- * Every value is one that TWO real GL headers agree on, all of them, the
- * amiga-gcc toolchain's and MESA's. 0x0BF1 carries both spellings because
- * the real headers do: GL 1.0's GL_LOGIC_OP and GL 1.1's GL_INDEX_LOGIC_OP.
+ * Every one carries its REAL OpenGL value. 0x0BF1 carries both spellings
+ * because the real headers do: GL 1.0's GL_LOGIC_OP and GL 1.1's
+ * GL_INDEX_LOGIC_OP.
  *
  * See glIsEnabled (others.c), which matches them by name.
  */
@@ -661,7 +611,7 @@ typedef unsigned int    GLenum;
  * the 16 that GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT answers (texture.c,
  * others.c).
  *
- * APPENDED, per the rule above, and every one carries its REAL OpenGL value. */
+ * Every one carries its REAL OpenGL value. */
 #define GL_TEXTURE_BORDER_COLOR          0x1004
 #define GL_CLAMP_TO_BORDER               0x812D
 #define GL_CLAMP_TO_BORDER_ARB           0x812D
@@ -672,7 +622,7 @@ typedef unsigned int    GLenum;
  * GL_EXT_texture_lod_bias: glTexEnvf(GL_TEXTURE_FILTER_CONTROL_EXT,
  * GL_TEXTURE_LOD_BIAS_EXT, bias), added to every LOD the active unit
  * computes, within GL_MAX_TEXTURE_LOD_BIAS_EXT either way (texture.c,
- * others.c). APPENDED, with REAL OpenGL values. */
+ * others.c). REAL OpenGL values. */
 #define GL_MIRRORED_REPEAT               0x8370
 #define GL_MIRRORED_REPEAT_ARB           0x8370
 #define GL_TEXTURE_FILTER_CONTROL_EXT    0x8500
@@ -702,7 +652,7 @@ typedef struct MGLColor_t
 	GLfloat r,g,b,a;
 } MGLColor;
 
-//Surgeon: w-coord added (currently used for padding)
+//Surgeon: w-coord (currently used for padding)
 typedef struct MGLNormal_t
 {
 	GLfloat x,y,z,w;
@@ -732,7 +682,7 @@ extern GLcontext mini_CurrentContext;
 	GLFlagError records an error for glGetError when `c` is true, keeping
 	the first one until glGetError reads it, as GL specifies.
 
-	Unlike base MiniGL's version it neither returns nor prints: every call
+	It neither returns nor prints: every call
 	site stops explicitly -- some in functions that return a value -- and a
 	game repeating a refused call every frame must not flood kprintf.
 */
@@ -755,16 +705,16 @@ extern GLcontext mini_CurrentContext;
 void        GLActiveTextureARB(GLcontext context, GLenum unit);
 void        GLMultiTexCoord2fARB(GLcontext context, GLenum unit, GLfloat s, GLfloat t);
 void        GLMultiTexCoord2fvARB(GLcontext context, GLenum unit, GLfloat *v);
-/* s, t, r, q for any unit (stage C: the r a cube map reads). Driver side only:
- * minigl.library's dispatch table has no slot for it yet, so neither linkage
- * names glMultiTexCoord3f/4f -- the client macros come with the slot. */
+/* s, t, r, q for any unit (the r a cube map reads). Driver side only:
+ * minigl.library's dispatch table has no slot for it, so neither linkage
+ * names glMultiTexCoord3f/4f. */
 void        GLMultiTexCoord4fARB(GLcontext context, GLenum unit, GLfloat s, GLfloat t, GLfloat r, GLfloat q);
 void        GLClientActiveTextureARB(GLcontext context, GLenum unit);
 
 void MGLDrawMultitexBuffer (GLcontext context, GLenum BSrc, GLenum BDst, GLenum TexEnv);
 
 /*
- * mglq3's extensions, not in base MiniGL, called through the
+ * mglq3's extensions, called through the
  * mglSetPointer()/mglClearPointer() macros. Thin wrappers around
  * vid_Pointer/vid_DeletePointer -- see context.c.
  */
@@ -893,8 +843,7 @@ void        GLTexParameteri(GLcontext context, GLenum target, GLenum pname, GLin
 /* The vector forms, which GL_TEXTURE_BORDER_COLOR needs, and the texture
  * queries. A program linked with the driver archive has them as
  * glTexParameterfv/iv and glGetTexParameterfv/iv below; a library client
- * through dispatch slots 233-236 (built against a header with them: an older
- * header's glTexParameterfv passes the first value to glTexParameterf). */
+ * through dispatch slots 233-236 (built against a header with them). */
 void        GLTexParameterfv(GLcontext context, GLenum target, GLenum pname, const GLfloat *params);
 void        GLTexParameteriv(GLcontext context, GLenum target, GLenum pname, const GLint *params);
 void        GLGetTexParameterfv(GLcontext context, GLenum target, GLenum pname, GLfloat *params);
@@ -917,17 +866,10 @@ void		GLUnlockArrays(GLcontext context);
 void        mglChooseGuardBand(GLboolean flag);
 void        mglChooseNumberOfBuffers(int number);
 /* GL_EXT_shared_texture_palette's target for glColorTableEXT. REAL SPEC VALUE
- * (0x81FB), deliberately a #define rather than a member of the enum above:
- * external GL clients pass the genuine value across the API boundary, and this
- * header's enum is positionally numbered -- the same reason GL_TEXTURE0_ARB
- * carries its real value. */
+ * (0x81FB). */
 #define GL_SHARED_TEXTURE_PALETTE_EXT 0x81FB
 
-/* glBlendEquation modes. REAL SPEC VALUES, and #defines rather than members
- * of the enum above: that enum is positionally numbered and alphabetically
- * ordered, so inserting GL_FUNC_ADD into it would renumber every member after
- * it -- silently changing GL_SRC_ALPHA's value for any client already
- * compiled against the old header while the library kept the new one. All
+/* glBlendEquation modes, REAL SPEC VALUES. All
  * five map onto real V3D blend modes (V3D_BLEND_MODE_ADD/SUB/RSUB/MIN/MAX);
  * the hardware also has MUL/SCREEN/DARKEN/LIGHTEN, which core GL has no way
  * to name. */
@@ -952,7 +894,7 @@ void        mglChooseVertexBufferSize(int size);
 /* The per-vertex buffers start at mglChooseVertexBufferSize's size and double
  * while a glBegin/glEnd block outgrows them, up to this many vertices -- the
  * size glutInit asks for, so a GLUT program never grows. Past it a vertex is
- * dropped with GL_OUT_OF_MEMORY, as every vertex past the size was before. */
+ * dropped with GL_OUT_OF_MEMORY. */
 #define MGL_VB_GROW_MAX 65536
 void        mglChooseMtexBufferSize(int size);
 void        mglChooseWindowMode(GLboolean flag);
@@ -998,12 +940,7 @@ void        GLULookAt(GLfloat ex, GLfloat ey, GLfloat ez, GLfloat cx, GLfloat cy
 void        GLUPerspective(GLfloat fovy, GLfloat aspect, GLfloat znear, GLfloat zfar);
 
 /*
- * GLU constants, as #define and not as members of the enum above. That is not a
- * style choice: this header's enum is POSITIONAL over most of its length, so a
- * name added to it takes the next implicit value and every name after an
- * insertion point shifts -- which breaks every archive already built against the
- * old numbering. A #define cannot disturb it. GLU's own values are used, all of
- * them well clear of any GL enum.
+ * GLU constants, with GLU's own values, all of them well clear of any GL token.
  */
 #define GLU_SMOOTH         100000
 #define GLU_FLAT           100001
@@ -1030,11 +967,7 @@ void        GLUPerspective(GLfloat fovy, GLfloat aspect, GLfloat znear, GLfloat 
 #define GLU_ERROR          100103
 
 /*
- * GL_CURRENT_NORMAL, GL's own value. A #define and not an enum member for the
- * same reason as the GLU constants above: the enum in this header is positional
- * over most of its length, so a bare name appended to it takes the next implicit
- * value and shifts everything after any insertion point, breaking archives
- * already built against the old numbering.
+ * GL_CURRENT_NORMAL, GL's own value.
  */
 #define GL_CURRENT_NORMAL  0x0B02
 
@@ -1078,12 +1011,11 @@ void        GLUDisk(GLUquadricObj *q, GLdouble inner, GLdouble outer, GLint slic
  * draw function chosen for each; glCallList replays a batch by pointing the
  * context's buffers at the captured arrays and running the ordinary GLEnd path.
  *
- * MESA does the same thing -- its OPCODE_VERTEX_LIST holds vertices, not one
- * command node per glVertex call -- and the reason is measurable here rather
- * than stylistic: glxsglut's scene03 list is a single glBegin(GL_QUADS) block of
- * 127*127*4 = 64,516 vertices. A command stream would replay 64,516 glVertex3f
- * calls every frame. The batch design replays none, and reuses d_DrawQuads'
- * existing 4-slot flat-colour batching untouched.
+ * The reason is measurable rather than stylistic: glxsglut's scene03 list is
+ * a single glBegin(GL_QUADS) block of 127*127*4 = 64,516 vertices. A command
+ * stream would replay 64,516 glVertex3f calls every frame. The batch design
+ * replays none, and reuses d_DrawQuads' existing 4-slot flat-colour batching
+ * untouched.
  *
  * Two things a caller must know, because they are consequences of the design
  * rather than oversights:
@@ -1101,12 +1033,7 @@ void        GLUDisk(GLUquadricObj *q, GLdouble inner, GLdouble outer, GLint slic
  * ========================================================================== */
 
 /*
- * GL_COMPILE / GL_COMPILE_AND_EXECUTE with GL's own values, as #defines and not
- * enum members -- the same hazard the GLU constants above avoid. The big enum in
- * this header is positional over most of its length, so a bare name appended to
- * it takes the next implicit value: appending here would land on 0x0BA6..0x0BA8
- * and collide with GL_TEXTURE_MATRIX, and inserting earlier would shift every
- * member after the insertion point and break archives already built.
+ * GL_COMPILE / GL_COMPILE_AND_EXECUTE and the list queries, GL's own values.
  */
 #define GL_COMPILE              0x1300
 #define GL_COMPILE_AND_EXECUTE  0x1301
@@ -1152,23 +1079,13 @@ void        GLCallList(GLcontext context, GLuint list);
  * ========================================================================== */
 
 /*
- * The lighting tokens with GL's own values, as #defines and not enum members --
- * the same hazard GL_COMPILE and the GLU constants above avoid. The big enum in
- * this header is positional up to GL_LINE_WIDTH, so a bare name appended to it
- * takes the next implicit value: nine bare names would land on 0x0BA6..0x0BA8
- * and the third would collide with GL_TEXTURE_MATRIX -- and that third name is
- * GL_LIGHT1, which is the light every one of glxsglut's glLightfv calls names.
+ * The lighting tokens, GL's own values.
  *
  * Do not be alarmed by 0x4000 appearing twice in this header: the other one is
  * GLROT_011, a bit in the matrix-flags family (GLROT_* above), which is not a
  * GLenum token and is never compared against one.
  *
- * GL_FRONT, GL_BACK and GL_FRONT_AND_BACK are NOT here -- they are already
- * positional members of the enum above. GLMaterial* therefore accepts both
- * those positional values and GL's real 0x0404/0x0405/0x0408, exactly as
- * GL_SPHERE_MAP is accepted in both spellings (see draw.c's
- * MGL_SPHERE_MAP_SPEC). The positional members stop at 240, so the two
- * numberings cannot collide.
+ * GL_FRONT, GL_BACK and GL_FRONT_AND_BACK are defined above.
  */
 #define GL_LIGHTING                 0x0B50
 #define GL_LIGHT_MODEL_LOCAL_VIEWER 0x0B51
@@ -1305,8 +1222,7 @@ void *      MGLCreateContextFromWindow(struct Window *window);
  * Returns NULL on failure. The MGLTerm shutdown-order note above applies here
  * too if the host uses the driver's IntuitionBase.
  *
- * This is MiniGLV3D's own API, which no existing MiniGL program expects;
- * MGLCreateContextFromWindow, by contrast, keeps MiniGL V18's name.
+ * This is MiniGLV3D's own API.
  */
 void *      MGLCreateContextFromBitMap(struct BitMap *bitmap);
 
@@ -1319,19 +1235,9 @@ void        GLVertexPointer(GLcontext context, GLint size, GLenum type, GLsizei 
 void        GLNormalPointer(GLcontext context, GLenum type, GLsizei stride, const GLvoid *pointer);
 
 /*
- * THE GL ERROR CODES CARRY OPENGL'S OWN VALUES, as #defines and NOT as members
- * of the alphabetical enum above. An enumerator there would be auto-numbered, so
- * glGetError would answer e.g. 0x58 where a real GL header says 0x0500, and any
- * program comparing against that header's value would get the wrong answer.
- *
- * They are #defines for the same reason GL_NORMAL_ARRAY below is: that enum is
- * auto-numbered, so giving these six explicit values in place would have shifted
- * every token after them and broken the values baked into already-compiled
- * clients. Their enum slots are kept as GL_reserved_was_* placeholders instead,
- * which holds the numbering of everything else exactly where it was.
- *
- * GL_NO_ERROR stays an enumerator: it is explicitly 0 up there, which is already
- * OpenGL's value, so nothing needed to move.
+ * THE GL ERROR CODES CARRY OPENGL'S OWN VALUES, so a program comparing
+ * glGetError's answer against a real GL header's value gets the right answer.
+ * GL_NO_ERROR, 0, is defined above.
  */
 #define GL_INVALID_ENUM       0x0500
 #define GL_INVALID_VALUE      0x0501
@@ -1341,14 +1247,7 @@ void        GLNormalPointer(GLcontext context, GLenum type, GLsizei stride, cons
 #define GL_OUT_OF_MEMORY      0x0505
 
 /*
- * POLYGON MODES. GL_FILL is already an enumerator above; without GL_POINT and
- * GL_LINE an application could not name those two at all and glPolygonMode
- * could be given nothing but GL_FILL. They are #defines carrying
- * OpenGL's own values for the reason the error codes above are: adding them to
- * that auto-numbered enum would shift every token after them and break the
- * values compiled into existing clients. GL_FILL keeps its enumerator value --
- * the three only have to be distinct, and these two are far above anything the
- * enum reaches.
+ * POLYGON MODES, OpenGL's own values. GL_FILL is defined above.
  */
 #define GL_POINT              0x1B00
 #define GL_LINE               0x1B01

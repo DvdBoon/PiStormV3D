@@ -1,9 +1,4 @@
 /*
- * $Id: sysinc.h,v 1.5 2001/12/25 00:55:26 tfrieden Exp $
- *
- * $Date: 2001/12/25 00:55:26 $
- * $Revision: 1.5 $
- *
  * (C) 1999 by Hyperion
  * All rights reserved
  *

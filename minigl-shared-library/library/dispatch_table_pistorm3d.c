@@ -4,17 +4,15 @@
 #include "context_access.h"
 #include "texture_parameter.h"
 
-/* Present in backend archives but not declared by every historical header. */
+/* Present in backend archives but not declared by every MiniGL header. */
 extern void MGLLockMode(GLcontext context, GLenum lockMode);
 extern void mglChooseNumberOfBuffers(int number);
 extern void mglChooseVertexBufferSize(int size);
 extern void mglChooseWindowMode(GLboolean flag);
 extern void mglProposeCloseDesktop(GLboolean closeme);
 
-/* glPolygonOffset dispatches to the backend's real implementation (2026-09-11).
- * This slot used to call a library-side no-op even though MiniGLV3D has
- * implemented GLPolygonOffset since 2026-08-30; the static games got the real
- * thing while every shared-library client silently got nothing. */
+/* glPolygonOffset dispatches to the backend's real implementation, the same
+ * one the static games link, not a library-side no-op. */
 extern void GLPolygonOffset(GLcontext context, GLfloat factor, GLfloat units);
 
 /* The context makers and the delete go through the shell, which knows whose
@@ -166,7 +164,7 @@ const MGLDispatchTable MiniGLDispatchTable = {
     mglProhibitMipMapping,
     mglProposeCloseDesktop,
     GLPolygonOffset,
-    /* --- Published V23 order (2026-09-11), same as the struct: this
+    /* --- Published V23 order, same as the struct: this
      * initialiser is positional, so keep it in step with the header. --- */
     GLClientActiveTextureARB,
     GLInterleavedArrays,
@@ -175,14 +173,14 @@ const MGLDispatchTable MiniGLDispatchTable = {
     GLBlendFuncSeparate,
     GLIsTexture,
     mglChooseZBufferDepth,
-    /* --- APPENDED 2026-09-12 (audit fix 4), matching the struct. --- */
+    /* --- 137, matching the struct. --- */
     GLLineWidth,
-    /* --- APPENDED 2026-09-12 (audit fix 7). --- */
+    /* --- 138. --- */
     GLTexGenfv,
-    /* --- APPENDED 2026-09-12 (audit fix 9), 139 and 140. --- */
+    /* --- 139 and 140. --- */
     GLCopyTexImage2D,
     GLCopyTexSubImage2D,
-    /* --- APPENDED 2026-09-12 (audit item 10), 141 to 151. --- */
+    /* --- 141 to 151. --- */
     GLAreTexturesResident,
     GLEdgeFlag,
     GLEdgeFlagPointer,
@@ -195,7 +193,7 @@ const MGLDispatchTable MiniGLDispatchTable = {
     GLPrioritizeTextures,
     GLReadBuffer,
 
-    /* APPENDED 2026-09-20 -- render into a window the host already opened.
+    /* Render into a window the host already opened.
      * All three tables grow together: a short positional initialiser
      * zero-fills the trailing slot while sizeof still reports the full struct,
      * so the ABI check passes and the call NULL-derefs. */

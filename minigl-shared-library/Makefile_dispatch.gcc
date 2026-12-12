@@ -36,12 +36,10 @@ $(OBJDIR)/dispatch_wrappers.o $(OBJDIR)/minigl_library.o: include/libraries/mini
 # interchangeable and only this one is safe.
 $(OUTDIR)/minigl.library: $(LIB_OBJS) $(PISTORM3D_LIB) $(PISTORM3D_EXTRA) | $(OUTDIR)
 	$(CC) -s -nostdlib -nostartfiles -nodefaultlibs -noixemul -o $@ -Wl,--start-group $(LIB_OBJS) $(PISTORM3D_LIB) $(PISTORM3D_EXTRA) -lm -lgcc -Wl,--end-group
-# THE HEADERS ARE REAL DEPENDENCIES OF THESE TWO, and leaving them out cost a
-# round of five client rebuilds on 2026-10-05. minigl_open.c compiles the ABI
+# THE HEADERS ARE REAL DEPENDENCIES OF THESE TWO. minigl_open.c compiles the ABI
 # EQUALITY test from MINIGL_DISPATCH_ABI_VERSION and the OpenLibrary version
-# from MINIGL_VERSION, both of which live in the headers -- so bumping 4 -> 5
-# changed no .c file, make reported "Nothing to be done for 'importlib'", and
-# five clients then linked an ABI-4 MiniGLOpen while looking freshly built.
+# from MINIGL_VERSION, both of which live in the headers -- a version bump
+# changes no .c file, and without them clients link a stale MiniGLOpen.
 CLIENT_HDRS = include/libraries/minigl.h include/libraries/minigl_dispatch.h
 $(EXOBJDIR)/minigl_base.o: client/minigl_base.c $(CLIENT_HDRS) | $(EXOBJDIR)
 	$(CC) $(EX_CFLAGS) -c $< -o $@
@@ -53,9 +51,8 @@ importlib: $(IMPORTLIB)
 # Both names are produced, because both are in use and neither is going to be
 # chased out of every client: glquakelib, Quake2, Heretic II and ioq3 all link
 # -lminigl, while glxsglut and the SDK makefiles name libminigl_dispatch.a by
-# path. lib/libminigl.a used to be a HAND-COPIED file that no rule produced, so
-# it silently stayed three weeks behind client/minigl_open.c -- every client was
-# linking a stale MiniGLOpen and nothing said so.
+# path. This rule produces lib/libminigl.a too, so it cannot fall behind
+# client/minigl_open.c.
 $(IMPORTLIB): $(CLIENT_OBJS) | lib
 	$(AR) rcs $@ $(CLIENT_OBJS)
 	cp -f $@ lib/libminigl.a

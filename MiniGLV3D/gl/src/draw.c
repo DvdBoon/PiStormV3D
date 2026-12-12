@@ -1,9 +1,4 @@
 /*
- * $Id: draw.c,v 1.4 2001/02/01 14:36:49 tfrieden Exp $
- *
- * $Date: 2001/02/01 14:36:49 $
- * $Revision: 1.4 $
- *
  * (C) 1999 by Hyperion
  * All rights reserved
  *
@@ -88,7 +83,7 @@
  * 9 floats per vertex and 85 per draw into the CL buffers, and the out-of-line
  * call costs a jsr, link/unlk and a stack round trip for each. Same operation:
  * `val` is a float parameter, so the conversion to float happens at the call
- * site exactly as before, and only its bits -- never the swapped value -- are
+ * site, and only its bits -- never the swapped value -- are
  * handled afterwards, as integers. v3d_commands.c keeps the function for its
  * own callers.
  *
@@ -264,7 +259,7 @@ int v_TexGenActive(GLcontext context)
 	     || (context->TextureGenT_State == GL_TRUE && v_IsGenerated(context->TexGenModeT)));
 }
 
-extern int g_mglv3d_vb_normals;   /* below, beside g_mglv3d_vb_affine */
+extern int g_mglv3d_vb_normals;   /* below, beside g_mglv3d_vb_gather */
 
 void v_GenTexCoords(GLcontext context, int vertex)
 {
@@ -363,7 +358,7 @@ void v_GenTexCoords(GLcontext context, int vertex)
 }
 
 /* Out of line on purpose: the generation maths needs FP registers, and
- * inlined into every d_Draw* it made each call save and restore fp2-fp7. */
+ * inlined it would make every d_Draw* save and restore fp2-fp7. */
 static __attribute__((noinline)) void v_RunTexGen(GLcontext context)
 {
 	int i;
@@ -833,7 +828,7 @@ static ULONG g_shader_offset[V3D_MAX_SHADER_VARIANTS];   /* byte offset of each 
  * DRAW, not at its creation, outside any lock the shell takes for it. Two
  * programs drawing for the first time together would assemble into the same
  * pool, and the second's v3d_assemble_builtin_shaders would free it under the
- * first (and before the pool, both garbled the shared assembler statics). So
+ * first (and both would garble the shared assembler statics). So
  * assemble, upload and free hold this semaphore. It is made on first use:
  * Forbid covers only that InitSemaphore, never the assembly itself.
  */
@@ -998,7 +993,7 @@ static void gl_EnsureDrawState(GLcontext context)
 	 * draw (gl_EmitPrimitiveV3D / gl_EmitCullBlendState, dirty-cached), and
 	 * this function is called after the first draw's blend group so that the
 	 * per-pass residue left here (BLEND_CONSTANT_COLOR, the ZERO_ALL flags,
-	 * TF specs, OQ, SAMPLE_STATE, POINT_SIZE/LINE_WIDTH, VCM_CACHE_SIZE)
+	 * TF specs, OQ, SAMPLE_STATE, VCM_CACHE_SIZE)
 	 * lands exactly where MESA's first draw emits it (v3dx_emit.c:569-703).
 	 *
 	 * CfgBits and the blend-config packets are NOT here: their effp/erfp/cp
@@ -1045,11 +1040,11 @@ static void gl_EnsureDrawState(GLcontext context)
  *
  * NOT cached, on purpose, because MESA does not: GL_SHADER_STATE (a fresh
  * record every draw under immediate-mode submission) and the primitives.
- * POINT_SIZE/LINE_WIDTH and VCM_CACHE_SIZE are per pass (gl_EnsureDrawState).
+ * VCM_CACHE_SIZE is per pass (gl_EnsureDrawState).
  *
  * Field order: 32-bit fields first, then the UWORDs, then the UBYTEs. v3d_hw.h's
- * #pragma pack(push,1) is still in force here, so interleaving them left ints
- * at odd offsets, and GCC read each of those with byte loads. */
+ * #pragma pack(push,1) is still in force here, so interleaving them would leave
+ * ints at odd offsets, which GCC reads with byte loads. */
 typedef struct
 {
 	v3d_u32 gen;
@@ -1243,9 +1238,7 @@ static void gl_EmitCullBlendState(GLcontext context, GLboolean smooth, GLboolean
 	 * whose unflipped Y reverses every triangle's winding on screen. */
 	cp = (context->CurrentFrontFace == context->DrawCPFace) ? GL_TRUE : GL_FALSE;
 
-	/* Every blended draw goes to the fixed-function hardware blend. The
-	 * software-blend (ldtlb) shader variants are not selected anywhere; they
-	 * stay in v3d_assembler.c, unreachable. */
+	/* Every blended draw goes to the fixed-function hardware blend. */
 	be = (context->Blend_State == GL_TRUE) ? GL_TRUE : GL_FALSE;
 
 	/* Depth test function straight from GLDepthFunc (context->backend.zmode).
@@ -1429,7 +1422,7 @@ static void gl_EmitCullBlendState(GLcontext context, GLboolean smooth, GLboolean
 			/* MESA's RASTERIZER group, in MESA's order and adjacency: CFG_BITS
 			 * -> DEPTH_OFFSET (v3dx_emit.c:404-417). MESA follows with
 			 * POINT_SIZE (every draw on ver==42) and LINE_WIDTH; this driver
-			 * sends those once per pass from gl_EnsureDrawState, see there.
+			 * sends those per draw, dirty-cached.
 			 * The order and adjacency are kept because they are MESA's. */
 			if (edo &&
 			    (!s_dd.do_valid || s_dd.do_f != edo_f || s_dd.do_u != edo_u))
@@ -1989,9 +1982,9 @@ int g_mglv3d_vb_gather = 0;
  * when a normal array is enabled: each gathered vertex's `normal` indexes its
  * own NormalBuffer entry. Without it d_PackNormal3 and v_GenTexCoords read
  * vertex->normal only while NormalBufferPointer > 0 -- immediate mode's
- * counter, which an array draw leaves at 0 -- so a program's first lit array
- * draw gave every vertex the first vertex's normal, and later ones were right
- * only if immediate-mode normals had come just before. */
+ * counter, which an array draw leaves at 0 -- so a lit array draw would give
+ * every vertex the first vertex's normal, unless immediate-mode normals came
+ * just before. */
 int g_mglv3d_vb_normals = 0;
 
 /* Non-zero for a draw whose attribute records read the app's arrays
@@ -2013,7 +2006,7 @@ int g_mglv3d_direct_base = 0;
  * (v3d_assembler.c, g_vertex_shader_beswap_assembly) in place of the CPU
  * swapping every float into a packed buffer.
  *
- * Only ONE shape has the pair so far -- plain textured flat, code slot 0 --
+ * Only ONE shape has the pair -- plain textured flat, code slot 0 --
  * so the emitter admits it for that shape alone and every other draw is
  * unaffected. 0 leaves the whole driver on its ordinary path. */
 int g_mglv3d_beswap = 0;
@@ -2312,7 +2305,7 @@ static __attribute__((noinline)) void d_BuildShaderRecord(V3DContext* backend, v
 	 *
 	 * Set for exactly the shaders that read the TLB (ldtlb), as MESA does --
 	 * locking the scoreboard earlier than needed costs inter-thread parallelism
-	 * on every other draw. No shader reads the TLB, so this is 0. */
+	 * on every other draw. No variant shader reads the TLB, so this is 0. */
 	shader->do_scoreboard_wait_on_first_thread_switch = 0;
 
 	/* PASSTHROUGH DEPTH WRITE. Every alphatest shader variant carries a
@@ -2533,12 +2526,10 @@ static __attribute__((noinline)) void d_BuildShaderRecord(V3DContext* backend, v
 	 *   lit untextured : posbuf(3) + normbuf(3)              = 2 records
 	 *   lit textured   : posbuf(3) + texbuf(2 s,t) + normbuf(3) = 3 records
 	 *
-	 * So attrs.capacity stays 3, D_SR_MAXWORDS stays 21, s_srec_tpl stays 21
-	 * ULONGs, and the whole fourth-record chain never arises. Per-vertex
-	 * attribute bytes actually go DOWN by 4 against the unlit equivalents.
+	 * Per-vertex attribute bytes go DOWN by 4 against the unlit equivalents.
 	 *
-	 * The normal rides the EXISTING texbuf/texbuf2 parameters rather than a new
-	 * one: untextured it is texbuf, textured it is texbuf2. That keeps the
+	 * The normal rides the texbuf/texbuf2 parameters rather than one of its
+	 * own: untextured it is texbuf, textured it is texbuf2. That keeps the
 	 * `nwords > 17` test further down correct exactly as written.
 	 *
 	 * novrbcs is 0 for the normal, as it is for every non-position record: the
@@ -2611,7 +2602,7 @@ static __attribute__((noinline)) void d_BuildShaderRecord(V3DContext* backend, v
 
 	/* THE FOURTH RECORD, and the only shape that has one: lit, textured and
 	 * tracking the vertex colour. It goes LAST so the position, texcoord and
-	 * normal inputs keep the indices they already had. */
+	 * normal inputs keep their three-record indices. */
 	if (lit && textured && colormaterial)
 	{
 		if (vbocol)
@@ -2660,7 +2651,7 @@ typedef struct
  * its only writer and bumps it), use_clip_space, sx, sy, sz, az and FPCR
  * (sx*2.0f rounds only on overflow, but it is an FPU result).
  *
- * A LIT draw appends a 16-float tail, so the key carries three more terms:
+ * A LIT draw appends a uniform tail, so the key carries three more terms:
  * `lit_key` (lit, lit_n and lit_spot in one word, so one compare: the block
  * sizes and the tail's layout differ), `light_serial` (bumped by every lighting call --
  * without it a second lit draw in one frame reuses the first's block, every other
@@ -2880,7 +2871,7 @@ static d_vbo_draw *s_vbo = NULL;
  * slots are padded, see the tail writer). *spot says which of the two sets:
  * set when any enabled light is a spot (cutoff other than 180), so the draw
  * takes the spot twins, whose light block also works out GL's spot factor;
- * clear, the plain multi-light shaders, exactly as before there were twins.
+ * clear, the plain multi-light shaders.
  * *local is set under GL_LIGHT_MODEL_LOCAL_VIEWER, with any light on: the
  * local-viewer twins, the only shaders that work out the view direction per
  * vertex; they read the spot twins' words, so *spot is set with it.
@@ -3385,7 +3376,7 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 				multitex_env = 2;
 			/* GL_ADD on unit 1: C = C0 + C1. Not under lighting -- the lit
 			 * multitexture shaders have no GL_ADD twin, and a lit draw keeps
-			 * its lighting (as MODULATE, as before) rather than lose it --
+			 * its lighting (as MODULATE) rather than lose it --
 			 * and not for an alpha-only texture, whose white texels would
 			 * saturate where GL_MODULATE gives GL's own answer (see
 			 * V3DTexture.alpha_only). */
@@ -3491,7 +3482,7 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	 * same shader and CL layout, so real_w_combined covers both rather than a
 	 * second flag family. */
 	/* Hoisted for the scan below and the pack loops: under
-	 * -fno-strict-aliasing GCC reloaded VertexBuffer for every vertex,
+	 * -fno-strict-aliasing GCC would reload VertexBuffer per vertex,
 	 * although no store here can change it. When indices is s_seq, s_seq[i]
 	 * == i for every i below count (d_AllocSeq; callers never pass more than
 	 * d_SeqCount), so the loops can walk the vertices directly. */
@@ -3655,8 +3646,7 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	 * applies the material emission and the light-model ambient, so such a draw
 	 * is lit and must not be sent down the unlit path.
 	 *
-	 * The reason given for excluding it -- no light to unroll, so the lit shader
-	 * would get an empty uniform tail -- does not hold, and the tail is why.
+	 * An empty uniform tail is no reason to exclude it.
 	 * light_Fold ZEROES a disabled light's folded diffuse and specular, and folds
 	 * emission plus LightModelAmbient * Material.Ambient into LitBase whatever
 	 * the mask. With no light enabled the first-enabled-light scan below leaves
@@ -3677,15 +3667,6 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	 * fragment shader and needs no twin. ALPHA TEST IS THE SAME: it is a fragment
 	 * discard, so what it needs is the smooth-shape shader family, not a lit
 	 * twin -- see lit_alphatest below.
-	 *
-	 * The exclusion that actually bites is needs_real_w: the vex_code_offset chain
-	 * below tests (clipspace_combined || real_w_combined) FIRST, so without this
-	 * term a lit real-w draw would be handed the unlit +16384 shader and its
-	 * lighting would vanish silently, with no error raised anywhere.
-	 *
-	 * The one-shot E() is the point of deciding it here rather than letting arm
-	 * order decide it: the first run then says WHICH exclusion fired, instead of
-	 * it becoming a mystery about why one object in a lit scene came out flat.
 	 */
 	/* TWO EXCLUSIONS, both VERTEX-stage. Multitexture has its own vertex
 	 * shader AND its fragment shaders take a flat colour from uniforms with no
@@ -3880,12 +3861,12 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 			case GL_DECAL:
 				/* DECAL is REPLACE only for a texture without alpha. For an
 				 * RGBA one it blends the texel over the fragment colour by the
-				 * texel's alpha (GL 1.1 table 3.11), and drawing it as
-				 * REPLACE put the texel's colour everywhere -- a clear texel
-				 * included. Its own shaders (the ENVDECAL pair) for the two
-				 * base shapes, as GL_ADD; anything else stays on the old
-				 * path. The other bases (no_alpha non-zero) take the REPLACE
-				 * path below; GL leaves DECAL undefined for all but RGB. */
+				 * texel's alpha (GL 1.1 table 3.11); REPLACE would put the
+				 * texel's colour everywhere, a clear texel included. Its own
+				 * shaders (the ENVDECAL pair) for the two base shapes, as
+				 * GL_ADD; anything else is drawn as REPLACE. The other bases
+				 * (no_alpha non-zero) take the REPLACE path below; GL leaves
+				 * DECAL undefined for all but RGB. */
 				if (!bound_tex->no_alpha && !fog && !alphatest && !smooth_alphatest
 				    && !lit && !smooth_point && !multitextured)
 				{
@@ -4846,7 +4827,7 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	{
 		int k;
 		int cap_before = sb->capacity;
-		/* In locals: GCC reloaded both from *ix for every index. */
+		/* In locals, else GCC reloads both from *ix per index. */
 		const int nidx = ix->nidx;
 		const int first = ix->first;
 
@@ -5144,13 +5125,12 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 		 * shaders (W = clip w, Z = window z, both in the fragment's payload),
 		 * from the projection's last row. A perspective projection has
 		 * w = P43*z + P44, so c = -z = (P44 - W)/P43: U0 = -1/P43, U2 = P44/P43
-		 * -- the usual P43 = -1, P44 = 0 gives c = W, as before. glOrtho has
+		 * -- the usual P43 = -1, P44 = 0 gives c = W. glOrtho has
 		 * P43 = 0 and w = P44 (W is the same for every fragment), so c comes
 		 * from the window z: Z = z_ndc*sz + az and z_ndc = (P33*z + P34)/P44
 		 * give U1 = -P44/(sz*P33), U2 = (P34 + az*P44/sz)/P33. GL takes the
-		 * fog distance in eye coordinates, and under glOrtho W carried none of
-		 * it: every fragment fogged by the same factor (GLLight's ortho fog
-		 * cases, GLBench's fill.fog.*). */
+		 * fog distance in eye coordinates, and under glOrtho W carries none of
+		 * it: c = W would fog every fragment by the same factor. */
 		FLOAT* fu = (FLOAT*)v3d_cl_claim_fast(&context->device, sm, sb, 11 * sizeof(float), &backend->frame);
 		{
 			const float* pm = context->Projection[context->ProjectionNr].v;
@@ -5160,7 +5140,7 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 			 * modelview is affine (last row 0 0 0 1) and the vertices have
 			 * w = 1: a program that loads its perspective into GL_MODELVIEW
 			 * under an identity projection, or draws with glVertex4f, keeps
-			 * c = W, as before. */
+			 * c = W. */
 			int plain = (mv[3] == 0.0f && mv[7] == 0.0f && mv[11] == 0.0f && mv[15] == 1.0f &&
 			             !(g_mglv3d_vb_gather == 0 ? context->VBRealW : g_mglv3d_vb_gather == 2));
 
@@ -5245,7 +5225,7 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 		/* Two words: alpha_ref, plus a TLB config word for the passthrough
 		 * depth write.
 		 *
-		 * The `or tlbu, ...` instruction added to the alphatest shaders
+		 * The `or tlbu, ...` instruction in the alphatest shaders
 		 * consumes one word from THIS stream implicitly -- unlike the
 		 * explicit ldunifrf reads, it takes whatever the next sequential
 		 * uniform is. So the config word has to sit at exactly the index
@@ -5347,7 +5327,7 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 
 	/* ONE claim for the block AND the tail: the stream is positional, so they must
 	 * be contiguous, and a separate claim that grew state_buf would land in a new
-	 * block while unif_vex_address still pointed at the old. Unlit still claims 80. */
+	 * block while unif_vex_address still points at the old. Unlit claims 80. */
 	vu = (v3d_my_uniforms*)v3d_cl_claim_fast(&context->device, sm, sb,
 	                                          sizeof(v3d_my_uniforms)
 	                                            + (lit ? (colormaterial ? D_LIT_CM_TAIL_BYTES
@@ -5546,8 +5526,8 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 			/* GROUPED BY CHANNEL, three words each -- base, diffuse,
 			 * specular -- which is what the shaders read: one scratch
 			 * register carries k = base + diffuse*N.L + specular*spec per
-			 * channel. Writing them grouped by COMPONENT instead put
-			 * BaseC_g where the shader wanted DiffC_r. */
+			 * channel. Grouped by COMPONENT, BaseC_g would sit where the
+			 * shader reads DiffC_r. */
 			swap_float32_into(&tail[35], context->LitBaseC[0]);
 			swap_float32_into(&tail[36], context->LitDiffuseC[li][0]);
 			swap_float32_into(&tail[37], context->LitSpecularC[li][0]);
@@ -5654,8 +5634,7 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	/* LIT ARM FIRST. It is safe there precisely because the lit predicate above
 	 * excludes every shape the arms below claim -- clip space, real w and
 	 * multitexture among them -- so putting it first perturbs no existing arm
-	 * while guaranteeing a lit draw cannot be swallowed by one. 90112 and 91136
-	 * are the reclaimed slots 88 and 89 (v3d_assembler.c). */
+	 * while guaranteeing a lit draw cannot be swallowed by one. */
 	/* A lit real-w draw is necessarily textured, so this arm needs no
 	 * textured test -- see the lit predicate above for why. */
 	/* COLOUR MATERIAL FIRST INSIDE THE LIT ARM: it is a twin of each shape
@@ -5718,10 +5697,6 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	 * untextured branch writes its four fixed-colour words whatever `lit` is,
 	 * which matters because that shader's ldunifrf sequence consumes them
 	 * before reaching the fog values.
-	 *
-	 * TEXTURED lit+fog is still refused by `lit` itself: its partner would be
-	 * the combined pair's fragment half, whose uniform stream is laid out
-	 * differently, and that has not been verified.
 	 *
 	 * NOT keyed on `smooth`, for the same reason the varying count above is not
 	 * -- see d_BuildShaderRecord.
@@ -5857,10 +5832,8 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 		ULONG w;
 
 #ifndef MGLV3D_NO_FRAME_CENSUS
-		/* WHICH shader each game actually runs. Every pattern sweep so far has
-		 * treated all 97 alike, with only glquake's hot one known from the
-		 * counters -- so a 61-instruction fog variant could be the hot shader
-		 * somewhere and nothing would have shown it. One increment a draw. */
+		/* WHICH shader each game actually runs, not only the one the hot-shader
+		 * counters show. One increment a draw. */
 		if (frag_code_offset < 128)
 			g_mglv3d_frag_shader_draws[frag_code_offset]++;
 #endif
@@ -5907,7 +5880,7 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 		 * four words from rec[9] (address, flags, stride, maximum index). The
 		 * third is a lit textured draw's normal or a lit untextured one's
 		 * tracked colour; only a lit textured colour-material draw has a
-		 * fourth, its colour. (Never a v30 direct draw: that one is
+		 * fourth, its colour. (Never a direct draw: that one is
 		 * set up by DRAW_DIRECT, this one by d_DrawArraysVBO.) One test for a
 		 * draw without buffers. */
 		if (s_vbo)
@@ -6221,7 +6194,7 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
  * normal flipped. The lit vertex shaders cannot tell a back face from a front
  * one, so a lit two-sided triangle draw goes out twice, partitioned by culling
  * so that every face is still drawn exactly once:
- *   1. front faces (cull GL_BACK) with the front material, as before;
+ *   1. front faces (cull GL_BACK) with the front material;
  *   2. back faces (cull GL_FRONT) with the back material swapped in and
  *      LitBackPass set, which negates the normal matrix in the lit uniform
  *      tail -- the normals flip in the shader, array draws and direct records
@@ -6268,7 +6241,7 @@ extern GLboolean mglv3d_ExtEmitSkin(GLcontext context, const d_vbo_draw *d, UBYT
 /*
  * GL_LIGHT_MODEL_TWO_SIDE's two culled passes (see above), out of line: a lit
  * two-sided draw is rare, and gl_EmitPrimitiveV3DEx below stays small enough
- * to be inlined where it was. `ext`: each pass through the extended path
+ * to be inlined where it is. `ext`: each pass through the extended path
  * (mglv3d_ExtEmit, drawext.c), the variant path where it declines -- which
  * it does for both passes or neither, its reasons being the texture state's.
  */
@@ -6558,17 +6531,14 @@ static int d_SeqCount(GLcontext context)
  * last of its three for GL_TRIANGLES, GL_TRIANGLE_STRIP and GL_TRIANGLE_FAN,
  * the FIRST vertex of the whole primitive for GL_POLYGON. The flat shaders
  * read one colour for the whole draw (backend.fixed_color, which
- * SetCurrentColor keeps as the current colour), so a block that changed
- * colour between its triangles came out in its LAST colour throughout, and a
- * polygon in its last vertex's (RadeonGL's GLLight: "flat polygon", "flat
- * triangle strip", "flat triangle fan"). d_DrawQuads and d_DrawQuadStrip
+ * SetCurrentColor keeps as the current colour), so a block that changes
+ * colour between its triangles would come out in its LAST colour throughout,
+ * and a polygon in its last vertex's. d_DrawQuads and d_DrawQuadStrip
  * already split by the provoking vertex's colour; this does the same for the
  * other three.
  *
- * For an unlit draw only. Lit draws stay as they were: they are lit per
- * vertex and drawn smooth (a flat lit polygon is GL's provoking vertex's lit
- * colour -- not done). Nor for a multitextured draw: its shaders read no
- * colour at all, so it is drawn once, as before.
+ * For an unlit draw only; a lit one takes d_FlatLit. Nor for a multitextured
+ * draw: its shaders read no colour at all, so it is drawn once.
  * Returns 1 when it has drawn the block: independent triangles in their
  * order, a draw for each run of one provoking colour; 0 when every triangle
  * has the same provoking colour -- *fixed is that colour, and the caller
@@ -6814,8 +6784,7 @@ static int d_FlatSplit(GLcontext context, GLenum prim, int count, v3d_u32 *fixed
  * smooth ones' varyings, s,t,r,g,b,a or r,g,b,a). Triangles, strips and fans as
  * they come; a polygon as triangles (t+1 t+2 0), each ending in its first vertex,
  * the same winding; quads cut to end in their provoking vertex (d_FlatQuadList).
- * It was drawn lit and smooth. FALSE, nothing drawn, for a block too big to
- * index. */
+ * FALSE, nothing drawn, for a block too big to index. */
 static GLboolean d_FlatLit(GLcontext context, GLenum prim, int count)
 {
 	static int batch[MGL_MAXVERTS];
@@ -6900,8 +6869,7 @@ static GLboolean d_FlatDraw(GLcontext context, GLenum prim, int count, UBYTE v3d
 /* Locked GL_TRIANGLES under GL_FLAT, unlit (d_DrawTrianglesLocked): the
  * gathered vertex buffer holds the lock's vertices one each (slot = index -
  * ix->first), and each triangle takes its third index's colour. One colour --
- * one draw, as before but in that colour (it was the current colour, the
- * colour array not read at all); several -- one draw, the colours flat in the
+ * one draw, in that colour; several -- one draw, the colours flat in the
  * hardware (d_FlatHw), else a draw of the index list for each run of one
  * colour, in order (the positions packed once for all of them, s_lockpos).
  * Not for a direct draw: mglv3d_direct_shape sends a flat one with a colour
@@ -7335,9 +7303,8 @@ int d_DrawElementsVBO(GLcontext context, GLenum mode, GLsizei count, GLenum type
  * than the current colour, or lighting): a point takes its own colour, drawn
  * smooth -- one vertex, nothing to interpolate; a line segment its provoking
  * vertex's, the second of the segment (GL 1.1 table 2.8, the closing segment
- * of a loop vertex 0), which is the hardware's last: d_FlatHw. They took the
- * current colour. TRUE when it drew the block. Callers test GL_FLAT and
- * d_FlatWanted.
+ * of a loop vertex 0), which is the hardware's last: d_FlatHw. TRUE when it
+ * drew the block. Callers test GL_FLAT and d_FlatWanted.
  */
 static GLboolean d_FlatPointsLines(GLcontext context, UBYTE v3dprim, int count)
 {
@@ -7728,8 +7695,7 @@ static int d_BuildWireIndices(GLcontext context, int prim, int n)
  * The LOCKED/indexed path's wireframe. glquake draws its world surfaces this
  * way -- glLockArrays plus an index list per texture and lightmap -- so without
  * this, gl_wireframe changes nothing on screen except the few surfaces that
- * take another route. Found exactly that way: the world stayed solid and only
- * the water looked different.
+ * take another route.
  *
  * Always GL_TRIANGLES here, so every edge is a boundary edge and there is no
  * triangulation to see through; the work is reading the caller's index array
@@ -7765,9 +7731,9 @@ static void d_DrawWireframeLocked(GLcontext context, int nidx, GLenum type,
 
 	/* `first` is the VERTEX number gathered into slot 0 (the emitter rebases
 	 * every index by it), not a position in the index array: the triangles are
-	 * indices[0..nidx), and slot = index - first. Reading position first + i
-	 * and using the raw index as a slot was right only for a lock from 0 -- with
-	 * any other first it read past the caller's array and joined wrong slots. */
+	 * indices[0..nidx), and slot = index - first. Position first + i with the
+	 * raw index as a slot is right only for a lock from 0; any other first
+	 * reads past the caller's array and joins wrong slots. */
 	for (i = 0; i + 2 < nidx; i += 3)
 	{
 		int a = d_WireIndexAt(type, indices, i) - first;
@@ -8247,8 +8213,8 @@ void d_DrawQuads(GLcontext context)
 			gl_EmitPrimitiveV3D(context, color_batch[k], color_batch_count[k], V3D_PRIM_TRIANGLEFAN, GL_FALSE, 4);
 		}
 	}
-	/* The batches set their own colours; the current one is what later
-	 * draws read (a flat triangle after these quads took the last batch's). */
+	/* The batches set their own colours; later draws read the current one
+	 * (else a flat triangle after these quads takes the last batch's). */
 	context->backend.fixed_color = keep_fixed;
 }
 

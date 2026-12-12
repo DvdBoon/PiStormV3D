@@ -1,9 +1,4 @@
 /*
- * $Id: texture.c,v 1.1.1.1 2000/04/07 19:44:51 tfrieden Exp $
- *
- * $Date: 2000/04/07 19:44:51 $
- * $Revision: 1.1.1.1 $
- *
  * (C) 1999 by Hyperion
  * All rights reserved
  *
@@ -49,8 +44,8 @@
  *     GL's base-format table and the original MiniGL's own A8_ARGB
  *     conversion). The original's support for these was indirect, through
  *     A4R4G4B4, as its "Surgeon" comment says.
- * `V3D_SRCFMT_ARGB8`/`_ARGB1555` are not reachable from any GL entry point
- * here (the backend values exist, no GL combination reaches them).
+ * `V3D_SRCFMT_ARGB8` is GL_BGRA with GL_UNSIGNED_INT_8_8_8_8_REV;
+ * `V3D_SRCFMT_ARGB1555` is not reachable from any GL entry point here.
  * `V3D_TEXWRAP_BORDER` is GL_CLAMP_TO_BORDER's.
  *
  * OBJECT MODEL. The original's `w3dTexBuffer[]`/`w3dTexMemory[]` (parallel
@@ -114,8 +109,8 @@ extern int  g_mglv3d_texture_park_overflows;              /* backend/hw/v3d_text
 extern void v3d_texture_park_census(V3DDevice* device, ULONG* c);   /* backend/hw/v3d_texture.c */
 
 /*
- * A UNIT'S STATE, WHEREVER IT LIVES. Units 0 and 1 keep the fields they always
- * had (Texture2D_State[], CurrentBinding / VirtualBinding, TexEnv[],
+ * A UNIT'S STATE, WHEREVER IT LIVES. Units 0 and 1 keep their own fields
+ * (Texture2D_State[], CurrentBinding / VirtualBinding, TexEnv[],
  * TexEnvColor[]); units 2 and 3 have theirs in TexUnit[] (context.h,
  * MGLTexUnit). Every caller passes a unit below MGL_TEXUNITS -- the active and
  * client-active units are refused outside that range.
@@ -146,7 +141,7 @@ GLfloat *tex_UnitEnvColor(GLcontext context, int u)
 
 /*
  * ExtTexDraw (context.h): a draw needs the generated shaders when unit 2 or 3
- * is enabled, or an enabled unit is in GL_COMBINE -- or (stage C, texcube.c's
+ * is enabled, or an enabled unit is in GL_COMBINE -- or (texcube.c's
  * tex_UnitNeedsExt) has a cube map enabled or generates a coordinate the
  * variant path does not -- or a user clip plane (ClipPlaneMask), the logic
  * op (ColorLogicOp_State) or the polygon stipple (PolygonStipple_State) is
@@ -311,9 +306,9 @@ void tex_ResetStats(void)
  * mglTexMemStat: the memory textures take. The GPU-side blocks (texture_mem,
  * one per resident texture, mip chain included) are what an application means
  * by texture memory; the converter's CPU scratch (Allocated_Size above) is
- * short-lived and only ever adds to them. Counting the scratch alone answered
- * 0 with every texture loaded, which made the call useless to a game sizing its
- * texture set. The blocks are summed at the call -- a stats query, never in a
+ * short-lived and only ever adds to them. Counting the scratch alone would
+ * answer 0 with every texture loaded, useless to a game sizing its texture
+ * set. The blocks are summed at the call -- a stats query, never in a
  * frame -- so no allocation path has to keep a second counter in step. The
  * peak is the highest such answer, and the scratch peak where that is higher.
  */
@@ -499,7 +494,7 @@ void GLDeleteTextures(GLcontext context, GLsizei n, const GLuint *textures)
 			context->TexUnit[2].Binding = 0;
 		if (context->TexUnit[3].Binding == (GLint)name)
 			context->TexUnit[3].Binding = 0;
-		/* Every unit's cube map binding (stage C), which the draw resolves
+		/* Every unit's cube map binding, which the draw resolves
 		 * by name too. */
 		{
 			int u;
@@ -1205,7 +1200,7 @@ static void tex_SetAnisotropy(GLcontext context, GLenum target, GLint aniso)
 }
 
 /*
- * glTexParameteri on GL_TEXTURE_CUBE_MAP (stage C): the same parameters as the
+ * glTexParameteri on GL_TEXTURE_CUBE_MAP: the same parameters as the
  * 2D target's below, on the cube map bound at the active unit -- the
  * TexUnit[].CubeBinding name, never the 2D binding. GL_TEXTURE_WRAP_R is
  * GL 1.2's, checked and kept as the other two wraps are (V3DTexture.wrap_r,
@@ -1296,8 +1291,8 @@ static void tex_CubeParameteri(GLcontext context, GLenum target, GLenum pname, G
  * -finline-functions would give each a copy. */
 __attribute__((noinline)) void GLTexParameteri(GLcontext context, GLenum target, GLenum pname, GLint param)
 {
-	/* The cube map's own (stage C), and the 3D texture's. Every other target
-	 * keeps reaching the 2D binding below, as it always has. */
+	/* The cube map's own, and the 3D texture's. Every other target
+	 * reaches the 2D binding below. */
 	if (target == GL_TEXTURE_CUBE_MAP || target == GL_TEXTURE_3D)
 	{
 		tex_CubeParameteri(context, target, pname, param);
@@ -1839,7 +1834,7 @@ void GLBindTexture(GLcontext context, GLenum target, GLuint texture)
 		dl_RecordBindTexture(context, target, texture);
 
 	/* GL_TEXTURE_2D in one compare; GL_TEXTURE_CUBE_MAP and GL_TEXTURE_3D
-	 * bind the active unit's binding for their target (stage C), and any
+	 * bind the active unit's binding for their target, and any
 	 * other target is refused with the binding left alone. */
 	if (target != GL_TEXTURE_2D)
 	{
@@ -2155,7 +2150,7 @@ static int tex_InternalFormatNoAlpha(GLint internalformat)
 		case GL_COMPRESSED_ALPHA_ARB:
 			return V3D_TEXBASE_ALPHA;
 	}
-	/* 1 and 2 stay RGBA: this header's history used them for GL_ALPHA and
+	/* 1 and 2 stay RGBA: base MiniGL's enum gives them to GL_ALPHA and
 	 * GL_ALPHA8 (see tex_GLFormatToSrcFmt), so their meaning is not safe to
 	 * guess. */
 	return V3D_TEXBASE_RGBA;
@@ -2343,7 +2338,7 @@ static void *tex_ConvertToRGBA8(GLcontext context, const GLubyte *pixels, int wi
 /*
  * MID-FRAME TEXTURE REUSE HAZARD.
  *
- * THE BUG. This is a tile renderer. A draw call is BINNED carrying the
+ * THE HAZARD. This is a tile renderer. A draw call is BINNED carrying the
  * texture's address, and the texels are not read until the pass actually
  * renders, at present time. So overwriting a texture between two draws of the
  * same pass retroactively changes what the EARLIER draw samples:
@@ -2356,7 +2351,7 @@ static void *tex_ConvertToRGBA8(GLcontext context, const GLubyte *pixels, int wi
  * substitute for this check: an application may use no barrier at all and must
  * still come out right.
  *
- * THE FIX. Give the texture a fresh allocation and park the old one before the
+ * THE RENAME. Give the texture a fresh allocation and park the old one before the
  * new texels land, so the already-binned draws still sample the OLD contents
  * (see the rename below). If that fails, split the render pass instead, which
  * renders those draws before the overwrite. The split machinery is
@@ -2365,7 +2360,7 @@ static void *tex_ConvertToRGBA8(GLcontext context, const GLubyte *pixels, int wi
  * in-progress pass into scratch_color_mem and composites it back on the next
  * pass's tile load, so nothing is lost and the screen never flickers.
  *
- * THE REGRESSION TRAP, and why the stamp exists at all. Acting on EVERY
+ * THE STAMP, and why it exists at all. Acting on EVERY
  * mid-frame upload would punish an application that uploads lightmaps
  * mid-frame, every frame. This therefore fires only when the texture about to
  * be modified was ALREADY DRAWN in the current bin generation: an upload that
@@ -2449,9 +2444,8 @@ static void tex_SyncBeforeModify(GLcontext context, V3DTexture *tex)
 /*
  * GL 1.1's OTHER COMPONENT TYPES (3.6.4, table 3.5): GL_FLOAT, GL_BYTE,
  * GL_SHORT, GL_INT and the unsigned 16/32-bit ones. The upload paths read
- * bytes only, and refused all of these with GL_INVALID_OPERATION (a float
- * texture stayed undefined, white). They are converted here to the bytes the
- * byte path expects -- GL's own conversion: floats clamped to [0,1], unsigned
+ * bytes only, so these are converted here to the bytes the byte path
+ * expects -- GL's own conversion: floats clamped to [0,1], unsigned
  * c/(2^b-1), signed (2c+1)/(2^b-1) clamped at 0 -- honouring the unpack state
  * (row length, skips, and the alignment GL applies only to elements smaller
  * than it), and the result is uploaded with a tight unpack state.
@@ -2639,7 +2633,7 @@ static void tex_RestoreUnpack(GLcontext context, const tex_UnpackSave *sv)
 }
 
 /* A cube map face's target as its index (GL's order, +X -X +Y -Y +Z -Z), or
- * -1 for any other target (stage C). */
+ * -1 for any other target. */
 static int tex_CubeFace(GLenum target)
 {
 	if (target >= GL_TEXTURE_CUBE_MAP_POSITIVE_X && target <= GL_TEXTURE_CUBE_MAP_NEGATIVE_Z)
@@ -2855,7 +2849,7 @@ void tex_PalSharedChanged(GLcontext context)
 }
 
 /*
- * A CUBE MAP'S FACE (stage C) comes through here too, with its face target:
+ * A CUBE MAP'S FACE comes through here too, with its face target:
  * the texture is the one bound to the active unit's cube map binding, every
  * face square and of one size -- the first face's level 0 allocates all six
  * (v3d_texture_alloc_cube), one of another size allocates them again, at the
@@ -3271,7 +3265,7 @@ void GLTexSubImage2DNoMIP(GLcontext context, GLenum target, GLint level, GLint x
 	int srcfmt;
 	void *rgba8;
 	V3DTexture *tex;
-	/* A cube map's face (stage C): the active unit's cube map, that face. */
+	/* A cube map's face: the active unit's cube map, that face. */
 	int face = tex_CubeFace(target);
 
 	current = (face >= 0) ? context->TexUnit[context->ActiveTexture].CubeBinding
@@ -3935,9 +3929,9 @@ void GLGenerateMipmap(GLcontext context, GLenum target)
 }
 
 /* GL_TEXTURE_GEN_MODE's real spec value. This header's own GL_TEXTURE_GEN_MODE
- * is a historical positional number, so a client built against REAL GL headers
+ * is a positional number, so a client built against REAL GL headers
  * passes 0x2500 instead and would otherwise have its call rejected. The two
- * mode VALUES this driver added (GL_OBJECT_LINEAR, GL_EYE_LINEAR) carry their
+ * mode VALUES this driver defines (GL_OBJECT_LINEAR, GL_EYE_LINEAR) carry their
  * real spec values already, so they need no such pairing -- see gl.h. */
 #define MGL_TEXTURE_GEN_MODE_SPEC 0x2500
 
@@ -4037,8 +4031,8 @@ static void tex_UploadCopiedRect(GLcontext context, GLenum target, GLint level,
 	 * Both forwards are unconditional, so this is identical work -- but
 	 * a copy is an upload, and anything ever added to glTexImage2D or
 	 * glTexSubImage2D should apply to it rather than be skipped because the
-	 * copy path reached past them. (The "NoMIP" names are historical: those
-	 * two do store mip chains.) */
+	 * copy path reached past them. (Despite the "NoMIP" names, those two
+	 * store mip chains.) */
 	if (defining)
 		GLTexImage2D(context, target, level, internalformat,
 		             width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, scratch);
@@ -4055,7 +4049,7 @@ static void tex_UploadCopiedRect(GLcontext context, GLenum target, GLint level,
 static int tex_CopyArgsBad(GLcontext context, GLenum target,
                            GLsizei width, GLsizei height)
 {
-	/* A cube map's face too (stage C): the copy goes through
+	/* A cube map's face too: the copy goes through
 	 * glTexImage2D/glTexSubImage2D with the face's target. */
 	if (target != GL_TEXTURE_2D &&
 	    !(target >= GL_TEXTURE_CUBE_MAP_POSITIVE_X && target <= GL_TEXTURE_CUBE_MAP_NEGATIVE_Z))
@@ -4147,13 +4141,13 @@ void GLCopyTexImage2D(GLcontext context, GLenum target, GLint level,
  * its value. They stay as they are because the prototype is published.
  */
 /*
- * PER UNIT (GL 1.3; stage C, texcube.c): the ACTIVE unit's mode, for S, T and
+ * PER UNIT (GL 1.3, texcube.c): the ACTIVE unit's mode, for S, T and
  * -- for a cube map's r -- GL_R, whose GL_SPHERE_MAP GL refuses
  * (GL_INVALID_ENUM). Unit 0's S and T are the two fields above, which the
  * variant path's texgen reads; the rest are in TexUnit[] (texcube.c's
  * tex_GenMode). GL_REFLECTION_MAP and GL_NORMAL_MAP, and any mode on units
  * 1-3, are generated by the extended draw (drawext.c), which ExtTexDraw sends
- * the draw to. GL_Q is refused, as before.
+ * the draw to. GL_Q is refused.
  */
 extern GLenum    *tex_GenMode(GLcontext context, int u, int c);          /* texcube.c */
 extern GLfloat   *tex_GenObjectPlane(GLcontext context, int u, int c);
@@ -4299,9 +4293,8 @@ static int tex_PaletteSourceComponents(GLenum format)
 }
 
 /* The base internal format of a colour table, returned as that GL name, or 0
- * if the internalformat is refused. The GL 1.x component counts 3 and 4 are
- * accepted; 1 and 2 cannot be, because this header numbers GL_ALPHA as 1 and
- * GL_ALPHA8 as 2 -- the collision tex_GLFormatToSrcFmt describes. */
+ * if the internalformat is refused. The GL 1.x component counts 1 to 4 are
+ * accepted. */
 static GLenum tex_PaletteBaseFormat(GLint internalformat)
 {
 	switch (internalformat)

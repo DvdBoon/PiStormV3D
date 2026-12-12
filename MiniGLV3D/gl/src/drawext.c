@@ -13,7 +13,7 @@
  * uniforms, and pays the one test of that flag in gl_EmitPrimitiveV3DEx
  * (draw.c, which hands the draw to d_ExtDraw and that to mglv3d_ExtEmit).
  *
- * A FILE OF ITS OWN so draw.c compiles as before: in draw.c, every helper
+ * A FILE OF ITS OWN, not part of draw.c: in draw.c, every helper
  * this path shares with gl_EmitPrimitiveV3DExOne would gain a second caller,
  * GCC would stop inlining it there or change its out-of-line clone (and so,
  * through -fipa-ra, the emitter's registers), and an identical copy would be
@@ -22,7 +22,7 @@
  * here, the state packets are sent every extended draw, and draw.c's dedup
  * cache is told to forget them afterwards (mglv3d_ExtForget).
  *
- * Per draw: the units with a complete texture (none and no clip plane: the old
+ * Per draw: the units with a complete texture (none and no clip plane: the variant
  * path draws it, untextured), each unit's environment as a combiner (v3d_gen_classic for the
  * GL 1.1 modes), the colour source, fog, alpha test, lighting and the number of
  * clip planes make a V3DGenKey; the context's cache (d_ext_cache) gives the program for it, made
@@ -41,7 +41,7 @@
  * coordinate. A lit extended draw ignores GL_COLOR_MATERIAL and a real w
  * (the lit shaders' plain shape).
  *
- * CUBE MAPS AND TEXGEN (stage C, texcube.c). A unit with GL_TEXTURE_CUBE_MAP
+ * CUBE MAPS AND TEXGEN (texcube.c). A unit with GL_TEXTURE_CUBE_MAP
  * enabled samples its cube map, complete or not at all (tex_ExtUnitTexture),
  * with three coordinates, s,t,r, where a 2D unit has two: the key's target
  * says so, and the generator reads three varyings and looks up through
@@ -50,7 +50,7 @@
  * generate -- GL_REFLECTION_MAP, GL_NORMAL_MAP, r, and every mode on units
  * 1-3 -- are generated here on the CPU, per vertex (tex_ExtGenVertex), then
  * unit 0's texture matrix applies: s,t,r rows for a cube map (q 1), the s,t
- * plane for a 2D texture as before.
+ * plane for a 2D texture.
  */
 
 #include "sysinc.h"
@@ -440,7 +440,7 @@ static int s_ext_said = 0;
 extern void vb_ExtTexFill(GLcontext context, int upto);    /* vertexbuffer_min.c */
 extern void vb_ExtRFill(GLcontext context, int upto);
 
-/* Stage C: cube maps and texgen per unit (texcube.c). */
+/* Cube maps and texgen per unit (texcube.c). */
 extern V3DTexture *tex_ExtUnitTexture(GLcontext context, int u, int *cube);
 extern int         tex_ExtGenMask(GLcontext context, int u, int cube);
 extern GLboolean   tex_UnitsExtended(GLcontext context);     /* texture.c */
@@ -1152,7 +1152,7 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 {
 	V3DContext* backend = &context->backend;
 	V3DTexture* tex[V3D_GEN_UNITS];
-	int cube[V3D_GEN_UNITS], gen[V3D_GEN_UNITS];       /* stage C: a cube map; the coordinates generated */
+	int cube[V3D_GEN_UNITS], gen[V3D_GEN_UNITS];       /* a cube map; the coordinates generated */
 	ULONG ts_addr[V3D_GEN_UNITS], ss_addr[V3D_GEN_UNITS];
 	V3DGenKey key;
 	d_ext_prog* e;
@@ -1412,7 +1412,7 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 				continue;
 			if (cube[u] || gen[u])
 			{
-				/* Stage C: s,t,r -- the vertex's, the generated ones over
+				/* s,t,r -- the vertex's, the generated ones over
 				 * them, unit 0's texture matrix -- and three words for a cube
 				 * map, two for a 2D texture. */
 				GLfloat str[3];
@@ -1825,7 +1825,7 @@ static ULONG d_ExtSkinUniforms(GLcontext context, const d_vbo_draw* d, v3d_mem* 
  * smooth, unit 0 at most, the buffers' records (d_DirectArrays) -- with the
  * generated program for it, whose vertex shader is the skinned one with the
  * distances added. FALSE: a shape this does not cover, nothing claimed, and
- * the caller gathers it, unblended, as before -- a texture on another unit,
+ * the caller gathers it, unblended -- a texture on another unit,
  * a texture matrix, a smooth point, no plane, or units that make the draw an
  * extended one by themselves (tex_UnitsExtended), unblended with no plane.
  */

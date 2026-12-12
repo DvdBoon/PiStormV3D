@@ -17,7 +17,7 @@
  *
  *  - printf format strings use %ld with (long) casts, never %d. Under libnix %d
  *    consumes 16 bits, so a 32-bit int printed with %d reads half of the wrong
- *    argument -- "%dx%d:%d@%d" with 640,480,32,60 came out as "0x640:0@480".
+ *    argument -- "%dx%d:%d@%d" with 640,480,32,60 prints "0x640:0@480".
  *    clib2's printf does not have this behaviour, and these files are compiled
  *    under both CRTs, so %ld is the spelling that is correct in both.
  *
@@ -43,8 +43,7 @@
  *
  * No custom Intuition event loop: MGLMainLoop already calls ModifyIDCMP on the
  * input window itself, and already calls MGLFlushPendingRender before every
- * GetMsg so no bitmap lock is ever held across a library call. Reimplementing
- * that reopens a closed and expensive investigation.
+ * GetMsg so no bitmap lock is ever held across a library call.
  */
 
 #include "sysinc.h"
@@ -327,7 +326,7 @@ static int mglglut_ElapsedMs(void)
  * __glutDetermineVisual clears the bit and retries, leaving the application to
  * query GLUT_WINDOW_NUM_SAMPLES (glut_win.c:406-415), which answers 0 here.
  * DOUBLE is served in game mode and downgraded for a window, which is the one
- * deliberate divergence left -- GLUT would fatal on a window instead, and
+ * deliberate divergence -- GLUT would fatal on a window instead, and
  * essentially every GLUT program asks for it, so refusing would leave the shim
  * unusable. GLUT_WINDOW_DOUBLEBUFFER answers what the drawable really is.
  *
@@ -572,7 +571,7 @@ int GLUTGet(GLenum state)
 		 * DERIVED from this one, so the query and the refusal cannot disagree.
 		 *
 		 * GLUT_DOUBLE answers 1, because game mode serves it. A window still
-		 * downgrades it, which is the one divergence left: GLUT would fatal
+		 * downgrades it, which is the one divergence: GLUT would fatal
 		 * there, and the caller is told what it got instead. */
 		case GLUT_DISPLAY_MODE_POSSIBLE:
 			return (g_displayMode & MGLGLUT_UNSERVABLE_MODE_BITS) ? 0 : 1;
@@ -633,8 +632,8 @@ static void mglglut_Cleanup(void)
 		g_haveContext = 0;
 	}
 	/* Not in the shared library: there LibOpen ran MGLInit once for every
-	 * client and LibExpunge runs MGLTerm, and closing the bases here left the
-	 * resident library -- every later program, and any program open beside
+	 * client and LibExpunge runs MGLTerm, and closing the bases here leaves the
+	 * resident library -- every later program, and any open beside
 	 * this one -- with NULL Intuition, Graphics, Utility and CyberGraphics
 	 * bases (MiniGLInitialized stays TRUE, so nothing reopens them). */
 	{
@@ -844,7 +843,7 @@ int GLUTCreateWindow(const char *title)
 
 	/*
 	 * A GLUT window is a WINDOW. MiniGLV3D opens its own fullscreen screen
-	 * unless told otherwise, so without this the windowed path silently gave a
+	 * unless told otherwise; without this the windowed path silently gives a
 	 * fullscreen display -- which also destroys windowed-versus-fullscreen as a
 	 * way to tell the two driver paths apart, since they share almost nothing:
 	 * vid_OpenWindow does LockPubScreen plus AllocBitMap on the existing

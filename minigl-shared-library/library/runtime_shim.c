@@ -108,26 +108,23 @@ void *memset(void *dst, int value, size_t n)
 
 /*
  * NO CONSOLE STDIO AT ALL. There is deliberately no printf, fprintf, puts,
- * putchar or vsprintf here any more, and the driver references none.
+ * putchar or vsprintf here, and the driver references none.
  *
- * A reduced printf was the wrong shape twice over: it wrote to the CALLING
+ * A reduced printf is the wrong shape twice over: it writes to the CALLING
  * PROCESS's console, which a resident library has no business doing unbidden
- * and which a fullscreen game covers anyway, and it discarded its arguments,
- * so every caller's "%s" and "%ld" printed literally. The driver's own
- * diagnostics go through E() and D() instead -- kprintf, which formats
- * properly through RawDoFmt -- so the surface these replaced is gone rather
- * than reimplemented.
+ * and which a fullscreen game covers anyway, and without a formatter every
+ * "%s" and "%ld" prints literally. The driver's own diagnostics go through
+ * E() and D() instead -- kprintf, which formats properly through RawDoFmt.
  *
  * If a link ever fails for one of those five names, the fix is to convert that
- * call site to E() or D(), NOT to put a stub back.
+ * call site to E() or D(), NOT to add a stub.
  */
 
 /* REAL FILES, on dos.library. A FILE * here IS the BPTR Open() returned --
  * there is no buffering and no FILE struct, and nothing in the driver needs
  * either. These three must do real work: MGLWriteShotPPM checks fopen for NULL
- * and returns quietly, so a stub that always failed made every library
- * client's mglWriteShotPPM a silent no-op while the static builds, which have
- * clib2, wrote their screenshots normally. */
+ * and returns quietly, so a stub that always failed would make every library
+ * client's mglWriteShotPPM a silent no-op. */
 FILE *fopen(const char *name, const char *mode)
 {
     LONG dosmode = MODE_NEWFILE;
@@ -165,8 +162,8 @@ size_t fwrite(const void *ptr, size_t size, size_t count, FILE *stream)
 }
 
 /* ==========================================================================
- * ADDED 2026-09-27 for 28.0, when display lists and GLUT moved into the driver
- * and brought four CRT calls with them into a -nostdlib -nodefaultlibs library.
+ * The four CRT calls the driver's display lists and GLUT need in a -nostdlib
+ * -nodefaultlibs library.
  * ========================================================================== */
 
 /* dlist.c grows its list array with this. malloc/free/memcpy above are all it

@@ -314,8 +314,8 @@ int v3d_context_init(V3DContext* context, V3DDevice* device, v3d_u16 width, v3d_
     v3d_frame_hold_sacrifice(device, &context->frame);
 
     /* The current colour packed for the flat shaders (R in the low byte): white,
-     * GL's initial current colour, which context.c gives CurrentColor. 0 here
-     * drew everything flat before the first glColor transparent black. */
+     * GL's initial current colour, which context.c gives CurrentColor. 0
+     * would draw anything flat before the first glColor transparent black. */
     context->fixed_color = 0xFFFFFFFF;
     context->zmode = 0;
     context->blend_srcmode = 0;

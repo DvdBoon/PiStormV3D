@@ -10,13 +10,11 @@
 
 /*
  * Shared base types for the MiniGLV3D backend. Deliberately independent of
- * Warp3D.h and of MiniGL's gl.h -- the backend must not depend on either,
- * only the other direction (MiniGL depends on the backend).
+ * MiniGL's gl.h -- the backend must not depend on it, only the other
+ * direction (MiniGL depends on the backend).
  *
- * v3d_mem mirrors the struct of the same name in
- * the author's earlier rpiv3d.library. This is the canonical definition --
- * v3d_device.h's allocator uses it from here, with no dependency on
- * rpiv3d.library.
+ * This is v3d_mem's canonical definition; v3d_device.h's allocator uses it
+ * from here.
  */
 
 typedef unsigned char  v3d_u8;
@@ -25,11 +23,9 @@ typedef unsigned int   v3d_u32;
 typedef int             v3d_i32;
 
 /*
- * v3d_hw.h (lifted from rpiv3d.library's register/CLE-struct layer)
- * takes its base types from this file, so the full base-typedef set is
- * defined here, not just the four above: v3d_hw.h references
- * v3d_address/v3d_uintptr/v3d_u64/etc. The typedefs below come from
- * rpiv3d.library too.
+ * v3d_hw.h (the register/CLE-struct layer) takes its base types from this
+ * file, so the full base-typedef set is defined here, not just the four
+ * above: v3d_hw.h references v3d_address/v3d_uintptr/v3d_u64/etc.
  */
 /*
  * These two must be spelled with the compiler's OWN type macros, not with
@@ -64,8 +60,7 @@ typedef v3d_u64         v3d_qpu_instruction;
  * LE32/LE16/NOP -- byte-swap and no-op primitives, needed because the V3D
  * GPU is little-endian and the Amiga 68k CPU is big-endian; v3d_hw.c's
  * register reads (e.g. v3d_get_render_frame_count) go through LE32.
- * VBCC inline-asm "pragma" functions, copied verbatim from
- * rpiv3d.library -- Warp3D-free, pure CPU primitives.
+ * VBCC inline-asm "pragma" functions, pure CPU primitives.
  *
  * GCC branch: unlike the LVO stubs in lvocall_compat.h, these have no
  * external calling-convention to match (nothing outside this codebase
@@ -96,7 +91,7 @@ static __inline__ VOID NOP(VOID)
 #error "v3d_types.h's LE32/LE16/NOP need a __VBCC__ or __GNUC__ branch for this compiler"
 #endif
 
-/* Matches rpiv3d.library's ALIGN_UP macro exactly (align must be a power of 2). */
+/* Rounds x up to a multiple of align (a power of 2). */
 #define V3D_ALIGN_UP(x, align) (((x) + (align) - 1) & ~((align) - 1))
 
 typedef struct v3d_mem {
@@ -106,7 +101,7 @@ typedef struct v3d_mem {
     void*    hostptr;   /* CPU-side mapped pointer, for filling the buffer */
 } v3d_mem;
 
-/* GPU-side mailbox memory-allocate flags -- v3d_device.c's v3d_mem_alloc needs these. Matches rpiv3d.library's own values. */
+/* GPU-side mailbox memory-allocate flags -- v3d_device.c's v3d_mem_alloc needs these. */
 enum {
     MEM_FLAG_DISCARDABLE = 1 << 0,      /* can be resized to 0 at any time; use for cached data */
     MEM_FLAG_NORMAL = 0 << 2,            /* normal allocating alias; don't use from ARM */
@@ -120,8 +115,7 @@ enum {
 
 /*
  * A single append-only control-list buffer (binning list, render list,
- * generic/implicit tile list, or state_buf): rpiv3d.library's
- * v3d_static_buffer plus the overflowed flag.
+ * generic/implicit tile list, or state_buf).
  */
 typedef struct v3d_static_buffer {
     v3d_u8* start;

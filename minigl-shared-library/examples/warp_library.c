@@ -377,7 +377,7 @@ int main(int argc, char *argv[])
         glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 
 
-        mglLockMode(LockMode); //was MGL_LOCK_SMART
+        mglLockMode(LockMode); //default MGL_LOCK_SMART
         mglIdleFunc(DoFrame);
         mglKeyFunc(keys);
         mglMainLoop();

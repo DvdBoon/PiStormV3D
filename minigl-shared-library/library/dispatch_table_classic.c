@@ -4,14 +4,14 @@
 #include "context_access.h"
 #include "texture_parameter.h"
 
-/* Present in backend archives but not declared by every historical header. */
+/* Present in backend archives but not declared by every MiniGL header. */
 extern void MGLLockMode(GLcontext context, GLenum lockMode);
 extern void mglChooseNumberOfBuffers(int number);
 extern void mglChooseVertexBufferSize(int size);
 extern void mglChooseWindowMode(GLboolean flag);
 extern void mglProposeCloseDesktop(GLboolean closeme);
 
-/* Functions added by PiStorm3D but not present in Classic MiniGL. */
+/* Functions PiStorm3D has but Classic MiniGL does not. */
 static void ClassicStub_GLColorMask(GLcontext context, GLboolean red, GLboolean green, GLboolean blue, GLboolean alpha) { (void)0; }
 static void ClassicStub_MGLClearPointer(GLcontext context) { (void)0; }
 static void * ClassicStub_MGLGetInputWindowHandle(GLcontext context) { return (void *)0; }
@@ -28,15 +28,15 @@ static void ClassicStub_GLPolygonOffset(GLcontext context, GLfloat factor, GLflo
     (void)context; (void)factor; (void)units;
 }
 
-/* Classic MiniGL has no GLLineWidth to dispatch to -- the entry point is new
- * in MiniGLV3D (2026-09-12, audit fix 4). Stubbed so the slot exists and the
+/* Classic MiniGL has no GLLineWidth to dispatch to -- the entry point is
+ * MiniGLV3D's. Stubbed so the slot exists and the
  * two tables stay the same shape; classic lines stay one pixel wide. */
 static void ClassicStub_GLLineWidth(GLcontext context, GLfloat width)
 {
     (void)context; (void)width;
 }
 
-/* Nor any glTexGenfv (2026-09-12, audit fix 7): Classic's texgen is sphere map
+/* Nor any glTexGenfv: Classic's texgen is sphere map
  * only and has no plane equations to set, so there is nothing to forward to.
  * Stubbed to keep the tables the same shape. */
 static void ClassicStub_GLTexGenfv(GLcontext context, GLenum coord, GLenum pname, const GLfloat *params)
@@ -44,8 +44,8 @@ static void ClassicStub_GLTexGenfv(GLcontext context, GLenum coord, GLenum pname
     (void)context; (void)coord; (void)pname; (void)params;
 }
 
-/* Classic MiniGL has neither framebuffer-to-texture copy (2026-09-12,
- * audit fix 9), so both stub out and its textures stay upload-only. */
+/* Classic MiniGL has neither framebuffer-to-texture copy, so both stub out
+ * and its textures stay upload-only. */
 static void ClassicStub_GLCopyTexImage2D(GLcontext context, GLenum target, GLint level, GLenum internalformat, GLint x, GLint y, GLsizei width, GLsizei height, GLint border)
 {
     (void)context; (void)target; (void)level; (void)internalformat;
@@ -58,9 +58,9 @@ static void ClassicStub_GLCopyTexSubImage2D(GLcontext context, GLenum target, GL
     (void)x; (void)y; (void)width; (void)height;
 }
 
-/* Nor the eleven entry points of GL 1.1 audit item 10 (2026-09-12). Classic's
- * own header, mgl_classic/gl.h, has the same shape MiniGLV3D's had: live
- * macros over commented-out prototypes, GLGetPointerv's alone left live.
+/* Nor the eleven GL 1.1 entry points of slots 141 to 151. Classic's own
+ * header, mgl_classic/gl.h, has live macros over commented-out prototypes,
+ * GLGetPointerv's alone left live.
  * The Classic library is not in this tree, so these follow its header and
  * stub out rather than name symbols its link may not have.
  *
@@ -98,11 +98,11 @@ static void ClassicStub_GLPrioritizeTextures(GLcontext context, GLsizei n, const
 static void ClassicStub_GLReadBuffer(GLcontext context, GLenum mode) { (void)context; (void)mode; }
 /* Classic MiniGL has no way to render into a caller-supplied window: it owns
  * its own Warp3D display. Answer NULL so a host can detect the refusal and fall
- * back, rather than getting a context that draws nowhere. (2026-09-20) */
+ * back, rather than getting a context that draws nowhere. */
 static void * ClassicStub_MGLCreateContextFromWindow(struct Window *window) { (void)window; return NULL; }
 static void * ClassicStub_MGLCreateContextFromBitMap(struct BitMap *bitmap) { (void)bitmap; return NULL; }
 
-/* Appended 2026-09-08. Classic MiniGL has GLInterleavedArrays but none of the
+/* Classic MiniGL has GLInterleavedArrays but none of the
  * other three (no ARB multitexture client state, no glIsTexture, and
  * mglChooseZBufferDepth is a MiniGLV3D-only API), so they are stubbed. */
 static void ClassicStub_GLClientActiveTextureARB(GLcontext context, GLenum unit) { (void)context; (void)unit; }
@@ -110,7 +110,7 @@ static void ClassicStub_GLMultiDrawArrays(GLcontext context, GLenum mode, const 
 static GLboolean ClassicStub_GLIsTexture(GLcontext context, GLuint texture) { (void)context; (void)texture; return GL_FALSE; }
 static void ClassicStub_mglChooseZBufferDepth(int bits) { (void)bits; }
 
-/* Appended 2026-09-08. Classic MiniGL has neither glBlendEquation nor
+/* Classic MiniGL has neither glBlendEquation nor
  * glBlendFuncSeparate (verified against mgl_classic/gl.h), so both stub out.
  * Silently ignoring them degrades to plain ADD blending with the colour
  * factors on both channels -- which is exactly what Classic already does. */
@@ -122,7 +122,7 @@ static void ClassicStub_GLBlendFuncSeparate(GLcontext context, GLenum srcRGB, GL
      * rather than dropping the call entirely. */
     GLBlendFunc(context, srcRGB, dstRGB);
 }
-/* Stub bodies for the 47 entries appended for 28.0. Base MiniGL has no
+/* Stub bodies for the 47 entries of minigl.library 28.0. Base MiniGL has no
  * lighting, no display lists, no GLU quadrics and no GLUT at all. */
 static void ClassicStub_GLLightf(GLcontext context, GLenum light, GLenum pname, GLfloat param) { (void)context; (void)light; (void)pname; (void)param; }
 static void ClassicStub_GLLightfv(GLcontext context, GLenum light, GLenum pname, const GLfloat *params) { (void)context; (void)light; (void)pname; (void)params; }
@@ -713,7 +713,7 @@ const MGLDispatchTable MiniGLDispatchTable = {
     ClassicStub_mglProhibitMipMapping,
     mglProposeCloseDesktop,
     ClassicStub_GLPolygonOffset,
-    /* --- Published V23 order (2026-09-11), same as the struct (positional init). --- */
+    /* --- Published V23 order, same as the struct (positional init). --- */
     ClassicStub_GLClientActiveTextureARB,
     GLInterleavedArrays,
     ClassicStub_GLMultiDrawArrays,
@@ -721,14 +721,14 @@ const MGLDispatchTable MiniGLDispatchTable = {
     ClassicStub_GLBlendFuncSeparate,
     ClassicStub_GLIsTexture,
     ClassicStub_mglChooseZBufferDepth,
-    /* --- APPENDED 2026-09-12 (audit fix 4), matching the struct. --- */
+    /* --- 137, matching the struct. --- */
     ClassicStub_GLLineWidth,
-    /* --- APPENDED 2026-09-12 (audit fix 7). --- */
+    /* --- 138. --- */
     ClassicStub_GLTexGenfv,
-    /* --- APPENDED 2026-09-12 (audit fix 9), 139 and 140. --- */
+    /* --- 139 and 140. --- */
     ClassicStub_GLCopyTexImage2D,
     ClassicStub_GLCopyTexSubImage2D,
-    /* --- APPENDED 2026-09-12 (audit item 10), 141 to 151. --- */
+    /* --- 141 to 151. --- */
     ClassicStub_GLAreTexturesResident,
     ClassicStub_GLEdgeFlag,
     ClassicStub_GLEdgeFlagPointer,

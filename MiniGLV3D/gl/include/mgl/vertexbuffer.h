@@ -1,9 +1,4 @@
 /*
- * $Id: vertexbuffer.h,v 1.1.1.1 2000/04/07 19:44:51 tfrieden Exp $
- *
- * $Date: 2000/04/07 19:44:51 $
- * $Revision: 1.1.1.1 $
- *
  * (C) 1999 by Hyperion
  * All rights reserved
  *
@@ -18,8 +13,6 @@
  */
 
 /*
- * MiniGLV3D fork of MiniGL/include/mgl/vertexbuffer.h.
- *
  * MGLVertex_t is built around V3DVertex (backend/include/v3d_vertex.h).
  * The clip outcode, bx/by/bz/bw, the texture Q and the normal-buffer
  * index are MGLVertex_t's own fields, outside V3DVertex. GLVertex4f and

@@ -13,7 +13,7 @@
 
 /* The two key/property name parameters are `const char*` here, not the
  * original's CONST_STRPTR: every caller passes a string literal, and STRPTR is
- * unsigned char*, so each call was a -Wpointer-sign warning. The LVO call puts
+ * unsigned char*, so every call would warn (-Wpointer-sign). The LVO call puts
  * the same pointer in the same register either way, so this is type checking
  * only -- and it keeps it, where casting at the call sites would not. */
 MGLV3D_LP1(APTR, __DT_OpenKey, 6, const char*, a0)
@@ -41,7 +41,7 @@ MGLV3D_LP1(CONST_STRPTR, __DT_GetPropName, 42, APTR, a0)
  * GCC branch needs to write the result into a register variable, and
  * a const-qualified local can't be an asm output. Const on a by-value
  * return type has no observable effect in C either way (the returned
- * rvalue was never assignable), so this is a no-op behavior change. */
+ * rvalue is not assignable), so the two are equivalent. */
 MGLV3D_LP1(APTR, __DT_GetPropValue, 48, APTR, a0)
 #define DT_GetPropValue(property) __DT_GetPropValue(DeviceTreeBase, (property))
 

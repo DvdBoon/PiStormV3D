@@ -1,6 +1,6 @@
 /*
  * texcube.c -- GL_ARB_texture_cube_map's state and texture coordinate
- * generation per unit (stage C of GLBench's Motherboard support).
+ * generation per unit.
  *
  * MIT licence for this file's own code; it is linked into a library under
  * the Hyperion MiniGL Open Source License.
@@ -12,12 +12,12 @@
  * cube-map enable and binding are in the context's TexUnit[] (context.h).
  *
  * TEXGEN PER UNIT. GL 1.3 makes texture coordinate generation per texture
- * unit, for S, T, R and Q. Unit 0's S and T keep the fields they always had
+ * unit, for S, T, R and Q. Unit 0's S and T have fields of their own
  * (TextureGenS/T_State, TexGenModeS/T, ObjectPlaneS/T, EyePlaneS/T), which the
  * variant path's CPU texgen reads (draw.c, v_GenTexCoords: sphere map, object
  * and eye linear, into u0/v0); everything else -- unit 0's R, units 1-3's S,
  * T and R -- is in TexUnit[]. The tex_Gen* accessors below pick the field. Q
- * is not generated (glEnable(GL_TEXTURE_GEN_Q) stays GL_INVALID_ENUM).
+ * is not generated (glEnable(GL_TEXTURE_GEN_Q) is GL_INVALID_ENUM).
  *
  * WHICH DRAWS. A unit with a cube map enabled, or one generating a coordinate
  * the variant path does not (GL_REFLECTION_MAP or GL_NORMAL_MAP, or any mode

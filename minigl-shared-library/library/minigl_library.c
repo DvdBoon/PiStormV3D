@@ -62,8 +62,8 @@ static const char LibName[] = LIBNAME;
 
 /* The $VER date is the Amiga d.m.yyyy form, which the preprocessor cannot cut
  * out of __DATE__, so the makefile passes it from the same clock. Falls back to
- * __DATE__ for a build that does not: aligned either way, and a hand-written
- * date went five days stale. */
+ * __DATE__ for a build that does not: aligned either way, where a hand-written
+ * date goes stale. */
 #ifndef MINIGL_VER_DATE
 #define MINIGL_VER_DATE __DATE__
 #endif
@@ -113,12 +113,12 @@ extern const MGLDispatchTable MiniGLDispatchTable;
  *
  * The SDK's inline calls pass *currentContext to every GL function, from the
  * table LibGetDispatchTable handed the program, and the makers' inlines store
- * the new context there. One table for everyone made that one pointer for
- * everyone -- the backend's mini_CurrentContext -- so a second program's
- * create replaced the first one's context under it, and a program without a
- * context of its own (a refused or failed create, or one that had deleted its
- * own) drew into, and at its exit deleted, the running program's. Now, as in
- * RadeonGL's shell:
+ * the new context there. One table for everyone would make that one pointer
+ * for everyone -- the backend's mini_CurrentContext -- so a second program's
+ * create would replace the first one's context under it, and a program without
+ * a context of its own (a refused or failed create, or one that had deleted
+ * its own) would draw into, and at its exit delete, the running program's.
+ * So, as in RadeonGL's shell:
  *
  *   - every task that opens the library gets its OWN table, whose
  *     currentContext is its OWN slot (slot_ctx), always;
@@ -149,8 +149,8 @@ extern const MGLDispatchTable MiniGLDispatchTable;
  * the task that made it was not the one whose table holds it (a subtask that
  * opened the library itself), its program's own mglDeleteContext still frees
  * it. The LIBRARY's last close deletes every context still recorded (FreeLeft,
- * outside Forbid): before, they leaked until a reboot, a fullscreen one with
- * its screen in front. The closing task's own slot is emptied. Any other
+ * outside Forbid): otherwise they would leak until a reboot, a fullscreen one
+ * with its screen in front. The closing task's own slot is emptied. Any other
  * close, a library probe's included, leaves the running programs alone. The switch back to the direct
  * table after such a close waits for the next call that takes the lock, since
  * a task suspended inside a locked call may be using the backend state the
@@ -158,7 +158,7 @@ extern const MGLDispatchTable MiniGLDispatchTable;
  *
  * GLUT KEEPS ONE SET OF STATE for the whole library, and its main loop and
  * teardown run outside the lock on mini_CurrentContext. So a GLUT program
- * runs alone, as it always had to: its window (or game mode) is refused while
+ * runs alone: its window (or game mode) is refused while
  * another context lives, and another program's context is refused while the
  * GLUT context lives; while it lives, GLUT's state setters and its main loop
  * are only the GLUT program's own. MGLMainLoop is called outside the lock (it
@@ -509,7 +509,7 @@ static void DirectListDone(void)
  * maker goes on or sees the lock taken and goes the locked way, behind it.
  * A count, not a flag: another task's glCallList ending must not clear a long
  * list's mark. Anything else (several contexts, a table change due, the lock
- * held) goes the locked way, as before. */
+ * held) goes the locked way. */
 void Shell_GLCallList(GLcontext context, GLuint list)
 {
     DIRECT_LISTS_INC();
@@ -830,8 +830,8 @@ void Shell_MGLDeleteContext(GLcontext context)
  * up, see there): the contexts still recorded are deleted -- one forgotten at
  * its task's last close, or one made by a task that never opened the library
  * itself (a subtask through its program's table). Nobody can draw with them
- * any more, and each kept its display: a fullscreen one its screen, in front
- * of Workbench with a blank pointer, until a reboot. They leak, as before,
+ * any more, and each keeps its display: a fullscreen one its screen, in front
+ * of Workbench with a blank pointer, until a reboot. They leak
  * while a GLUT context lives (its teardown runs outside the lock) or when the
  * lock cannot be had (a program crashed in it; a plain task, which cannot
  * wait for it, only tries once -- and gives up as well while a direct
@@ -1157,8 +1157,7 @@ static struct MiniGLLibrary *LibOpen(
      * so it runs once per LIBRARY lifetime and not once per program.
      *
      * The values are the defaults mgl.doc documents for each setter, which is
-     * part of the published contract -- the same reason the window mode was
-     * already written here as GL_FALSE.
+     * part of the published contract.
      */
     if (base->lib.lib_OpenCnt == 0) {
         mglChooseVertexBufferSize(256);
@@ -1252,7 +1251,7 @@ static BPTR LibClose(
      * own contexts, and its open skips the forgetting below. */
     /* Only inside exec's own Forbid (TDNestCnt 0, interrupts on): a caller
      * that holds Forbid itself -- another library's expunge in a low-memory
-     * handler, say -- must not have it broken, and then they leak as before.
+     * handler, say -- must not have it broken, and then they leak.
      * A second last close while one is deleting (a program that closes the
      * library twice) neither deletes nor forgets nor expunges: the first one
      * does all of that when it is done. */

@@ -104,7 +104,7 @@ void v3d_frame_compute_pool_sizes(v3d_u16 width, v3d_u16 height,
 
     /* tile_alloc: matches MESA's alloc_tile_state() exactly --
      * NOT rpiv3d.library, which adds an extra "+= 1024*1024" on top of this same
-     * formula. That extra margin isn't needed once OOM spill handling exists (see v3d_frame.h). */
+     * formula. That extra margin isn't needed with OOM spill handling (see v3d_frame.h). */
     size = layer_count * (*tilesX) * (*tilesY) * 64;
     size = V3D_ALIGN_UP(size, 4096);
     size += 8192;
@@ -146,8 +146,7 @@ typedef struct {
  * context's V3DFrame and that context's job number (V3DFrame.jobs_submitted),
  * and only that context's own render wait releases it -- a wait proves only
  * the waiting context's submissions finished, and a teardown frees only the
- * dying context's blocks (the array itself only once it is empty). With one
- * context this is the old behaviour. */
+ * dying context's blocks (the array itself only once it is empty). */
 static v3d_retire_entry* s_retire = 0;
 static int     s_retire_cap = 0;
 static int     s_retire_count = 0;

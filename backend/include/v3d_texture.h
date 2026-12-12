@@ -19,17 +19,11 @@ typedef struct V3DContext V3DContext;
 #endif
 
 /*
- * V3DTexture -- replaces W3D_Texture and the texture struct of
- * the author's earlier rpiv3d.library, which embedded "W3D_Texture w3d" as
- * its first member plus texenv/envcolor/texture_mem; that embedding is
- * exactly the coupling this struct removes -- no W3D_* type appears here.
- * V3DTexture is the object itself, created once per GL texture name and
- * referenced across many frames, not a wrapper around a W3D_Texture.
+ * V3DTexture -- the backend texture object itself, created once per GL
+ * texture name and referenced across many frames.
  *
- * `resident`/`dirty` mirror bookkeeping bits Warp3D's own W3D_Texture
- * carried -- kept because they're generically useful (has this been
- * uploaded yet? does it need re-upload?), not because they're
- * Warp3D-specific.
+ * `resident`/`dirty` are upload bookkeeping (has this been uploaded yet?
+ * does it need re-upload?).
  *
  * Filter/wrap/format fields are small backend-local enums rather than
  * GL_* constants -- backend/ must not depend on MiniGL's gl.h.
@@ -71,10 +65,8 @@ enum {
 };
 
 /*
- * Backend-local source pixel formats for v3d_texture_convert_row --
- * mirrors rpiv3d.library's ConvertTexRow, which switched on Warp3D's
- * W3D_* format enum (backend/ must not depend on that, same reasoning as
- * not depending on GL_* -- see the V3DTexture comment above).
+ * Backend-local source pixel formats for v3d_texture_convert_row
+ * (backend/ must not depend on GL_* -- see the V3DTexture comment above).
  * gl/src/texture.c maps GL_UNSIGNED_BYTE/GL_RGB/GL_RGBA/etc. combinations
  * onto these.
  */
@@ -105,7 +97,7 @@ enum {
                             ((v3d_u32)(v3d_u8)(t)->min_lod << 8) | (v3d_u32)(v3d_u8)(t)->max_lod)
 
 typedef struct V3DTexture {
-    struct V3DTexture* next;    /* meant as the link for V3DContext.texture_list, replacing rpiv3d.library's AddTail(&context->restex,...) -- nothing links or walks that list */
+    struct V3DTexture* next;    /* meant as the link for V3DContext.texture_list -- nothing links or walks that list */
 
     v3d_mem texture_mem;         /* GPU memory holding the uploaded texture data */
 
@@ -144,9 +136,8 @@ typedef struct V3DTexture {
     v3d_u8  dirty;                /* needs re-upload */
 
     /* Which enum v3d_memory_format this texture's level 0 was ACTUALLY
-     * tiled/stored as (v3d_texture_alloc decides this from width/height,
-     * matching MESA's own v3d_setup_plane_slices decision tree -- full
-     * UIF is WRONG for narrow images, real hardware requires UBLINEAR_1/
+     * tiled/stored as (v3d_texture_alloc decides this from width/height --
+     * full UIF is WRONG for narrow images, real hardware requires UBLINEAR_1/
      * 2_COLUMN or LINEARTILE below certain width/height thresholds).
      * v3d_texture_emit_state needs to know this to set
      * level_0_is_strictly_uif/level_0_xor_enable/extended correctly -- see
@@ -157,19 +148,15 @@ typedef struct V3DTexture {
 
     /* v3d_get_ub_pad's result at alloc time (v3d_texture.c), needed
      * verbatim by v3d_texture_emit_state's level_0_ubpad, which it writes
-     * only in its UIF_XOR branch. MESA's own v3dvx_image.c writes
-     * level_0_ub_pad inside its `if (tex.level_0_is_strictly_uif)` guard,
-     * and sets level_0_is_strictly_uif for UIF_NO_XOR as well -- see
-     * emit_state's own comment for why this driver narrows it. */
+     * only in its UIF_XOR branch -- see emit_state's own comment for why. */
     v3d_u8  ub_pad;
 
     /* ---- MIP CHAIN -----------------------------------------------------
      *
      * V3D lays a mip chain out as one allocation with the levels packed
-     * SMALLEST FIRST, so level 0 sits at the highest offset. That is not a
-     * style choice: MESA's v3d_setup_slices walks `for (i = last_level; i >=
-     * 0; i--)` accumulating the offset, then shifts every level so level 0's
-     * base lands on a 4K boundary (the hardware wants that for UIF XOR).
+     * SMALLEST FIRST, so level 0 sits at the highest offset: offsets
+     * accumulate from the last level down, then every level shifts so level
+     * 0's base lands on a 4K boundary (the hardware wants that for UIF XOR).
      * Each level independently re-runs the same LINEARTILE / UBLINEAR_1 /
      * UBLINEAR_2 / UIF decision v3d_texture_alloc already applies to level 0,
      * on that level's own dimensions -- so a 256x256 UIF_XOR base ends with
@@ -177,8 +164,7 @@ typedef struct V3DTexture {
      *
      * One subtlety worth stating, because it is easy to get wrong and the
      * hardware will not complain: from level 2 down, the dimensions come from
-     * the POWER-OF-TWO-PADDED base, not from plain minification. MESA's
-     * v3d_get_dimension_mpad exists for exactly this.
+     * the POWER-OF-TWO-PADDED base, not from plain minification.
      *
      * LAZY PROMOTION. A texture starts life with num_levels == 1 and a
      * level-0-only allocation, so an application that never mips pays no
@@ -301,7 +287,7 @@ typedef struct V3DTexture {
      * cube 1: the object was made for GL_TEXTURE_CUBE_MAP (texture.c), and
      * its allocation holds six faces in GL's order (+X -X +Y -Y +Z -Z), each
      * a whole mip tree laid out as a 2D texture's (levels[] describes one
-     * face), face f's at f * cube_stride. MESA's v3d_setup_slices: the
+     * face), face f's at f * cube_stride. The
      * stride is level 0's end, 64-byte aligned (cube_map_stride), and the
      * texture state carries it as the array stride with image depth 6. Set
      * by v3d_texture_alloc_cube after its memset, kept by
@@ -312,7 +298,7 @@ typedef struct V3DTexture {
     v3d_u8  cube_faces;
     v3d_u32 cube_stride;
     /* GL_TEXTURE_WRAP_R (V3D_TEXWRAP_*), a cube map's (glTexParameteri on
-     * GL_TEXTURE_CUBE_MAP): into the sampler's wrap_r as MESA puts it, for a
+     * GL_TEXTURE_CUBE_MAP): into the sampler's wrap_r, for a
      * cube map only; REPEAT, 0, is GL's default and the field a 2D texture's
      * sampler keeps. Carried across a reallocation like the other wraps.
      * Appended last. */
@@ -322,8 +308,7 @@ typedef struct V3DTexture {
      *
      * block_bytes 0: RGBA8 texels. 8 (BC1) or 16 (BC2, BC3): the element is
      * one 4x4 block, which the tiler moves as an 8- or 16-byte pixel, and
-     * levels[] (padded size, stride) count blocks, as MESA's
-     * v3d_setup_slices does with block_width; data_format is then the
+     * levels[] (padded size, stride) count blocks; data_format is then the
      * texture state's type. depth: a 3D texture's slices at level 0 (0 for
      * a 2D texture); each level holds its own depth's slices back to back,
      * and level 0's slice size is the texture state's array stride. dim3:
@@ -519,8 +504,8 @@ void v3d_texture_load_rgba8_level0(const V3DTexture* tex, int x, int y, int widt
                                    void* dst, v3d_u32 dstStride);
 
 /*
- * Ported from rpiv3d.library's ConvertTexRow -- ARGB8/RGB8/ARGB4/
- * ARGB1555/RGB565/LA8 (V3D_SRCFMT_*) to RGBA8, `count` pixels, into `dst`.
+ * ARGB8/RGB8/ARGB4/ARGB1555/RGB565/LA8 (V3D_SRCFMT_*) to RGBA8, `count`
+ * pixels, into `dst`.
  * It also handles RGBA8 (a byte copy) and the one-byte L8 and A8 formats.
  * A pure data transform: no CL packet or hardware struct is involved.
  */

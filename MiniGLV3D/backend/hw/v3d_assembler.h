@@ -5562,22 +5562,15 @@ v3d_uint32 v3d_qpu_assemble(struct v3d_qpu_assemble_arguments* args) //gotoass
 					*output->magic_write = TRUE;
 				}
 
-				// Condition and flags -- MiniGLV3D fix: route to the ADD-pipe
-				// fields (ac/apf/auf) when parsing the add slot (outputIndex
-				// == 0) and the MUL-pipe fields (mc/mpf/muf) when parsing the
-				// mul slot (outputIndex == mulIndex), matching real MESA
+				// Condition and flags: route to the ADD-pipe fields
+				// (ac/apf/auf) when parsing the add slot (outputIndex == 0)
+				// and the MUL-pipe fields (mc/mpf/muf) when parsing the mul
+				// slot (outputIndex == mulIndex), matching MESA
 				// (broadcom/compiler/vir.c's vir_set_pf/vir_set_uf/vir_get_cond,
-				// which select apf vs mpf / auf vs muf / ac vs mc based on
-				// vir_is_add(inst)). The original ported code always wrote
-				// ac/mpf/muf regardless of which pipe was being parsed --
-				// coincidentally correct for a cond suffix on an add-pipe op
-				// (e.g. setmsf.ifna, needs ac) but wrong for a pf/uf suffix on
-				// an add-pipe op (e.g. fcmp.pushc, needs apf, was silently
-				// getting mpf instead -- the flag never reflected the add-pipe
-				// result at all). Found via a real hardware alpha-test bug:
-				// the discard mechanism appeared to fire unconditionally
-				// regardless of the actual alpha value, since fcmp's PUSHC
-				// was never actually being read by anything.
+				// which select by vir_is_add(inst)). Writing ac/mpf/muf for
+				// both pipes would give an add-pipe pf/uf suffix (e.g.
+				// fcmp.pushc, needs apf) mpf instead, so the flag would never
+				// reflect the add-pipe result.
 				{
 					v3d_uint32* condField = (outputIndex == mulIndex)
 					    ? (v3d_uint32*)&args->instruction.flags.mc

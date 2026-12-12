@@ -11,16 +11,8 @@
 #include "v3d_device.h"
 
 /*
- * V3DContext -- replaces W3D_Context and the context struct of
- * the author's earlier rpiv3d.library, which embedded "W3D_Context w3d" as
- * its first member; V3DContext drops that embedding. The render-state fields
- * below (zmode/blend/alpha test/fixedcolor) are carried over from that
- * struct, since that state is backend-owned, not Warp3D-shaped --
- * only the container changed.
- *
- * The control-list buffers are persistent fields here; rpiv3d.library
- * allocated its buffers locally, per call, inside CL_Draw_Triangle
- * (`v3d_static_buffer abuffer[3]`).
+ * V3DContext -- the backend context: render state (zmode/blend/alpha
+ * test/fixedcolor), the persistent control-list buffers and the frame.
  *
  * `frame` is embedded directly (not a pointer to a separately-allocated
  * struct): a context has one frame in flight at a time (there is no job
@@ -49,9 +41,8 @@
  * grows, and 16 MB is where reVC settles after two doublings from 4 MB. Each
  * of those doublings costs a DROPPED FRAME -- v3d_cl_claim_grow drops it at
  * 14 of its 20 call sites -- plus a MEMF_CLEAR of the new block and a
- * CachePreDMA over the whole old one. Steady state is unchanged, since
- * capacity persists and v3d_cl_reset zeroes only `used`, so this moves the
- * cost to context creation rather than adding to it. */
+ * CachePreDMA over the whole old one. Capacity persists and v3d_cl_reset
+ * zeroes only `used`, so this size costs only context creation. */
 #define V3D_INITIAL_STATE_BUFFER_SIZE 16777216
 
 /* render_buf/tile_list_buf have their OWN, smaller sizes: they hold only
@@ -111,8 +102,8 @@ enum {
  * depth-test function, so each value must equal its v3d_compare_function
  * counterpart (v3d_hw.h). V3D's tile renderer takes a binary early-Z
  * direction (v3d_EARLY_Z_DIRECTION_LT_LE / _GT_GE, see
- * TileRenderingModeCFGCommon in v3d_commands.h), not an 8-way comparator
- * like Warp3D's W3D_Z_*, so the early-Z direction is derived from zmode
+ * TileRenderingModeCFGCommon in v3d_commands.h), not an 8-way comparator,
+ * so the early-Z direction is derived from zmode
  * separately (V3D_EZ_* below).
  */
 enum {
@@ -127,9 +118,7 @@ enum {
 };
 
 /*
- * Early-Z state, MESA's enum v3d_ez_state verbatim (v3d_context.h in its
- * gallium driver) including the value order, so the two can be compared
- * directly when re-reading that source. UNDECIDED must stay 0: it is the
+ * Early-Z state. UNDECIDED must stay 0: it is the
  * reset state, and v3d_context_init writes a literal 0 for it.
  *
  * V3D's early-Z is a single DIRECTION per frame, not a comparator -- the
@@ -163,7 +152,7 @@ struct V3DContext {
      * that distinction is called out explicitly on this platform. */
     int     zbuffer_bits;
 
-    /* persistent GPU memory pools -- sized once at context-create/resize, not per draw call like rpiv3d.library's CL_Draw_Triangle did */
+    /* persistent GPU memory pools -- sized once at context-create/resize, not per draw call */
     v3d_mem zbuffer_mem;
     v3d_mem tile_state_mem;
     v3d_mem tile_alloc_mem;
@@ -173,9 +162,8 @@ struct V3DContext {
      * so growing a buffer (new, bigger v3d_mem; the old one retired, see v3d_cl_claim_grow)
      * doesn't need to change what the rest of the code touches (the v3d_static_buffer).
      *
-     * state_buf holds shader state and attribute records, uniforms and texture/sampler state --
-     * what rpiv3d.library's `scl` (state control list, the 4th of CL_Draw_Triangle's
-     * 4x4KB chunks) held -- plus each draw's vertex and index arrays (gl_EmitPrimitiveV3D). */
+     * state_buf holds shader state and attribute records, uniforms and texture/sampler state,
+     * plus each draw's vertex and index arrays (gl_EmitPrimitiveV3D). */
     /* Each of these 4 is a 2-element array, indexed by build_slot below;
      * gl_FramePresent alternates build_slot after every submitted pass.
      * They are the only 4 things the CPU directly writes bytes into during
@@ -191,7 +179,7 @@ struct V3DContext {
     v3d_static_buffer render_buf[2];
     v3d_static_buffer tile_list_buf[2];
     v3d_static_buffer state_buf[2];
-    v3d_static_buffer* current_buf;   /* points at whichever of the above is being written -- same pattern as rpiv3d.library's SetBuffer()/context->currentBuf */
+    v3d_static_buffer* current_buf;   /* points at whichever of the above is being written */
     v3d_u8 build_slot;   /* which slot [0]/[1] the CPU is currently building into */
 
     /* "A render is outstanding", not per-CL-slot: one bitmap lock is in play
@@ -206,7 +194,7 @@ struct V3DContext {
     /* frame/job lifecycle state */
     V3DFrame frame;
 
-    /* render state (mirrors what base MiniGL pushes via W3D_SetState/W3D_SetBlendMode/etc) */
+    /* render state */
     v3d_u32 fixed_color;        /* packed RGBA, current-color-when-no-per-vertex-color */
     v3d_u32 zmode;
     v3d_u32 blend_srcmode, blend_dstmode;
@@ -235,13 +223,13 @@ struct V3DContext {
     /* texture bindings, one per unit */
     V3DTexture* bound_texture[V3D_MAX_TEXUNIT];
 
-    /* meant as the allocated-texture list head (replaces AddTail(&context->restex,...)) -- nothing links or walks this list */
+    /* meant as the allocated-texture list head -- nothing links or walks this list */
     V3DTexture* texture_list;
 
     /*
      * Frame accumulation. V3D bins across a whole frame, then renders
-     * once -- there is no per-call immediate-mode rasterization the way
-     * Warp3D had -- so drawing is "many draw calls, then present".
+     * once -- there is no per-call immediate-mode rasterization -- so
+     * drawing is "many draw calls, then present".
      * context.c's gl_FrameBegin/gl_FramePresent own this: frame_active
      * tracks whether the binning preamble has been emitted (GLClear and
      * every draw.c terminal function call gl_FrameBegin, which is a no-op
@@ -315,18 +303,16 @@ struct V3DContext {
      * Depth gets none of this: depth Load/Store keep targeting zbuffer_mem
      * unconditionally, intermediate or not, so a pass that clears depth
      * discards whatever the earlier pass wrote there. */
-    /* Early-Z, accumulated per FRAME -- MESA's job->ez_state / first_ez_state
-     * pair, with the same enum values (see V3D_EZ_* above).
+    /* Early-Z, accumulated per FRAME (see V3D_EZ_* above).
      *
      * V3D's early-Z is one DIRECTION for the whole frame. ez_state is the
      * running decision: UNDECIDED until some draw picks a direction, then
      * that direction while every later draw agrees, then DISABLED for good
      * the moment one does not. first_ez_state latches the first decided
      * direction and is what drives TileRenderingModeCFGCommon's direction and
-     * `ezd` -- MESA reads first_ez_state there, not ez_state, so a frame that
-     * conflicts LATER still gets the packet configured for the direction its
-     * early draws used while the per-draw CFG_BITS pair turns early-Z off
-     * from the conflict onward.
+     * `ezd`, not ez_state, so a frame that conflicts LATER still gets the
+     * packet configured for the direction its early draws used while the
+     * per-draw CFG_BITS pair turns early-Z off from the conflict onward.
      *
      * The direction per draw comes from the depth func: LESS/LEQUAL -> LT_LE,
      * GREATER/GEQUAL -> GT_GE, NEVER/EQUAL -> UNDECIDED (compatible with
@@ -377,9 +363,7 @@ struct V3DContext {
      * moment it's called -- NOT the same as reading context->ClearColor
      * live in gl_FramePresent(). Real GL semantics require glClear to use
      * whatever clear color was active WHEN IT WAS CALLED, not whatever's
-     * active later when the frame actually gets flushed to hardware (MESA's
-     * v3d_tlb_clear in v3dx_draw.c likewise packs the clear color into the
-     * in-progress job's own state at clear-call-time). Without this
+     * active later when the frame actually gets flushed to hardware. Without this
      * snapshot, a legal "glClearColor(A); glClear(...); glClearColor(B);"
      * sequence within one frame would clear to B instead of A.
      */
@@ -387,8 +371,8 @@ struct V3DContext {
     float   clear_depth_value;
 
     /*
-     * Per-pass binning state. MESA emits draw state alongside an actual
-     * draw call, not at job startup, so gl_FrameBegin's binning preamble
+     * Per-pass binning state. Draw state goes out alongside an actual
+     * draw call, not at job startup: gl_FrameBegin's binning preamble
      * leaves it out and gl_EnsureDrawState (draw.c) emits the per-pass
      * part at a pass's first draw call. draw_state_configured gates that
      * to once per pass (reset by gl_FrameBegin) rather than once per draw

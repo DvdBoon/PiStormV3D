@@ -1,9 +1,4 @@
 /*
- * $Id: glu.c,v 1.1.1.1 2000/04/07 19:44:51 tfrieden Exp $
- *
- * $Date: 2000/04/07 19:44:51 $
- * $Revision: 1.1.1.1 $
- *
  * (C) 1999 by Hyperion
  * All rights reserved
  *
@@ -136,7 +131,7 @@ void GLUPerspective(GLfloat fovy, GLfloat aspect, GLfloat znear, GLfloat zfar)
  * Bytes per texel of a source format, or 0 for one this generator cannot
  * filter. The pyramid is built in the CALLER's format rather than converted to
  * RGBA8 first, so the filter needs the stride; each level is then converted on
- * upload by the same path a lone glTexImage2D has always used.
+ * upload by the same path a lone glTexImage2D uses.
  *
  * The set is NARROWER than both GLU's and this driver's own uploader, which is a
  * deliberate limit of the filter rather than of the upload path.
@@ -500,7 +495,7 @@ const GLubyte *GLUErrorString(GLenum errCode)
         case GL_STACK_OVERFLOW:    return (const GLubyte *)"stack overflow";
         case GL_STACK_UNDERFLOW:   return (const GLubyte *)"stack underflow";
         case GL_OUT_OF_MEMORY:     return (const GLubyte *)"out of memory";
-        /* String verbatim from GLU's own table (error.c:52). Dead today -- nothing
+        /* String verbatim from GLU's own table (error.c:52). Unused -- nothing
          * in this driver raises GL_TABLE_TOO_LARGE, and gl.h defines the token only
          * for completeness -- but it closes the set for a future raiser, and an
          * unmapped code otherwise prints "unknown error". */

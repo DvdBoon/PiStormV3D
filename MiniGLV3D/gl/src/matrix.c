@@ -1,9 +1,4 @@
 /*
- * $Id: draw.c,v 1.4 2001/02/01 14:36:49 tfrieden Exp $
- *
- * $Date: 2001/02/01 14:36:49 $
- * $Revision: 1.4 $
- *
  * (C) 1999 by Hyperion
  * All rights reserved
  *
@@ -1094,7 +1089,7 @@ c(44) = a44;
    #undef b
 }
 
-//surgeon: added scaling, ortho and perspective matrices
+//surgeon: scaling, ortho and perspective matrices
 /*
 ** Matrix B is a scaling matrix
 ** Multiply matrix A by float field, storing the result in matrix C
@@ -1122,7 +1117,7 @@ INLINE void m_MatMultBScale(Matrix *pA, float *pB, Matrix *pC)
    float a43 = a(43);
    float a44 = a(44);
 
-//surgeon: order switched to preserve registers
+//surgeon: order chosen to preserve registers
 
    c(11) = b11*a11;
    c(21) = b11*a21;
@@ -1343,7 +1338,7 @@ c(44) = 1.f;
    #undef b
 }
 
-//surgeon: added scaling, ortho and perspective matrices
+//surgeon: scaling, ortho and perspective matrices
 /*
 ** Matrix B is a scaling matrix
 ** Matrix A has 3 rows
@@ -2163,7 +2158,7 @@ x x x 0
    context->InvRotValid = GL_FALSE;
    context->CombinedValid = GL_FALSE;
 
-//moved by surgeon
+//surgeon
    xx = x*x;
    yy = y*y;
    zz = z*z;

@@ -1,9 +1,4 @@
 /*
- * $Id: context.h,v 1.1.1.1 2000/04/07 19:44:51 tfrieden Exp $
- *
- * $Date: 2000/04/07 19:44:51 $
- * $Revision: 1.1.1.1 $
- *
  * (C) 1999 by Hyperion
  * All rights reserved
  *
@@ -207,7 +202,7 @@ struct GLcontext_t
 	** The solution is a normal-buffer with position in the buffer recorded in glVertex*() functions.
 	** With propewr implementation I believe this should generate a lot of cache hits in v_GenTexCoords :)
 	**
-	** Note: CurrentNormal is now unused
+	** Note: CurrentNormal is unused
 	**
 	**
 	** A similar approach for colors is worth considering
@@ -226,12 +221,12 @@ struct GLcontext_t
 	*/
 	GLuint      ClearColor;
 	W3D_Double  ClearDepth;
-	W3D_Color   CurrentColor; //was MGLColor
+	W3D_Color   CurrentColor;
 
  //Surgeon: minimize W3D_SetCurrentColor calls
 	GLboolean   UpdateCurrentColor;
 
-#if 0 //exchanged for normalbuffer approach - Surgeon
+#if 0 //unused: normalbuffer approach - Surgeon
 	MGLNormal   CurrentNormal;
 #endif
 
@@ -390,7 +385,7 @@ struct GLcontext_t
 	GLenum          PaletteFormat;
 	GLint           PaletteSize;
 
-/* Begin Joe Sera Sept. 23 2000 */
+/* Begin Joe Sera */
 	/*
 	** GL Current Modes and States for glGetIntegerv
 	*/
@@ -402,9 +397,9 @@ struct GLcontext_t
 	GLint CurUnpackSkipPixels ; /* GL_UNPACK_SKIP_PIXELS */
 	GLint CurUnpackSkipRows ;   /* GL_UNPACK_SKIP_ROWS   */
 
-/* End Joe Sera Sept. 23 2000 */
+/* End Joe Sera */
 
-/* Begin Joe Sera Oct. 21, 2000  */
+/* Begin Joe Sera */
 	/*
 	** GL Current Modes and States for glGetBooleanv
 	*/
@@ -413,7 +408,7 @@ struct GLcontext_t
 	GLboolean CurDepthTest ;    /* GL_DEPTH_TEST         */
 
 
-/* End Joe Sera Oct. 21 2000 */
+/* End Joe Sera */
 
 	/*
 	** Client state

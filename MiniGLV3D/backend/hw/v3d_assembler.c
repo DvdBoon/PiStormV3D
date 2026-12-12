@@ -66,10 +66,8 @@ static size_t v3d_assembler_vsnprintf_stub(char* s, size_t n, const char* format
 #include "v3d_debug.h"
 
 /*
- * Shader mnemonic source, copied verbatim from rpiv3d.library (the ACTIVE
- * set -- a second, disabled copy sat in a permanent #if 0 block there and
- * was not carried over). Same content as rpiv3d.library's
- * pseudocode+mnemonic form, just without the register-allocation comments.
+ * Shader mnemonic source, copied verbatim from rpiv3d.library's active set:
+ * its pseudocode+mnemonic form, without the register-allocation comments.
  */
 /*
  * The RENDER-pass vertex shader must produce the FINAL, viewport-scaled
@@ -1689,8 +1687,8 @@ static const char* g_fragment_shader_untextured_fog_assembly[] = {
      * Only rf3/rf4/rf5 are needed: each uniform is consumed as it arrives and
      * the colour lerp runs one channel at a time. */
     /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
-     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
-     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W;
+     * glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
     "nop ; nop ; ldunif",                  // U0
     "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
     "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
@@ -1856,9 +1854,9 @@ static const char* g_fragment_shader_untextured_alphatest_greater_assembly[] = {
      * uniform-consuming instruction cannot sit in the thrend delay slots).
      * That leaves exactly this slot.
      *
-     * The two colour vfpacks below are unchanged and still get the default
-     * colour config, because the config shift register refills with 0xff
-     * from the top after the word above is consumed.
+     * The two colour vfpacks below get the default colour config, because
+     * the config shift register refills with 0xff from the top after the
+     * word above is consumed.
      */
     "or tlbu, rf10, rf10 ; nop", // passthrough Z write; config word comes from the uniform stream
 
@@ -2039,64 +2037,6 @@ static const char* g_fragment_shader_untextured_alphatest_never_assembly[] = {
 };
 
 /*
- * SOFTWARE (shader-side) blend, untextured only -- the first of a family
- * of variants that compute the blend equation in the fragment shader
- * instead of leaving it to the fixed-function blend unit. The draw path
- * does not select any of them: gl_EmitCullBlendState's fixed-function
- * blend is the single source of truth (draw.c), and these shaders are
- * assembled and uploaded but never reached.
- *
- * The shader reads the CURRENT tile buffer color itself via the QPU's
- * `ldtlb` signal (v3d_assembler.h's signal name table lists "ldtlb"/
- * "ldtlbu"; per MESA's scheduler, qpu_schedule.c's `magic_waddr_latency`,
- * it has ordinary ~1-cycle latency, NOT ldtmu's multi-cycle wait, so no
- * new thrsw-class hazard), computes the blend equation itself, and writes
- * the final combined color via the SAME plain `vfpack tlb` write every
- * other variant uses. `ldtlb` reads come back as F16-packed pairs --
- * exactly the same packing convention as vfpack's own WRITE side
- * (MESA's `vir_emit_tlb_color_write`/`vir_TLB_COLOR_READ` are mirror
- * images of each other) -- so unpacking reuses the same `sub`/`fadd`-
- * with-`.l`/`.h` trick the multitexture fragment shader uses to unpack
- * F16-packed TMU texels.
- *
- * This variant covers the classic SRC_ALPHA/ONE_MINUS_SRC_ALPHA
- * translucency mode: result = src*alpha + dst*(1-alpha), the standard
- * "alpha blend"/LERP formula. Each other factor combination needs its own
- * variant, which is what the shaders below it are.
- */
-/*
- * Software-blend variant, additive (GL_ONE/GL_ONE), untextured.
- * g_fragment_shader_untextured_blend_assembly above implements the
- * SRC_ALPHA/INV_SRC_ALPHA LERP and structurally cannot express a
- * different blend equation, so each equation gets its own shader. Same
- * src-uniform-read and the same F16-unpack trick; the two ldtlb reads are
- * spaced differently here (see the ldtlb SPACING note below). The combine
- * math differs: `result = src + dst` (GL_ONE/GL_ONE is
- * literally addition, no alpha weighting), clamped to 1.0 via `fmin` --
- * hardware blend clamps the framebuffer to [0,1] automatically and this
- * software path has to do it itself, since an unclamped sum written
- * straight to `vfpack` could exceed 1.0 and produce an out-of-range F16
- * value on write-back.
- */
-/*
- * SMOOTH-capable additive (GL_ONE/GL_ONE) software-blend shader. The plain
- * additive variant above reads a single FLAT color from a uniform; this
- * one reads the interpolated per-vertex color the same way
- * g_fragment_shader_untextured_smooth_assembly does (ldvary +
- * perspective-correct fmul/fadd), then runs the same additive-clamp
- * combine as that flat variant (its two ldtlb reads are issued back-to-back
- * here, not spaced as they are there). It takes the same
- * VERTEX_SMOOTH vertex shader and varying layout as the smooth-untextured
- * fragment shader -- only the FRAGMENT shader differs.
- */
-/*
- * SMOOTH-capable LERP (SRC_ALPHA/ONE_MINUS_SRC_ALPHA) software-blend
- * shader: the flat/uniform-color LERP variant above cannot express a
- * per-vertex source colour. Combines the smooth-additive sibling's
- * per-vertex color read (ldvary + perspective-correct fmul/fadd) with the
- * flat LERP variant's combine math, unchanged. Takes VERTEX_SMOOTH.
- */
-/*
  * Textured + flat-shaded, modulated by glColor. g_fragment_shader_assembly
  * samples the texture and packs it straight to the tile buffer with no
  * multiply against any colour, so a flat-shaded textured draw needs this
@@ -2105,12 +2045,8 @@ static const char* g_fragment_shader_untextured_alphatest_never_assembly[] = {
  * the terminal "textured, flat-shaded, nothing else active" shader in
  * draw.c's fragment dispatch.
  *
- * A splice of two existing pieces: g_fragment_shader_textured_blend_
- * assembly's texture-fetch + 4-uniform-colour-multiply section (its first
- * ~19 instructions, through the alpha multiply) verbatim, then straight to
- * the plain vfpack/thrsw ending instead of that shader's ldtlb
- * blend-with-destination tail -- no blending here, just a lit opaque
- * texture. The four colour uniforms multiply rf7/rf8/rf9/rf10 in stream
+ * The texture fetch and 4-uniform colour multiply (through the alpha
+ * multiply), then the plain vfpack/thrsw ending. The four colour uniforms multiply rf7/rf8/rf9/rf10 in stream
  * order; draw.c writes fixed_color's RED bits into the word that
  * multiplies rf7 and its BLUE bits into the word that multiplies rf9,
  * matching the texture sample's own hardware channel layout rather than
@@ -2269,29 +2205,6 @@ static const char* g_fragment_shader_textured_colormod_envdecal_assembly[] = {
 };
 
 
-/*
- * Textured + SMOOTH + blend, software (ldtlb) path -- the three-way
- * combination none of the shaders above cover. A splice of two existing
- * pieces:
- *   1. g_fragment_shader_textured_smooth_assembly's S/T reconstruction +
- *      TMU fetch + per-vertex color modulation (produces rf7/rf8/rf9/rf10
- *      = texel*vertex-color blue/green/red/alpha, vertex alpha already
- *      folded in -- no separate glColor-alpha uniform needed, unlike the
- *      flat-shaded blend shader above, which has no per-vertex color to
- *      carry it).
- *   2. g_fragment_shader_textured_blend_assembly's ldtlb dest-read +
- *      SRC_ALPHA/INV_SRC_ALPHA LERP + writeback, taken verbatim from the
- *      point where IT has rf7-rf10 = modulated color (its own
- *      texel*glColor-alpha step) -- step 1 above lands in the exact same
- *      rf7-rf10 shape, so step 2 splices on unchanged. */
-/*
- * Two more src factors for this family: ONE and INVSRCALPHA. Same splice
- * technique as the rest of it -- identical front section + ldtlb
- * dest-read, only the tail math differs. Paired by REGISTER INDEX
- * throughout (rf7<->rf27, rf8<->rf28, rf9<->rf29, rf10<->rf30), the same
- * convention as the rest of the family (see v3d_shader_assembler.h's own
- * comment on these 2 enum entries for the exact formulas).
- */
 /*
  * Smooth (GL_SMOOTH, per-vertex color), untextured only. A modified copy
  * of g_vertex_shader_assembly above, not an in-place edit of it, so that
@@ -3476,13 +3389,13 @@ static const char* g_coordinate_shader_skin_assembly[] =
  * carry a real per-vertex w (draw.c's needs_real_w: the use_clip_space
  * path, and any combined or smooth_alphatest draw whose vertices have
  * w != 1) -- a COPY of g_vertex_shader_smooth_textured_
- * assembly above. Two changes only:
+ * assembly above. Two differences only:
  *   1. w_m read as a REAL 4th VPM input word (offset 3) instead of
- *      hardcoded 1.0 -- same fix, same reasoning, as
+ *      hardcoded 1.0, for the same reason as
  *      g_coordinate_shader_clipspace_assembly above.
  *   2. Every subsequent input's VPM offset shifted by +1 (s/t: 3,4 -> 4,5;
  *      color r/g/b/a: 5,6,7,8 -> 6,7,8,9) to make room for the real w_m at
- *      offset 3 -- position now occupies offsets 0-3 (4 words), not 0-2.
+ *      offset 3 -- position occupies offsets 0-3 (4 words), not 0-2.
  * The matrix-multiply core and every output slot are byte-for-byte
  * unchanged from the original -- with the identity matrix draw.c's
  * use_clip_space path feeds, a real w_in here survives to w_out (rf7) and
@@ -3598,9 +3511,9 @@ static const char* g_vertex_shader_smooth_textured_clipspace_assembly[] =
  * independent texcoord pairs, vertexbuffer.h). Input word count (3
  * position + 4 texcoord = 7) and output word count (4 position/w + 4
  * texcoord = 8) both fit within one 8-word VPM segment, so
- * vertex_shader_input/output_vpm_segment_size stay at 1 and 2 -- unlike
- * the smooth-textured shader's 9-word input, which needs the input size
- * bumped to 2. The COORDINATE shader is reused unchanged
+ * vertex_shader_input/output_vpm_segment_size are 1 and 2 -- unlike
+ * the smooth-textured shader's 9-word input, which needs an input size
+ * of 2. The COORDINATE shader is reused unchanged
  * (COORDINATE_TEXTURED), on the same "never touches texcoord/color
  * varyings" reasoning as every other variant.
  */
@@ -3975,18 +3888,6 @@ static const char* g_fragment_shader_multitexture_assembly[] = {
     "nop ; nop ; ldtmu.rf19", // unit1 blue_green
     "nop ; nop ; ldtmu.rf18", // unit1 red_alpha
 
-    /* Unpack unit 0's texel (the sub/fadd trick). */
-
-    /* Unpack unit 1's texel. */
-    /* ONE INSTRUCTION EACH, NOT TWO. The mul slot has fmov and it takes an
-     * input unpack, so a single mul-slot move does what zeroing a register
-     * and adding the unpacked half did. The add slot has no move-with-unpack
-     * on V3D 4.2 -- mov/fmov are mul-slot only below 7.1 -- which is why the
-     * sub/fadd idiom is here at all. 8 instructions become 4.
-     *
-     * The same fold applies to the decal and replace variants; this one is
-     * done alone so its counter delta is attributable. */
-
     /* Combine: multiply all 4 channels (GL_MODULATE). */
 
     "nop ; vfmul tlb, rf4, rf19 ; thrsw", // final thread-end thrsw
@@ -4032,18 +3933,6 @@ static const char* g_fragment_shader_multitexture_alphatest_greater_assembly[] =
     "nop ; nop ; ldtmu.rf3",  // unit0 red_alpha
     "nop ; nop ; ldtmu.rf19", // unit1 blue_green
     "nop ; nop ; ldtmu.rf18", // unit1 red_alpha
-
-    /* Unpack unit 0's texel (the sub/fadd trick). */
-
-    /* Unpack unit 1's texel. */
-    /* ONE INSTRUCTION EACH, NOT TWO. The mul slot has fmov and it takes an
-     * input unpack, so a single mul-slot move does what zeroing a register
-     * and adding the unpacked half did. The add slot has no move-with-unpack
-     * on V3D 4.2 -- mov/fmov are mul-slot only below 7.1 -- which is why the
-     * sub/fadd idiom is here at all. 8 instructions become 4.
-     *
-     * The same fold applies to the decal and replace variants; this one is
-     * done alone so its counter delta is attributable. */
 
     /* Combine: multiply all 4 channels (GL_MODULATE). */
 
@@ -4115,10 +4004,6 @@ static const char* g_fragment_shader_lit_multitexture_assembly[] = {
     "nop ; nop ; ldtmu.rf19", // unit1 blue_green
     "nop ; fmul r0, rf4.l, rf19.l ; ldtmu.rf18", // unit1 red_alpha
 
-    /* Unpack unit 0's texel (the sub/fadd trick). */
-
-    /* Unpack unit 1's texel. */
-
     /* Combine: multiply all 4 channels (GL_MODULATE). */
     "nop ; fmul rf7, r0, rf24",
     "nop ; fmul r0, rf4.h, rf19.h",
@@ -4189,10 +4074,6 @@ static const char* g_fragment_shader_multitexture_colour_alphatest_greater_assem
     "nop ; nop ; ldtmu.rf3",  // unit0 red_alpha
     "nop ; nop ; ldtmu.rf19", // unit1 blue_green
     "nop ; fmul r0, rf4.l, rf19.l ; ldtmu.rf18", // unit1 red_alpha
-
-    /* Unpack unit 0's texel (the sub/fadd trick). */
-
-    /* Unpack unit 1's texel. */
 
     /* Combine: multiply all 4 channels (GL_MODULATE). */
     "nop ; fmul rf7, r0, rf24",
@@ -4376,38 +4257,6 @@ static const char* g_fragment_shader_multitexture_add_assembly[] = {
     "nop                   ; nop",
 };
 
-/*
- * Blend-aware counterparts of the 3 combine variants above, for
- * mglDrawMultitexBuffer(GL_ONE, GL_SRC_COLOR|GL_SRC_ALPHA, ...) -- an
- * ADDITIVE blend, result = src*ONE + dst*dstFactor, NOT the translucency
- * LERP g_fragment_shader_untextured_blend_assembly implements (a different
- * blend equation, not a reuse). Same `ldtlb` tile-buffer-read mechanism
- * (that shader's own comment covers the hardware rationale, not re-derived
- * here), reading the CURRENT tile color as "dst" after this shader's 2-TMU
- * combine has produced "src" in rf7-10. draw.c keeps multitex_blend
- * permanently GL_FALSE, so no draw selects these three.
- *
- * dstFactor is selected PER-CHANNEL via a runtime uniform (rf24, 0.0 for
- * GL_SRC_COLOR / 1.0 for GL_SRC_ALPHA) rather than two separate hardcoded
- * shader variants per combine mode -- collapses what would otherwise be
- * 6 shader variants (3 combine modes x 2 dst factors) down to 3
- * (1 uniform-selectable dst factor x 3 combine modes); draw.c feeds the
- * flag matching backend->blend_dstmode every draw call, the same
- * uniform-rather-than-hardcoded treatment as alpha_ref/fog. For the ALPHA
- * channel specifically, GL_SRC_COLOR's and GL_SRC_ALPHA's factors are
- * IDENTICAL (both reduce to src.alpha for that one channel) -- computed
- * directly, no lerp needed, and computed LAST since it consumes the
- * ORIGINAL (pre-blend) rf10 that blue/green/red's own lerp also depend
- * on (ordering matters -- overwriting rf10 first would corrupt their
- * inputs).
- *
- * ldtlb's channel-packing convention (g_fragment_shader_untextured_blend_
- * assembly: first ldtlb=packed(r,g), second=packed(b,a))
- * is DIFFERENT from this shader's own ldtmu-derived texel convention
- * (packed blue_green then red_alpha) -- deliberately NOT conflated,
- * unpacked into separately-named dst_red/green/blue/alpha registers and
- * explicitly paired against the matching-named src channel below.
- */
 /*
  * Fragment side of combined GL_MODULATE. The S/T-reconstruction-and-TMU-
  * fetch section (up through the two `ldtmu` loads) is BYTE-FOR-BYTE the
@@ -4778,7 +4627,7 @@ static const char* g_fragment_shader_textured_smooth_envdecal_assembly[] = {
 /*
  * GL_FOG, textured. Takes VERTEX_TEXTURED/COORDINATE_TEXTURED unchanged
  * (no color varying needed, same as plain FRAGMENT_TEXTURED) -- only the
- * fragment shader is new, combining the texture-fetch sequence (s/t
+ * fragment shader is its own, combining the texture-fetch sequence (s/t
  * reconstruction + TMU fetch + the sub/fadd unpack, byte-for-byte copies
  * of g_fragment_shader_assembly's lines, as the combined shader above also
  * reuses them) with the same uniform-driven fog-blend math as the
@@ -4832,8 +4681,8 @@ static const char* g_fragment_shader_textured_fog_assembly[] = {
     "nop ; fmul rf8, rf4.h, rf21",  // rf8  = green * glColor
     "nop ; fmul rf9, rf3.l, rf22",  // rf9  = red   * glColor
     /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
-     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
-     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W;
+     * glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
     "nop ; nop ; ldunif",                  // U0
     "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
     "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
@@ -4926,8 +4775,7 @@ static const char* g_fragment_shader_textured_alphatest_assembly[] = {
      * block or they would read alpha_ref from the wrong word, desynchronising
      * the stream.
      *
-     * rf5 is dead after the TMU request section above -- the same register
-     * g_fragment_shader_textured_blend_assembly reuses for this purpose.
+     * rf5 is dead after the TMU request section above.
      * Channel order follows draw.c: its red word multiplies rf7 and its blue
      * word multiplies rf9, matching the texture sample's hardware channel
      * layout rather than fixed_color's logical order, which is why rf7 is
@@ -5573,8 +5421,8 @@ static const char* g_fragment_shader_untextured_fog_alphatest_assembly[] = {
      * Only rf3/rf4/rf5 are needed: each uniform is consumed as it arrives and
      * the colour lerp runs one channel at a time. */
     /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
-     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
-     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W;
+     * glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
     "nop ; nop ; ldunif",                  // U0
     "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
     "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
@@ -5663,8 +5511,8 @@ static const char* g_fragment_shader_textured_fog_alphatest_assembly[] = {
     "nop ; fmul rf8, rf4.h, rf5 ; ldunifrf.rf5",
     "nop ; fmul rf9, rf3.l, rf5 ; ldunifrf.rf5",
     /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
-     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
-     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W;
+     * glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
     "nop ; nop ; ldunif",                  // U0
     "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
     "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
@@ -5754,8 +5602,8 @@ static const char* g_fragment_shader_untextured_fog_alphatest_greater_assembly[]
      * Only rf3/rf4/rf5 are needed: each uniform is consumed as it arrives and
      * the colour lerp runs one channel at a time. */
     /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
-     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
-     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W;
+     * glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
     "nop ; nop ; ldunif",                  // U0
     "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
     "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
@@ -5844,8 +5692,8 @@ static const char* g_fragment_shader_textured_fog_alphatest_greater_assembly[] =
     "nop ; fmul rf8, rf4.h, rf5 ; ldunifrf.rf5",
     "nop ; fmul rf9, rf3.l, rf5 ; ldunifrf.rf5",
     /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
-     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
-     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W;
+     * glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
     "nop ; nop ; ldunif",                  // U0
     "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
     "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
@@ -5935,8 +5783,8 @@ static const char* g_fragment_shader_untextured_fog_alphatest_less_assembly[] = 
      * Only rf3/rf4/rf5 are needed: each uniform is consumed as it arrives and
      * the colour lerp runs one channel at a time. */
     /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
-     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
-     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W;
+     * glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
     "nop ; nop ; ldunif",                  // U0
     "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
     "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
@@ -6025,8 +5873,8 @@ static const char* g_fragment_shader_textured_fog_alphatest_less_assembly[] = {
     "nop ; fmul rf8, rf4.h, rf5 ; ldunifrf.rf5",
     "nop ; fmul rf9, rf3.l, rf5 ; ldunifrf.rf5",
     /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
-     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
-     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W;
+     * glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
     "nop ; nop ; ldunif",                  // U0
     "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
     "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
@@ -6116,8 +5964,8 @@ static const char* g_fragment_shader_untextured_fog_alphatest_equal_assembly[] =
      * Only rf3/rf4/rf5 are needed: each uniform is consumed as it arrives and
      * the colour lerp runs one channel at a time. */
     /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
-     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
-     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W;
+     * glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
     "nop ; nop ; ldunif",                  // U0
     "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
     "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
@@ -6206,8 +6054,8 @@ static const char* g_fragment_shader_textured_fog_alphatest_equal_assembly[] = {
     "nop ; fmul rf8, rf4.h, rf5 ; ldunifrf.rf5",
     "nop ; fmul rf9, rf3.l, rf5 ; ldunifrf.rf5",
     /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
-     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
-     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W;
+     * glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
     "nop ; nop ; ldunif",                  // U0
     "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
     "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
@@ -6297,8 +6145,8 @@ static const char* g_fragment_shader_untextured_fog_alphatest_lequal_assembly[] 
      * Only rf3/rf4/rf5 are needed: each uniform is consumed as it arrives and
      * the colour lerp runs one channel at a time. */
     /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
-     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
-     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W;
+     * glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
     "nop ; nop ; ldunif",                  // U0
     "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
     "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
@@ -6387,8 +6235,8 @@ static const char* g_fragment_shader_textured_fog_alphatest_lequal_assembly[] = 
     "nop ; fmul rf8, rf4.h, rf5 ; ldunifrf.rf5",
     "nop ; fmul rf9, rf3.l, rf5 ; ldunifrf.rf5",
     /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
-     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
-     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W;
+     * glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
     "nop ; nop ; ldunif",                  // U0
     "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
     "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
@@ -6478,8 +6326,8 @@ static const char* g_fragment_shader_untextured_fog_alphatest_notequal_assembly[
      * Only rf3/rf4/rf5 are needed: each uniform is consumed as it arrives and
      * the colour lerp runs one channel at a time. */
     /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
-     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
-     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W;
+     * glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
     "nop ; nop ; ldunif",                  // U0
     "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
     "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
@@ -6568,8 +6416,8 @@ static const char* g_fragment_shader_textured_fog_alphatest_notequal_assembly[] 
     "nop ; fmul rf8, rf4.h, rf5 ; ldunifrf.rf5",
     "nop ; fmul rf9, rf3.l, rf5 ; ldunifrf.rf5",
     /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
-     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
-     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W;
+     * glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
     "nop ; nop ; ldunif",                  // U0
     "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
     "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
@@ -6659,8 +6507,8 @@ static const char* g_fragment_shader_untextured_fog_alphatest_never_assembly[] =
      * Only rf3/rf4/rf5 are needed: each uniform is consumed as it arrives and
      * the colour lerp runs one channel at a time. */
     /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
-     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
-     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W;
+     * glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
     "nop ; nop ; ldunif",                  // U0
     "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
     "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
@@ -6748,8 +6596,8 @@ static const char* g_fragment_shader_textured_fog_alphatest_never_assembly[] = {
     "nop ; fmul rf8, rf4.h, rf5 ; ldunifrf.rf5",
     "nop ; fmul rf9, rf3.l, rf5 ; ldunifrf.rf5",
     /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
-     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
-     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W;
+     * glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
     "nop ; nop ; ldunif",                  // U0
     "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
     "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
@@ -6858,8 +6706,8 @@ static const char* g_fragment_shader_untextured_smooth_fog_assembly[] = {
      * Only rf3/rf4/rf5 are needed: each uniform is consumed as it arrives and
      * the colour lerp runs one channel at a time. */
     /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
-     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
-     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W;
+     * glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
     "nop ; nop ; ldunif",                  // U0
     "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
     "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
@@ -7123,8 +6971,8 @@ static const char* g_fragment_shader_untextured_smooth_fog_alphatest_assembly[] 
     "nop ; nop ; ldunifrf.rf24",
     "nop ; nop ; ldunifrf.rf24",
     /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
-     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
-     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W;
+     * glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
     "nop ; nop ; ldunif",                  // U0
     "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
     "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
@@ -7188,8 +7036,8 @@ static const char* g_fragment_shader_untextured_smooth_fog_alphatest_greater_ass
     "nop ; nop ; ldunifrf.rf24",
     "nop ; nop ; ldunifrf.rf24",
     /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
-     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
-     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W;
+     * glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
     "nop ; nop ; ldunif",                  // U0
     "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
     "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
@@ -7253,8 +7101,8 @@ static const char* g_fragment_shader_untextured_smooth_fog_alphatest_less_assemb
     "nop ; nop ; ldunifrf.rf24",
     "nop ; nop ; ldunifrf.rf24",
     /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
-     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
-     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W;
+     * glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
     "nop ; nop ; ldunif",                  // U0
     "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
     "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
@@ -7318,8 +7166,8 @@ static const char* g_fragment_shader_untextured_smooth_fog_alphatest_equal_assem
     "nop ; nop ; ldunifrf.rf24",
     "nop ; nop ; ldunifrf.rf24",
     /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
-     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
-     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W;
+     * glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
     "nop ; nop ; ldunif",                  // U0
     "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
     "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
@@ -7383,8 +7231,8 @@ static const char* g_fragment_shader_untextured_smooth_fog_alphatest_lequal_asse
     "nop ; nop ; ldunifrf.rf24",
     "nop ; nop ; ldunifrf.rf24",
     /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
-     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
-     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W;
+     * glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
     "nop ; nop ; ldunif",                  // U0
     "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
     "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
@@ -7448,8 +7296,8 @@ static const char* g_fragment_shader_untextured_smooth_fog_alphatest_notequal_as
     "nop ; nop ; ldunifrf.rf24",
     "nop ; nop ; ldunifrf.rf24",
     /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
-     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
-     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W;
+     * glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
     "nop ; nop ; ldunif",                  // U0
     "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
     "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
@@ -7513,8 +7361,8 @@ static const char* g_fragment_shader_untextured_smooth_fog_alphatest_never_assem
     "nop ; nop ; ldunifrf.rf24",
     "nop ; nop ; ldunifrf.rf24",
     /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
-     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
-     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W;
+     * glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
     "nop ; nop ; ldunif",                  // U0
     "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
     "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
@@ -7591,8 +7439,8 @@ static const char* g_fragment_shader_textured_smooth_fog_assembly[] = {
     "fadd rf23, r1, r5 ; fmul rf7, rf4.l, rf20", // rf23 = true vertex alpha
     "nop ; fmul rf9, rf3.l, rf22",  // ch2 = texel ch2 * vertex blue  (TLB slot 2)
     /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
-     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
-     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W;
+     * glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
     "nop ; nop ; ldunif",                  // U0
     "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
     "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
@@ -7673,8 +7521,8 @@ static const char* g_fragment_shader_textured_smooth_fog_alphatest_assembly[] = 
     "fadd rf23, r1, r5 ; fmul rf7, rf4.l, rf20", // rf23 = true vertex alpha
     "nop ; fmul rf9, rf3.l, rf22",  // ch2 = texel ch2 * vertex blue  (TLB slot 2)
     /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
-     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
-     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W;
+     * glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
     "nop ; nop ; ldunif",                  // U0
     "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
     "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
@@ -7766,8 +7614,8 @@ static const char* g_fragment_shader_textured_smooth_fog_alphatest_greater_assem
     "fadd rf23, r1, r5 ; fmul rf7, rf4.l, rf20", // rf23 = true vertex alpha
     "nop ; fmul rf9, rf3.l, rf22",  // ch2 = texel ch2 * vertex blue  (TLB slot 2)
     /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
-     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
-     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W;
+     * glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
     "nop ; nop ; ldunif",                  // U0
     "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
     "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
@@ -7859,8 +7707,8 @@ static const char* g_fragment_shader_textured_smooth_fog_alphatest_less_assembly
     "fadd rf23, r1, r5 ; fmul rf7, rf4.l, rf20", // rf23 = true vertex alpha
     "nop ; fmul rf9, rf3.l, rf22",  // ch2 = texel ch2 * vertex blue  (TLB slot 2)
     /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
-     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
-     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W;
+     * glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
     "nop ; nop ; ldunif",                  // U0
     "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
     "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
@@ -7952,8 +7800,8 @@ static const char* g_fragment_shader_textured_smooth_fog_alphatest_equal_assembl
     "fadd rf23, r1, r5 ; fmul rf7, rf4.l, rf20", // rf23 = true vertex alpha
     "nop ; fmul rf9, rf3.l, rf22",  // ch2 = texel ch2 * vertex blue  (TLB slot 2)
     /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
-     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
-     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W;
+     * glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
     "nop ; nop ; ldunif",                  // U0
     "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
     "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
@@ -8045,8 +7893,8 @@ static const char* g_fragment_shader_textured_smooth_fog_alphatest_lequal_assemb
     "fadd rf23, r1, r5 ; fmul rf7, rf4.l, rf20", // rf23 = true vertex alpha
     "nop ; fmul rf9, rf3.l, rf22",  // ch2 = texel ch2 * vertex blue  (TLB slot 2)
     /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
-     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
-     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W;
+     * glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
     "nop ; nop ; ldunif",                  // U0
     "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
     "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
@@ -8138,8 +7986,8 @@ static const char* g_fragment_shader_textured_smooth_fog_alphatest_notequal_asse
     "fadd rf23, r1, r5 ; fmul rf7, rf4.l, rf20", // rf23 = true vertex alpha
     "nop ; fmul rf9, rf3.l, rf22",  // ch2 = texel ch2 * vertex blue  (TLB slot 2)
     /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
-     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
-     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W;
+     * glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
     "nop ; nop ; ldunif",                  // U0
     "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
     "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
@@ -8231,8 +8079,8 @@ static const char* g_fragment_shader_textured_smooth_fog_alphatest_never_assembl
     "fadd rf23, r1, r5 ; fmul rf7, rf4.l, rf20", // rf23 = true vertex alpha
     "nop ; fmul rf9, rf3.l, rf22",  // ch2 = texel ch2 * vertex blue  (TLB slot 2)
     /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
-     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
-     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W;
+     * glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
     "nop ; nop ; ldunif",                  // U0
     "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
     "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
@@ -8296,18 +8144,13 @@ static const char* g_fragment_shader_textured_smooth_fog_alphatest_never_assembl
 /* ==================================================================
  * MULTITEXTURE FOG
  *
- * These three cover the multitexture env modes that do NOT
- * software-blend. The blending multitexture variants (modulate_blend,
- * decal_blend, replace_blend, translucent) are deliberately NOT here: fog
- * must be applied to the SOURCE colour before a blend reads the
- * destination, so those need the fog block placed mid-shader rather than
- * before the vfpacks, and are handled separately.
+ * The three multitexture env modes with fog.
  * ================================================================== */
 
 /*
  * Multitexture (GL_MODULATE) + fog. Spliced from the
  * multitexture shader: both texture units are combined exactly as
- * before, then the fog lerp -- copied verbatim from the other fog
+ * there, then the fog lerp -- copied verbatim from the other fog
  * shaders -- is applied to the combined rf7/rf8/rf9 immediately before
  * the colour vfpacks.
  *
@@ -8339,8 +8182,8 @@ static const char* g_fragment_shader_multitexture_fog_assembly[] = {
     "nop ; fmul rf8, rf4.h, rf19.h",
     "nop ; fmul rf9, rf3.l, rf18.l",
     /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
-     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
-     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W;
+     * glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
     "nop ; nop ; ldunif",                  // U0
     "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
     "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
@@ -8424,8 +8267,8 @@ static const char* g_fragment_shader_multitexture_add_fog_assembly[] = {
     "fmin rf7, rf7, rf20 ; nop",
     "fmin rf8, rf8, rf20 ; nop",
     /* EYE DISTANCE for the fog: rf1 = U0*W + U1*Z + U2 (three uniforms ahead of
-     * A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
-     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+     * A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W;
+     * glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
     "nop ; nop ; ldunif",                  // U0
     "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
     "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
@@ -8468,7 +8311,7 @@ static const char* g_fragment_shader_multitexture_add_fog_assembly[] = {
 /*
  * Multitexture (GL_DECAL) + fog. Spliced from the
  * multitexture_decal shader: both texture units are combined exactly as
- * before, then the fog lerp -- copied verbatim from the other fog
+ * there, then the fog lerp -- copied verbatim from the other fog
  * shaders -- is applied to the combined rf7/rf8/rf9 immediately before
  * the colour vfpacks.
  *
@@ -8508,8 +8351,8 @@ static const char* g_fragment_shader_multitexture_decal_fog_assembly[] = {
     "fsub r0, rf18.l, rf9 ; nop",
     "nop ; fmul r0, r0, rf18.h",
     /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
-     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
-     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W;
+     * glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
     "nop ; nop ; ldunif",                  // U0
     "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
     "nop ; fmul rf5, rf2, r5 ; ldunif",     // U1*Z; U2
@@ -8562,7 +8405,7 @@ static const char* g_fragment_shader_multitexture_decal_fog_assembly[] = {
 /*
  * Multitexture (GL_REPLACE) + fog. Spliced from the
  * multitexture_replace shader: both texture units are combined exactly as
- * before, then the fog lerp -- copied verbatim from the other fog
+ * there, then the fog lerp -- copied verbatim from the other fog
  * shaders -- is applied to the combined rf7/rf8/rf9 immediately before
  * the colour vfpacks.
  *
@@ -8601,8 +8444,8 @@ static const char* g_fragment_shader_multitexture_replace_fog_assembly[] = {
     "or rf8, rf21, rf21 ; nop",
     "or rf9, rf22, rf22 ; nop",
     /* EYE DISTANCE for the fog: rf1 = |U0*W + U1*Z + U2| (three uniforms ahead
-     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W, as
-     * before; glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
+     * of A, draw.c). A perspective projection gives U0 = 1, U1 = U2 = 0 -- W;
+     * glOrtho, where W is 1, gives the eye z from the window Z in rf2. */
     "nop ; nop ; ldunif",                  // U0
     "nop ; fmul rf1, rf0, r5 ; ldunif",    // U0*W; U1
     "nop ; fmul r0, rf2, r5 ; ldunif",     // U1*Z; U2
@@ -8663,11 +8506,8 @@ static const char* g_fragment_shader_multitexture_replace_fog_assembly[] = {
  * vertex_shader_code_address_rshift_3 as two INDEPENDENT addresses into
  * the same shader_code_mem, and the layout already interleaves the two
  * kinds (slot 0 vertex, 1 coordinate, 2 fragment, 3 fragment, 4 vertex).
- * So a reclaimed fragment slot can host a vertex shader, and these two
- * sit in reclaimed slots rather than appended ones precisely so that nothing
- * renumbers: V3D_MAX_SHADER_VARIANTS stays 114 and every offset
- * literal keeps its value. The allocation does not enter into it -- it is
- * sized from the packed shaders rather than from a 114 * 1024 literal.
+ * So a fragment slot can host a vertex shader, as slots 64 and 65 do. The
+ * allocation does not enter into it -- it is sized from the packed shaders.
  *
  * Slots 90 and 91 are dead. Their ADJACENCY buys nothing: the shaders are
  * packed end to end with a 256-instruction buffer, so a long variant simply
@@ -8774,7 +8614,7 @@ static const char* g_vertex_shader_lit_assembly[] =
      * multiply above to the end of the shader, so no new register is needed.
      * Two instructions of slack before first use; the matrix multiply above
      * proves one is enough. */
-    "nop ; nop ; ldunifrf.rf23",          // viewport z scale  (context->sz)   // moved off rf0: rf0-rf2 must keep the object position
+    "nop ; nop ; ldunifrf.rf23",          // viewport z scale  (context->sz)   // not rf0: rf0-rf2 must keep the object position
     "nop ; fmul rf13, rf13, rf23 ; ldunifrf.rf24",          // viewport z offset (context->az)
     "fadd rf13, rf13, rf24 ; nop",
 
@@ -8823,7 +8663,7 @@ static const char* g_vertex_shader_lit_assembly[] =
     "fadd rf9, rf9, r0 ; nop ; ldunif",      // it33
     "nop ; fmul r0, rf14, r5",
     "fadd rf9, rf9, r0 ; nop",
-    /* |N_eye| is what object space got wrong: it divided by |n|. */
+    /* Renormalise in eye space: |N_eye| is not the object-space |n|. */
     "nop ; fmul r0, rf7, rf7",
     "nop ; fmul r1, rf8, rf8",
     "fadd r0, r0, r1 ; fmul r2, rf9, rf9",
@@ -8885,12 +8725,9 @@ static const char* g_vertex_shader_lit_assembly[] =
      * latency is unchecked and a violation would assemble clean and fail on
      * hardware. This form ships in four fragment shaders. */
     "or rsqrt, r0, r0 ; nop",
-    /* Exactly ONE instruction between the SFU write and the r4 read; it earns
-     * its keep by starting the view-direction reads. */
-    /* V is eye-space (0,0,1), a constant now, so H = L + z needs no
-     * uniform and the three view-direction words leave the tail. The
-     * instruction STAYS as a nop: it also fills the mandatory gap after
-     * the rsqrt above, and r4 cannot be read in the next instruction. */
+    /* Exactly ONE instruction between the SFU write and the r4 read. V is
+     * eye-space (0,0,1), a constant, so H = L + z needs no uniform and the
+     * gap is a nop. */
     "nop ; nop",
     "nop ; fmul rf19, rf19, r4",
     "nop ; fmul rf20, rf20, r4",
@@ -8938,8 +8775,7 @@ static const char* g_vertex_shader_lit_assembly[] =
 
     /* (N.Hhat) ^ shininess = exp2(shininess * log2(N.Hhat)), for ANY shininess in
      * GL's [0,128] rather than the fixed exponent repeated squaring would give.
-     * Both SFU forms are the magic-waddr spelling; `exp` ships in 50 fog shaders,
-     * `log` is the first use of that waddr in this tree.
+     * Both SFU forms are the magic-waddr spelling, as the fog shaders' `exp` is.
      *
      * The result STAYS IN r4 and is used from there by the specular multiplies
      * below -- no SFU lookup follows, so nothing disturbs it, and skipping the
@@ -9077,7 +8913,7 @@ static const char* g_vertex_shader_lit_colormaterial_assembly[] = {
      * multiply above to the end of the shader, so no new register is needed.
      * Two instructions of slack before first use; the matrix multiply above
      * proves one is enough. */
-    "nop ; nop ; ldunifrf.rf23",          // viewport z scale  (context->sz)   // moved off rf0: rf0-rf2 must keep the object position
+    "nop ; nop ; ldunifrf.rf23",          // viewport z scale  (context->sz)   // not rf0: rf0-rf2 must keep the object position
     "nop ; fmul rf13, rf13, rf23 ; ldunifrf.rf24",          // viewport z offset (context->az)
     "fadd rf13, rf13, rf24 ; nop",
 
@@ -9126,7 +8962,7 @@ static const char* g_vertex_shader_lit_colormaterial_assembly[] = {
     "fadd rf9, rf9, r0 ; nop ; ldunif",      // it33
     "nop ; fmul r0, rf14, r5",
     "fadd rf9, rf9, r0 ; nop",
-    /* |N_eye| is what object space got wrong: it divided by |n|. */
+    /* Renormalise in eye space: |N_eye| is not the object-space |n|. */
     "nop ; fmul r0, rf7, rf7",
     "nop ; fmul r1, rf8, rf8",
     "fadd r0, r0, r1 ; fmul r2, rf9, rf9",
@@ -9188,12 +9024,9 @@ static const char* g_vertex_shader_lit_colormaterial_assembly[] = {
      * latency is unchecked and a violation would assemble clean and fail on
      * hardware. This form ships in four fragment shaders. */
     "or rsqrt, r0, r0 ; nop",
-    /* Exactly ONE instruction between the SFU write and the r4 read; it earns
-     * its keep by starting the view-direction reads. */
-    /* V is eye-space (0,0,1), a constant now, so H = L + z needs no
-     * uniform and the three view-direction words leave the tail. The
-     * instruction STAYS as a nop: it also fills the mandatory gap after
-     * the rsqrt above, and r4 cannot be read in the next instruction. */
+    /* Exactly ONE instruction between the SFU write and the r4 read. V is
+     * eye-space (0,0,1), a constant, so H = L + z needs no uniform and the
+     * gap is a nop. */
     "nop ; nop",
     "nop ; fmul rf19, rf19, r4",
     "nop ; fmul rf20, rf20, r4",
@@ -9241,8 +9074,7 @@ static const char* g_vertex_shader_lit_colormaterial_assembly[] = {
 
     /* (N.Hhat) ^ shininess = exp2(shininess * log2(N.Hhat)), for ANY shininess in
      * GL's [0,128] rather than the fixed exponent repeated squaring would give.
-     * Both SFU forms are the magic-waddr spelling; `exp` ships in 50 fog shaders,
-     * `log` is the first use of that waddr in this tree.
+     * Both SFU forms are the magic-waddr spelling, as the fog shaders' `exp` is.
      *
      * The result STAYS IN r4 and is used from there by the specular multiplies
      * below -- no SFU lookup follows, so nothing disturbs it, and skipping the
@@ -9406,7 +9238,7 @@ static const char* g_vertex_shader_lit_textured_assembly[] =
      * multiply above to the end of the shader, so no new register is needed.
      * Two instructions of slack before first use; the matrix multiply above
      * proves one is enough. */
-    "nop ; nop ; ldunifrf.rf19",          // viewport z scale  (context->sz)   // moved off rf0: rf0-rf2 must keep the object position
+    "nop ; nop ; ldunifrf.rf19",          // viewport z scale  (context->sz)   // not rf0: rf0-rf2 must keep the object position
     "nop ; fmul rf13, rf13, rf19 ; ldunifrf.rf20",          // viewport z offset (context->az)
     "fadd rf13, rf13, rf20 ; nop",
 
@@ -9455,7 +9287,7 @@ static const char* g_vertex_shader_lit_textured_assembly[] =
     "fadd rf9, rf9, r0 ; nop ; ldunif",      // it33
     "nop ; fmul r0, rf16, r5",
     "fadd rf9, rf9, r0 ; nop",
-    /* |N_eye| is what object space got wrong: it divided by |n|. */
+    /* Renormalise in eye space: |N_eye| is not the object-space |n|. */
     "nop ; fmul r0, rf7, rf7",
     "nop ; fmul r1, rf8, rf8",
     "fadd r0, r0, r1 ; fmul r2, rf9, rf9",
@@ -9517,12 +9349,9 @@ static const char* g_vertex_shader_lit_textured_assembly[] =
      * latency is unchecked and a violation would assemble clean and fail on
      * hardware. This form ships in four fragment shaders. */
     "or rsqrt, r0, r0 ; nop",
-    /* Exactly ONE instruction between the SFU write and the r4 read; it earns
-     * its keep by starting the view-direction reads. */
-    /* V is eye-space (0,0,1), a constant now, so H = L + z needs no
-     * uniform and the three view-direction words leave the tail. The
-     * instruction STAYS as a nop: it also fills the mandatory gap after
-     * the rsqrt above, and r4 cannot be read in the next instruction. */
+    /* Exactly ONE instruction between the SFU write and the r4 read. V is
+     * eye-space (0,0,1), a constant, so H = L + z needs no uniform and the
+     * gap is a nop. */
     "nop ; nop",
     "nop ; fmul rf23, rf23, r4",
     "nop ; fmul rf24, rf24, r4",
@@ -9570,8 +9399,7 @@ static const char* g_vertex_shader_lit_textured_assembly[] =
 
     /* (N.Hhat) ^ shininess = exp2(shininess * log2(N.Hhat)), for ANY shininess in
      * GL's [0,128] rather than the fixed exponent repeated squaring would give.
-     * Both SFU forms are the magic-waddr spelling; `exp` ships in 50 fog shaders,
-     * `log` is the first use of that waddr in this tree.
+     * Both SFU forms are the magic-waddr spelling, as the fog shaders' `exp` is.
      *
      * The result STAYS IN r4 and is used from there by the specular multiplies
      * below -- no SFU lookup follows, so nothing disturbs it, and skipping the
@@ -9610,9 +9438,8 @@ static const char* g_vertex_shader_lit_textured_assembly[] =
      *
      * 1.0 IS REMATERIALISED HERE, and not taken from rf3 the way the untextured
      * twin does it. This variant reuses rf3 as its GREEN accumulator above --
-     * legal, w_m being dead by then -- so clamping against rf3 clamped every
-     * channel against green: emission 0.8/0.2/0.2 came out 0.2/0.2/0.2. rf30 is
-     * dead after the log above. */
+     * legal, w_m being dead by then -- so clamping against rf3 would clamp
+     * every channel against green. rf30 is dead after the log above. */
     "or rf30, 0x3f800000, 0x3f800000 ; nop",
     "fmin rf14, rf31, rf30 ; nop",
     "fmin rf15, rf3,  rf30 ; nop",
@@ -9719,7 +9546,7 @@ static const char* g_vertex_shader_lit_textured_sepspec_assembly[] =
      * multiply above to the end of the shader, so no new register is needed.
      * Two instructions of slack before first use; the matrix multiply above
      * proves one is enough. */
-    "nop ; nop ; ldunifrf.rf19",          // viewport z scale  (context->sz)   // moved off rf0: rf0-rf2 must keep the object position
+    "nop ; nop ; ldunifrf.rf19",          // viewport z scale  (context->sz)   // not rf0: rf0-rf2 must keep the object position
     "nop ; fmul rf13, rf13, rf19 ; ldunifrf.rf20",          // viewport z offset (context->az)
     "fadd rf13, rf13, rf20 ; nop",
 
@@ -9768,7 +9595,7 @@ static const char* g_vertex_shader_lit_textured_sepspec_assembly[] =
     "fadd rf9, rf9, r0 ; nop ; ldunif",      // it33
     "nop ; fmul r0, rf16, r5",
     "fadd rf9, rf9, r0 ; nop",
-    /* |N_eye| is what object space got wrong: it divided by |n|. */
+    /* Renormalise in eye space: |N_eye| is not the object-space |n|. */
     "nop ; fmul r0, rf7, rf7",
     "nop ; fmul r1, rf8, rf8",
     "fadd r0, r0, r1 ; fmul r2, rf9, rf9",
@@ -9830,12 +9657,9 @@ static const char* g_vertex_shader_lit_textured_sepspec_assembly[] =
      * latency is unchecked and a violation would assemble clean and fail on
      * hardware. This form ships in four fragment shaders. */
     "or rsqrt, r0, r0 ; nop",
-    /* Exactly ONE instruction between the SFU write and the r4 read; it earns
-     * its keep by starting the view-direction reads. */
-    /* V is eye-space (0,0,1), a constant now, so H = L + z needs no
-     * uniform and the three view-direction words leave the tail. The
-     * instruction STAYS as a nop: it also fills the mandatory gap after
-     * the rsqrt above, and r4 cannot be read in the next instruction. */
+    /* Exactly ONE instruction between the SFU write and the r4 read. V is
+     * eye-space (0,0,1), a constant, so H = L + z needs no uniform and the
+     * gap is a nop. */
     "nop ; nop",
     "nop ; fmul rf23, rf23, r4",
     "nop ; fmul rf24, rf24, r4",
@@ -9883,8 +9707,7 @@ static const char* g_vertex_shader_lit_textured_sepspec_assembly[] =
 
     /* (N.Hhat) ^ shininess = exp2(shininess * log2(N.Hhat)), for ANY shininess in
      * GL's [0,128] rather than the fixed exponent repeated squaring would give.
-     * Both SFU forms are the magic-waddr spelling; `exp` ships in 50 fog shaders,
-     * `log` is the first use of that waddr in this tree.
+     * Both SFU forms are the magic-waddr spelling, as the fog shaders' `exp` is.
      *
      * The result STAYS IN r4 and is used from there by the specular multiplies
      * below -- no SFU lookup follows, so nothing disturbs it, and skipping the
@@ -10036,7 +9859,7 @@ static const char* g_vertex_shader_lit_textured_colormaterial_assembly[] = {
      * multiply above to the end of the shader, so no new register is needed.
      * Two instructions of slack before first use; the matrix multiply above
      * proves one is enough. */
-    "nop ; nop ; ldunifrf.rf19",          // viewport z scale  (context->sz)   // moved off rf0: rf0-rf2 must keep the object position
+    "nop ; nop ; ldunifrf.rf19",          // viewport z scale  (context->sz)   // not rf0: rf0-rf2 must keep the object position
     "nop ; fmul rf13, rf13, rf19 ; ldunifrf.rf20",          // viewport z offset (context->az)
     "fadd rf13, rf13, rf20 ; nop",
 
@@ -10085,7 +9908,7 @@ static const char* g_vertex_shader_lit_textured_colormaterial_assembly[] = {
     "fadd rf9, rf9, r0 ; nop ; ldunif",      // it33
     "nop ; fmul r0, rf16, r5",
     "fadd rf9, rf9, r0 ; nop",
-    /* |N_eye| is what object space got wrong: it divided by |n|. */
+    /* Renormalise in eye space: |N_eye| is not the object-space |n|. */
     "nop ; fmul r0, rf7, rf7",
     "nop ; fmul r1, rf8, rf8",
     "fadd r0, r0, r1 ; fmul r2, rf9, rf9",
@@ -10147,12 +9970,9 @@ static const char* g_vertex_shader_lit_textured_colormaterial_assembly[] = {
      * latency is unchecked and a violation would assemble clean and fail on
      * hardware. This form ships in four fragment shaders. */
     "or rsqrt, r0, r0 ; nop",
-    /* Exactly ONE instruction between the SFU write and the r4 read; it earns
-     * its keep by starting the view-direction reads. */
-    /* V is eye-space (0,0,1), a constant now, so H = L + z needs no
-     * uniform and the three view-direction words leave the tail. The
-     * instruction STAYS as a nop: it also fills the mandatory gap after
-     * the rsqrt above, and r4 cannot be read in the next instruction. */
+    /* Exactly ONE instruction between the SFU write and the r4 read. V is
+     * eye-space (0,0,1), a constant, so H = L + z needs no uniform and the
+     * gap is a nop. */
     "nop ; nop",
     "nop ; fmul rf23, rf23, r4",
     "nop ; fmul rf24, rf24, r4",
@@ -10200,8 +10020,7 @@ static const char* g_vertex_shader_lit_textured_colormaterial_assembly[] = {
 
     /* (N.Hhat) ^ shininess = exp2(shininess * log2(N.Hhat)), for ANY shininess in
      * GL's [0,128] rather than the fixed exponent repeated squaring would give.
-     * Both SFU forms are the magic-waddr spelling; `exp` ships in 50 fog shaders,
-     * `log` is the first use of that waddr in this tree.
+     * Both SFU forms are the magic-waddr spelling, as the fog shaders' `exp` is.
      *
      * The result STAYS IN r4 and is used from there by the specular multiplies
      * below -- no SFU lookup follows, so nothing disturbs it, and skipping the
@@ -10271,9 +10090,8 @@ static const char* g_vertex_shader_lit_textured_colormaterial_assembly[] = {
      *
      * 1.0 IS REMATERIALISED HERE, and not taken from rf3 the way the untextured
      * twin does it. This variant reuses rf3 as its GREEN accumulator above --
-     * legal, w_m being dead by then -- so clamping against rf3 clamped every
-     * channel against green: emission 0.8/0.2/0.2 came out 0.2/0.2/0.2. rf30 is
-     * dead after the log above. */
+     * legal, w_m being dead by then -- so clamping against rf3 would clamp
+     * every channel against green. rf30 is dead after the log above. */
     "or rf30, 0x3f800000, 0x3f800000 ; nop",
     "fmin rf14, rf31, rf30 ; nop",
     "fmin rf15, rf3,  rf30 ; nop",
@@ -10398,7 +10216,7 @@ static const char* g_vertex_shader_lit_multitexture_assembly[] = {
      * multiply above to the end of the shader, so no new register is needed.
      * Two instructions of slack before first use; the matrix multiply above
      * proves one is enough. */
-    "nop ; nop ; ldunifrf.rf19",          // viewport z scale  (context->sz)   // moved off rf0: rf0-rf2 must keep the object position
+    "nop ; nop ; ldunifrf.rf19",          // viewport z scale  (context->sz)   // not rf0: rf0-rf2 must keep the object position
     "nop ; fmul rf13, rf13, rf19 ; ldunifrf.rf20",          // viewport z offset (context->az)
     "fadd rf13, rf13, rf20 ; nop",
 
@@ -10447,7 +10265,7 @@ static const char* g_vertex_shader_lit_multitexture_assembly[] = {
     "fadd rf9, rf9, r0 ; nop ; ldunif",      // it33
     "nop ; fmul r0, rf16, r5",
     "fadd rf9, rf9, r0 ; nop",
-    /* |N_eye| is what object space got wrong: it divided by |n|. */
+    /* Renormalise in eye space: |N_eye| is not the object-space |n|. */
     "nop ; fmul r0, rf7, rf7",
     "nop ; fmul r1, rf8, rf8",
     "fadd r0, r0, r1 ; fmul r2, rf9, rf9",
@@ -10509,12 +10327,9 @@ static const char* g_vertex_shader_lit_multitexture_assembly[] = {
      * latency is unchecked and a violation would assemble clean and fail on
      * hardware. This form ships in four fragment shaders. */
     "or rsqrt, r0, r0 ; nop",
-    /* Exactly ONE instruction between the SFU write and the r4 read; it earns
-     * its keep by starting the view-direction reads. */
-    /* V is eye-space (0,0,1), a constant now, so H = L + z needs no
-     * uniform and the three view-direction words leave the tail. The
-     * instruction STAYS as a nop: it also fills the mandatory gap after
-     * the rsqrt above, and r4 cannot be read in the next instruction. */
+    /* Exactly ONE instruction between the SFU write and the r4 read. V is
+     * eye-space (0,0,1), a constant, so H = L + z needs no uniform and the
+     * gap is a nop. */
     "nop ; nop",
     "nop ; fmul rf23, rf23, r4",
     "nop ; fmul rf24, rf24, r4",
@@ -10562,8 +10377,7 @@ static const char* g_vertex_shader_lit_multitexture_assembly[] = {
 
     /* (N.Hhat) ^ shininess = exp2(shininess * log2(N.Hhat)), for ANY shininess in
      * GL's [0,128] rather than the fixed exponent repeated squaring would give.
-     * Both SFU forms are the magic-waddr spelling; `exp` ships in 50 fog shaders,
-     * `log` is the first use of that waddr in this tree.
+     * Both SFU forms are the magic-waddr spelling, as the fog shaders' `exp` is.
      *
      * The result STAYS IN r4 and is used from there by the specular multiplies
      * below -- no SFU lookup follows, so nothing disturbs it, and skipping the
@@ -10602,9 +10416,8 @@ static const char* g_vertex_shader_lit_multitexture_assembly[] = {
      *
      * 1.0 IS REMATERIALISED HERE, and not taken from rf3 the way the untextured
      * twin does it. This variant reuses rf3 as its GREEN accumulator above --
-     * legal, w_m being dead by then -- so clamping against rf3 clamped every
-     * channel against green: emission 0.8/0.2/0.2 came out 0.2/0.2/0.2. rf30 is
-     * dead after the log above. */
+     * legal, w_m being dead by then -- so clamping against rf3 would clamp
+     * every channel against green. rf30 is dead after the log above. */
     "or rf30, 0x3f800000, 0x3f800000 ; nop",
     "fmin rf14, rf31, rf30 ; nop",
     "fmin rf15, rf3,  rf30 ; nop",
@@ -10720,7 +10533,7 @@ static const char* g_vertex_shader_lit_multitexture_colormaterial_assembly[] = {
      * multiply above to the end of the shader, so no new register is needed.
      * Two instructions of slack before first use; the matrix multiply above
      * proves one is enough. */
-    "nop ; nop ; ldunifrf.rf19",          // viewport z scale  (context->sz)   // moved off rf0: rf0-rf2 must keep the object position
+    "nop ; nop ; ldunifrf.rf19",          // viewport z scale  (context->sz)   // not rf0: rf0-rf2 must keep the object position
     "nop ; fmul rf13, rf13, rf19 ; ldunifrf.rf20",          // viewport z offset (context->az)
     "fadd rf13, rf13, rf20 ; nop",
 
@@ -10769,7 +10582,7 @@ static const char* g_vertex_shader_lit_multitexture_colormaterial_assembly[] = {
     "fadd rf9, rf9, r0 ; nop ; ldunif",      // it33
     "nop ; fmul r0, rf16, r5",
     "fadd rf9, rf9, r0 ; nop",
-    /* |N_eye| is what object space got wrong: it divided by |n|. */
+    /* Renormalise in eye space: |N_eye| is not the object-space |n|. */
     "nop ; fmul r0, rf7, rf7",
     "nop ; fmul r1, rf8, rf8",
     "fadd r0, r0, r1 ; fmul r2, rf9, rf9",
@@ -10831,12 +10644,9 @@ static const char* g_vertex_shader_lit_multitexture_colormaterial_assembly[] = {
      * latency is unchecked and a violation would assemble clean and fail on
      * hardware. This form ships in four fragment shaders. */
     "or rsqrt, r0, r0 ; nop",
-    /* Exactly ONE instruction between the SFU write and the r4 read; it earns
-     * its keep by starting the view-direction reads. */
-    /* V is eye-space (0,0,1), a constant now, so H = L + z needs no
-     * uniform and the three view-direction words leave the tail. The
-     * instruction STAYS as a nop: it also fills the mandatory gap after
-     * the rsqrt above, and r4 cannot be read in the next instruction. */
+    /* Exactly ONE instruction between the SFU write and the r4 read. V is
+     * eye-space (0,0,1), a constant, so H = L + z needs no uniform and the
+     * gap is a nop. */
     "nop ; nop",
     "nop ; fmul rf23, rf23, r4",
     "nop ; fmul rf24, rf24, r4",
@@ -10884,8 +10694,7 @@ static const char* g_vertex_shader_lit_multitexture_colormaterial_assembly[] = {
 
     /* (N.Hhat) ^ shininess = exp2(shininess * log2(N.Hhat)), for ANY shininess in
      * GL's [0,128] rather than the fixed exponent repeated squaring would give.
-     * Both SFU forms are the magic-waddr spelling; `exp` ships in 50 fog shaders,
-     * `log` is the first use of that waddr in this tree.
+     * Both SFU forms are the magic-waddr spelling, as the fog shaders' `exp` is.
      *
      * The result STAYS IN r4 and is used from there by the specular multiplies
      * below -- no SFU lookup follows, so nothing disturbs it, and skipping the
@@ -10955,9 +10764,8 @@ static const char* g_vertex_shader_lit_multitexture_colormaterial_assembly[] = {
      *
      * 1.0 IS REMATERIALISED HERE, and not taken from rf3 the way the untextured
      * twin does it. This variant reuses rf3 as its GREEN accumulator above --
-     * legal, w_m being dead by then -- so clamping against rf3 clamped every
-     * channel against green: emission 0.8/0.2/0.2 came out 0.2/0.2/0.2. rf30 is
-     * dead after the log above. */
+     * legal, w_m being dead by then -- so clamping against rf3 would clamp
+     * every channel against green. rf30 is dead after the log above. */
     "or rf30, 0x3f800000, 0x3f800000 ; nop",
     "fmin rf14, rf31, rf30 ; nop",
     "fmin rf15, rf3,  rf30 ; nop",
@@ -10980,10 +10788,10 @@ static const char* g_vertex_shader_lit_multitexture_colormaterial_assembly[] = {
 
 /*
  * LIT, TEXTURED, REAL PER-VERTEX W. g_vertex_shader_lit_textured_assembly with
- * three changes and nothing else: w is read from VPM index 3 rather than set to
- * 1.0, every later input index shifts by one because draw.c widens the position
- * record to four components for needs_real_w, and the half-vector's +1.0 is a
- * small immediate because rf3 now holds that w.
+ * three differences and nothing else: w is read from VPM index 3 rather than set
+ * to 1.0, every later input index shifts by one because draw.c widens the
+ * position record to four components for needs_real_w, and the half-vector's
+ * +1.0 is a small immediate because rf3 holds that w.
  *
  * The shape it serves is the only one it can: real_w_combined requires
  * `combined` or `smooth_alphatest`, and BOTH of those require textured and
@@ -11072,7 +10880,7 @@ static const char* g_vertex_shader_lit_realw_assembly[] = {
      * multiply above to the end of the shader, so no new register is needed.
      * Two instructions of slack before first use; the matrix multiply above
      * proves one is enough. */
-    "nop ; nop ; ldunifrf.rf19",          // viewport z scale  (context->sz)   // moved off rf0: rf0-rf2 must keep the object position
+    "nop ; nop ; ldunifrf.rf19",          // viewport z scale  (context->sz)   // not rf0: rf0-rf2 must keep the object position
     "nop ; fmul rf13, rf13, rf19 ; ldunifrf.rf20",          // viewport z offset (context->az)
     "fadd rf13, rf13, rf20 ; nop",
 
@@ -11121,7 +10929,7 @@ static const char* g_vertex_shader_lit_realw_assembly[] = {
     "fadd rf9, rf9, r0 ; nop ; ldunif",      // it33
     "nop ; fmul r0, rf16, r5",
     "fadd rf9, rf9, r0 ; nop",
-    /* |N_eye| is what object space got wrong: it divided by |n|. */
+    /* Renormalise in eye space: |N_eye| is not the object-space |n|. */
     "nop ; fmul r0, rf7, rf7",
     "nop ; fmul r1, rf8, rf8",
     "fadd r0, r0, r1 ; fmul r2, rf9, rf9",
@@ -11183,12 +10991,9 @@ static const char* g_vertex_shader_lit_realw_assembly[] = {
      * latency is unchecked and a violation would assemble clean and fail on
      * hardware. This form ships in four fragment shaders. */
     "or rsqrt, r0, r0 ; nop",
-    /* Exactly ONE instruction between the SFU write and the r4 read; it earns
-     * its keep by starting the view-direction reads. */
-    /* V is eye-space (0,0,1), a constant now, so H = L + z needs no
-     * uniform and the three view-direction words leave the tail. The
-     * instruction STAYS as a nop: it also fills the mandatory gap after
-     * the rsqrt above, and r4 cannot be read in the next instruction. */
+    /* Exactly ONE instruction between the SFU write and the r4 read. V is
+     * eye-space (0,0,1), a constant, so H = L + z needs no uniform and the
+     * gap is a nop. */
     "nop ; nop",
     "nop ; fmul rf23, rf23, r4",
     "nop ; fmul rf24, rf24, r4",
@@ -11236,8 +11041,7 @@ static const char* g_vertex_shader_lit_realw_assembly[] = {
 
     /* (N.Hhat) ^ shininess = exp2(shininess * log2(N.Hhat)), for ANY shininess in
      * GL's [0,128] rather than the fixed exponent repeated squaring would give.
-     * Both SFU forms are the magic-waddr spelling; `exp` ships in 50 fog shaders,
-     * `log` is the first use of that waddr in this tree.
+     * Both SFU forms are the magic-waddr spelling, as the fog shaders' `exp` is.
      *
      * The result STAYS IN r4 and is used from there by the specular multiplies
      * below -- no SFU lookup follows, so nothing disturbs it, and skipping the
@@ -11276,9 +11080,8 @@ static const char* g_vertex_shader_lit_realw_assembly[] = {
      *
      * 1.0 IS REMATERIALISED HERE, and not taken from rf3 the way the untextured
      * twin does it. This variant reuses rf3 as its GREEN accumulator above --
-     * legal, w_m being dead by then -- so clamping against rf3 clamped every
-     * channel against green: emission 0.8/0.2/0.2 came out 0.2/0.2/0.2. rf30 is
-     * dead after the log above. */
+     * legal, w_m being dead by then -- so clamping against rf3 would clamp
+     * every channel against green. rf30 is dead after the log above. */
     "or rf30, 0x3f800000, 0x3f800000 ; nop",
     "fmin rf14, rf31, rf30 ; nop",
     "fmin rf15, rf3,  rf30 ; nop",
@@ -11385,7 +11188,7 @@ static const char* g_vertex_shader_lit_realw_colormaterial_assembly[] = {
      * multiply above to the end of the shader, so no new register is needed.
      * Two instructions of slack before first use; the matrix multiply above
      * proves one is enough. */
-    "nop ; nop ; ldunifrf.rf19",          // viewport z scale  (context->sz)   // moved off rf0: rf0-rf2 must keep the object position
+    "nop ; nop ; ldunifrf.rf19",          // viewport z scale  (context->sz)   // not rf0: rf0-rf2 must keep the object position
     "nop ; fmul rf13, rf13, rf19 ; ldunifrf.rf20",          // viewport z offset (context->az)
     "fadd rf13, rf13, rf20 ; nop",
 
@@ -11434,7 +11237,7 @@ static const char* g_vertex_shader_lit_realw_colormaterial_assembly[] = {
     "fadd rf9, rf9, r0 ; nop ; ldunif",      // it33
     "nop ; fmul r0, rf16, r5",
     "fadd rf9, rf9, r0 ; nop",
-    /* |N_eye| is what object space got wrong: it divided by |n|. */
+    /* Renormalise in eye space: |N_eye| is not the object-space |n|. */
     "nop ; fmul r0, rf7, rf7",
     "nop ; fmul r1, rf8, rf8",
     "fadd r0, r0, r1 ; fmul r2, rf9, rf9",
@@ -11496,12 +11299,9 @@ static const char* g_vertex_shader_lit_realw_colormaterial_assembly[] = {
      * latency is unchecked and a violation would assemble clean and fail on
      * hardware. This form ships in four fragment shaders. */
     "or rsqrt, r0, r0 ; nop",
-    /* Exactly ONE instruction between the SFU write and the r4 read; it earns
-     * its keep by starting the view-direction reads. */
-    /* V is eye-space (0,0,1), a constant now, so H = L + z needs no
-     * uniform and the three view-direction words leave the tail. The
-     * instruction STAYS as a nop: it also fills the mandatory gap after
-     * the rsqrt above, and r4 cannot be read in the next instruction. */
+    /* Exactly ONE instruction between the SFU write and the r4 read. V is
+     * eye-space (0,0,1), a constant, so H = L + z needs no uniform and the
+     * gap is a nop. */
     "nop ; nop",
     "nop ; fmul rf23, rf23, r4",
     "nop ; fmul rf24, rf24, r4",
@@ -11549,8 +11349,7 @@ static const char* g_vertex_shader_lit_realw_colormaterial_assembly[] = {
 
     /* (N.Hhat) ^ shininess = exp2(shininess * log2(N.Hhat)), for ANY shininess in
      * GL's [0,128] rather than the fixed exponent repeated squaring would give.
-     * Both SFU forms are the magic-waddr spelling; `exp` ships in 50 fog shaders,
-     * `log` is the first use of that waddr in this tree.
+     * Both SFU forms are the magic-waddr spelling, as the fog shaders' `exp` is.
      *
      * The result STAYS IN r4 and is used from there by the specular multiplies
      * below -- no SFU lookup follows, so nothing disturbs it, and skipping the
@@ -11620,9 +11419,8 @@ static const char* g_vertex_shader_lit_realw_colormaterial_assembly[] = {
      *
      * 1.0 IS REMATERIALISED HERE, and not taken from rf3 the way the untextured
      * twin does it. This variant reuses rf3 as its GREEN accumulator above --
-     * legal, w_m being dead by then -- so clamping against rf3 clamped every
-     * channel against green: emission 0.8/0.2/0.2 came out 0.2/0.2/0.2. rf30 is
-     * dead after the log above. */
+     * legal, w_m being dead by then -- so clamping against rf3 would clamp
+     * every channel against green. rf30 is dead after the log above. */
     "or rf30, 0x3f800000, 0x3f800000 ; nop",
     "fmin rf14, rf31, rf30 ; nop",
     "fmin rf15, rf3,  rf30 ; nop",
@@ -11642,207 +11440,6 @@ static const char* g_vertex_shader_lit_realw_colormaterial_assembly[] = {
 };
 
 
-/*
- * textured_smooth_dstcolor_zero + fog.
- *
- * The fog lerp is placed BEFORE the first ldtlb, not before the colour
- * vfpacks as in the non-blending fog variants. That is the whole point:
- * GL applies fog to the FRAGMENT, and blending happens afterwards against
- * the destination, so fogging the already-blended result would fog the
- * destination's contribution too. At this point rf7/rf8/rf9 hold the final
- * source colour and the destination has not been read yet.
- *
- * This shader consumes NO uniform words after the insertion point, so the
- * fog loads stay in stream order, and its blend math does not touch
- * the fog block's rf11/rf12/rf13, so the two cannot collide.
- */
-/*
- * textured_smooth_dstcolor_one + fog.
- *
- * The fog lerp is placed BEFORE the first ldtlb, not before the colour
- * vfpacks as in the non-blending fog variants. That is the whole point:
- * GL applies fog to the FRAGMENT, and blending happens afterwards against
- * the destination, so fogging the already-blended result would fog the
- * destination's contribution too. At this point rf7/rf8/rf9 hold the final
- * source colour and the destination has not been read yet.
- *
- * This shader consumes NO uniform words after the insertion point, so the
- * fog loads stay in stream order, and its blend math does not touch
- * the fog block's rf11/rf12/rf13, so the two cannot collide.
- */
-/*
- * textured_smooth_dstcolor_srccolor + fog.
- *
- * The fog lerp is placed BEFORE the first ldtlb, not before the colour
- * vfpacks as in the non-blending fog variants. That is the whole point:
- * GL applies fog to the FRAGMENT, and blending happens afterwards against
- * the destination, so fogging the already-blended result would fog the
- * destination's contribution too. At this point rf7/rf8/rf9 hold the final
- * source colour and the destination has not been read yet.
- *
- * This shader consumes NO uniform words after the insertion point, so the
- * fog loads stay in stream order, and its blend math does not touch
- * the fog block's rf11/rf12/rf13, so the two cannot collide.
- */
-/*
- * textured_smooth_dstcolor_invdstalpha + fog.
- *
- * The fog lerp is placed BEFORE the first ldtlb, not before the colour
- * vfpacks as in the non-blending fog variants. That is the whole point:
- * GL applies fog to the FRAGMENT, and blending happens afterwards against
- * the destination, so fogging the already-blended result would fog the
- * destination's contribution too. At this point rf7/rf8/rf9 hold the final
- * source colour and the destination has not been read yet.
- *
- * This shader consumes NO uniform words after the insertion point, so the
- * fog loads stay in stream order, and its blend math does not touch
- * the fog block's rf11/rf12/rf13, so the two cannot collide.
- */
-/*
- * textured_smooth_zero_invsrccolor + fog.
- *
- * The fog lerp is placed BEFORE the first ldtlb, not before the colour
- * vfpacks as in the non-blending fog variants. That is the whole point:
- * GL applies fog to the FRAGMENT, and blending happens afterwards against
- * the destination, so fogging the already-blended result would fog the
- * destination's contribution too. At this point rf7/rf8/rf9 hold the final
- * source colour and the destination has not been read yet.
- *
- * This shader consumes NO uniform words after the insertion point, so the
- * fog loads stay in stream order, and its blend math does not touch
- * the fog block's rf11/rf12/rf13, so the two cannot collide.
- */
-/*
- * textured_smooth_dstcolor_srcalpha + fog.
- *
- * The fog lerp is placed BEFORE the first ldtlb, not before the colour
- * vfpacks as in the non-blending fog variants. That is the whole point:
- * GL applies fog to the FRAGMENT, and blending happens afterwards against
- * the destination, so fogging the already-blended result would fog the
- * destination's contribution too. At this point rf7/rf8/rf9 hold the final
- * source colour and the destination has not been read yet.
- *
- * This shader consumes NO uniform words after the insertion point, so the
- * fog loads stay in stream order, and its blend math does not touch
- * the fog block's rf11/rf12/rf13, so the two cannot collide.
- */
-/*
- * textured_smooth_one_invsrcalpha + fog.
- *
- * The fog lerp is placed BEFORE the first ldtlb, not before the colour
- * vfpacks as in the non-blending fog variants. That is the whole point:
- * GL applies fog to the FRAGMENT, and blending happens afterwards against
- * the destination, so fogging the already-blended result would fog the
- * destination's contribution too. At this point rf7/rf8/rf9 hold the final
- * source colour and the destination has not been read yet.
- *
- * This shader consumes NO uniform words after the insertion point, so the
- * fog loads stay in stream order, and its blend math does not touch
- * the fog block's rf11/rf12/rf13, so the two cannot collide.
- */
-/*
- * textured_smooth_invsrcalpha_srcalpha + fog.
- *
- * The fog lerp is placed BEFORE the first ldtlb, not before the colour
- * vfpacks as in the non-blending fog variants. That is the whole point:
- * GL applies fog to the FRAGMENT, and blending happens afterwards against
- * the destination, so fogging the already-blended result would fog the
- * destination's contribution too. At this point rf7/rf8/rf9 hold the final
- * source colour and the destination has not been read yet.
- *
- * This shader consumes NO uniform words after the insertion point, so the
- * fog loads stay in stream order, and its blend math does not touch
- * the fog block's rf11/rf12/rf13, so the two cannot collide.
- */
-/*
- * multitexture_modulate_translucent + fog.
- *
- * The fog lerp is placed BEFORE the first ldtlb, not before the colour
- * vfpacks as in the non-blending fog variants. That is the whole point:
- * GL applies fog to the FRAGMENT, and blending happens afterwards against
- * the destination, so fogging the already-blended result would fog the
- * destination's contribution too. At this point rf7/rf8/rf9 hold the final
- * source colour and the destination has not been read yet.
- *
- * This shader consumes NO uniform words after the insertion point, so the
- * fog loads stay in stream order, and its blend math does not touch
- * the fog block's rf11/rf12/rf13, so the two cannot collide.
- */
-/*
- * multitexture_modulate_blend + fog.
- *
- * The fog lerp is placed BEFORE the first ldtlb, not before the colour
- * vfpacks as in the non-blending fog variants. That is the whole point:
- * GL applies fog to the FRAGMENT, and blending happens afterwards against
- * the destination, so fogging the already-blended result would fog the
- * destination's contribution too. At this point rf7/rf8/rf9 hold the final
- * source colour and the destination has not been read yet.
- *
- * This shader consumes NO uniform words after the insertion point, so the
- * fog loads stay in stream order, and its blend math does not touch
- * the fog block's rf11/rf12/rf13, so the two cannot collide.
- */
-/*
- * multitexture_decal_blend + fog.
- *
- * The fog lerp is placed BEFORE the first ldtlb, not before the colour
- * vfpacks as in the non-blending fog variants. That is the whole point:
- * GL applies fog to the FRAGMENT, and blending happens afterwards against
- * the destination, so fogging the already-blended result would fog the
- * destination's contribution too. At this point rf7/rf8/rf9 hold the final
- * source colour and the destination has not been read yet.
- *
- * This shader consumes NO uniform words after the insertion point, so the
- * fog loads stay in stream order, and its blend math does not touch
- * the fog block's rf11/rf12/rf13, so the two cannot collide.
- */
-/*
- * multitexture_replace_blend + fog.
- *
- * The fog lerp is placed BEFORE the first ldtlb, not before the colour
- * vfpacks as in the non-blending fog variants. That is the whole point:
- * GL applies fog to the FRAGMENT, and blending happens afterwards against
- * the destination, so fogging the already-blended result would fog the
- * destination's contribution too. At this point rf7/rf8/rf9 hold the final
- * source colour and the destination has not been read yet.
- *
- * This shader consumes NO uniform words after the insertion point, so the
- * fog loads stay in stream order, and its blend math does not touch
- * the fog block's rf11/rf12/rf13, so the two cannot collide.
- */
-/* ==================================================================
- * SOFTWARE-BLEND FOG, REGISTER-CONSTRAINED GROUP
- *
- * These five blend shaders use the shared fog block's rf11/rf12/rf13 for
- * their own blend math, so that block cannot be dropped in unchanged.
- * Each gets a fog block on registers allocated from its own unused set
- * instead.
- * ================================================================== */
-
-/* ==================================================================
- * UNTEXTURED FLAT BLEND FOG
- * ================================================================== */
-
-/*
- * untextured_blend + fog.
- *
- * Untextured and FLAT: the source colour arrives as four ldunifrf loads at
- * the very top, so it is final before the ldtlb and the fog block goes
- * straight after it.
- *
- * Uniform words: the 4 source-colour words, then the fog words, matching
- * what draw.c writes for a fogged untextured draw.
- */
-/*
- * untextured_blend_srcalpha_one + fog.
- *
- * Untextured and FLAT: the source colour arrives as four ldunifrf loads at
- * the very top, so it is final before the ldtlb and the fog block goes
- * straight after it.
- *
- * Uniform words: the 4 source-colour words, then the fog words, matching
- * what draw.c writes for a fogged untextured draw.
- */
 /* ==================================================================
  * SMOOTH POINTS: GL_POINT_SMOOTH
  *
@@ -12132,9 +11729,7 @@ static const char* g_fragment_shader_textured_smooth_point_smooth_assembly[] = {
  * after it is written; at most two register-file reads an instruction (a small
  * immediate takes one); an SFU result is read from r4 two or more instructions
  * after the SFU, with no other SFU in between; ldunif's r5 is read by the next
- * instruction. Checked by a simulator against GL 1.1's lighting equation
- * (viewer at infinity, no spot) for 1, 2, 4 and 8 lights, point, directional,
- * straight behind and padded, before any of it ran on the GPU.
+ * instruction.
  *
  * Uniforms after the eye-space part's 21 (modelview rows 1-3, normal matrix):
  * shininess, base colour (3), alpha, then per light position (3), k0 k1 k2,
@@ -12153,7 +11748,7 @@ static const char* g_lit_n_tail_assembly[] = {
 };
 
 /* One light: L, |L| and the attenuation 1/(k0 + k1 d + k2 d^2), then the
- * one-light shader's diffuse and gated specular (#35), the ambient product
+ * one-light shader's diffuse and gated specular, the ambient product
  * attenuated too (GL 1.1 2.13.1), all added to the sums. */
 static const char* g_lit_n_light_assembly[] = {
     /* L = Pos_i - P_eye; d2 = L.L (floored); Lhat = L / |L|; d = |L| */
@@ -12195,7 +11790,7 @@ static const char* g_lit_n_light_assembly[] = {
     "fadd r0, r0, r1 ; fmul r2, rf9, rf27",
     "fadd r0, r0, r2 ; nop",
     "fmax log, r0, 0x3b800000 ; nop", /* r4 <- log2(max(N.H, 2^-8)) */
-    "nop ; fmul r1, rf22, 0x43000000", /* specular gate (#35): NL x 2^7 */
+    "nop ; fmul r1, rf22, 0x43000000", /* specular gate: NL x 2^7 */
     "nop ; fmul r0, r4, rf28", /* shininess x log2(N.H) */
     "nop ; fmul r1, r1, 0x43000000",
     "nop ; fmul r1, r1, 0x43000000",
@@ -12256,11 +11851,7 @@ static const char* g_lit_n_light_assembly[] = {
  * plain one: 61 instructions. Its SFU lookups fall in the plain block's gaps: log
  * between the attenuation's recip and the half vector's rsqrt, exp between
  * that rsqrt and the specular log, each result read before the next lookup.
- * Checked as the plain block was, by a simulator (float32, the timing rules
- * above) against GL 1.1 with the spot term -- cutoffs 1 to 90, exponents 0 to
- * 128, spot, point and directional lights mixed, the vertex 0.01 degree either
- * side of a cone's edge: within 5e-6 of GL; and a light that is not a spot
- * comes out bit for bit as in the plain block.
+ * A light that is not a spot gives the plain block's result bit for bit.
  *
  * Uniforms per light (20, draw.c's d_LitTailLight with spot set): position
  * (3), D (3), k0 k1 k2, exponent, c, ambient product (3), diffuse product (3),
@@ -12319,7 +11910,7 @@ static const char* g_lit_n_spot_light_assembly[] = {
     "fadd r0, r0, r1 ; fmul r2, rf9, rf27",
     "fadd r0, r0, r2 ; nop",
     "fmax log, r0, 0x3b800000 ; nop", /* r4 <- log2(max(N.H, 2^-8)) */
-    "nop ; fmul r1, rf22, 0x43000000", /* specular gate (#35): NL x 2^7 */
+    "nop ; fmul r1, rf22, 0x43000000", /* specular gate: NL x 2^7 */
     "nop ; fmul r0, r4, rf28", /* shininess x log2(N.H) */
     "nop ; fmul r1, r1, 0x43000000",
     "nop ; fmul r1, r1, 0x43000000",
@@ -12411,7 +12002,7 @@ static const char* g_lit_n_local_light_assembly[] = {
     "fadd r0, r0, r1 ; fmul r2, rf9, rf27",
     "fadd r0, r0, r2 ; nop",
     "fmax log, r0, 0x3b800000 ; nop", /* r4 <- log2(max(N.H, 2^-8)) */
-    "nop ; fmul r1, rf22, 0x43000000", /* specular gate (#35): NL x 2^7 */
+    "nop ; fmul r1, rf22, 0x43000000", /* specular gate: NL x 2^7 */
     "nop ; fmul r0, r4, rf28", /* shininess x log2(N.H) */
     "nop ; fmul r1, r1, 0x43000000",
     "nop ; fmul r1, r1, 0x43000000",
@@ -12725,11 +12316,10 @@ static int v3d_assemble_envadd_alphatest(struct v3d_device_info* devinfo, const 
     }
     if (a < 0 || b < 0 || b - a != 4 || nsrc - 5 + nc > (int)V3D_ARRAY_SIZE(buf))
     {
-        /* The source shader no longer has the shape this splice keys on (a
-         * later change to the alpha-test family). Its own code goes into the
-         * slot instead: the same uniform stream, so GL_ADD under the alpha
-         * test draws as GL_MODULATE, as it did before these shaders -- where
-         * failing here would fail every shader and drop every draw. */
+        /* The source shader lacks the shape this splice keys on. Its own
+         * code goes into the slot instead: the same uniform stream, so
+         * GL_ADD under the alpha test draws as GL_MODULATE -- where failing
+         * here would fail every shader and drop every draw. */
         E(("v3d_assemble_envadd_alphatest: %s: splice pattern not found, drawn as GL_MODULATE\n", name));
         return v3d_assemble_one_shader(devinfo, name, src, nsrc, out);
     }
@@ -13518,10 +13108,6 @@ static int v3d_assemble_all(V3DDevice* device)
                                   &v3d_shader_variants[V3D_SHADER_VARIANT_FRAGMENT_LIT_MULTITEXTURE]))
         return FALSE;
 
-    /* Software-blend fog, the remaining 12 variants. */
-
-    /* Register-constrained blend fog, 5 variants. */
-    /* Untextured flat blend fog, 3 variants. */
     if (!v3d_assemble_one_shader(&device->deviceInfo, "fragment_untextured_alphatest_never",
                                   g_fragment_shader_untextured_alphatest_never_assembly, V3D_ARRAY_SIZE(g_fragment_shader_untextured_alphatest_never_assembly),
                                   &v3d_shader_variants[V3D_SHADER_VARIANT_FRAGMENT_UNTEXTURED_ALPHATEST_NEVER]))
@@ -13726,7 +13312,7 @@ static int v3d_assemble_all(V3DDevice* device)
  *      shaders' two lookups are exactly one batch. A batch ends in a thread
  *      switch -- the doubled last-thrsw pair on the last batch, a single
  *      thrsw before -- and its results are read in issue order (ldtmu).
- *      A cube map's unit (stage C) reads three varyings, s,t,r, and writes
+ *      A cube map's unit reads three varyings, s,t,r, and writes
  *      TMUT, TMUR and then TMUSCM, the cube map's trigger, with s; its three
  *      writes count against the thread's four in the input FIFO, so a cube
  *      lookup is a batch of its own (MESA lets the input FIFO overflow and
@@ -13741,7 +13327,7 @@ static int v3d_assemble_all(V3DDevice* device)
  *      nothing in an accumulator crosses a thread switch, the last one being
  *      before any of this;
  *      then the colour sum with the secondary colour;
- *   4. GL_FOG: the textured fog shaders' block, its scratch moved to rf28-30;
+ *   4. GL_FOG: the textured fog shaders' block, its scratch on rf28-30;
  *      a smooth point's coverage, the disc shaders' block;
  *   5. the alpha test: the threshold, the compare and setmsf of the family's
  *      shaders, and the passthrough depth write (tlbu);
@@ -13882,7 +13468,7 @@ static int gen_nargs(int func)
 }
 
 /* A unit's coordinate varyings and vertex words: s,t for a 2D texture, s,t,r
- * for a cube map (stage C). Its lookup writes as many TMU registers. */
+ * for a cube map. Its lookup writes as many TMU registers. */
 static int gen_ncomp(const V3DGenUnit* U)
 {
     return (U->target != V3D_GEN_TARGET_2D) ? 3 : 2;   /* a cube map's or a 3D texture's r */

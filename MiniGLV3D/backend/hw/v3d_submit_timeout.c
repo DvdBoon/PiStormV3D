@@ -103,8 +103,8 @@ v3d_wait_result v3d_wait_binning_timeout(V3DDevice* device, V3DFrame* frame, v3d
             if (!spill)
             {
                 /* Refused (no memory, or the reserve reached). Returning
-                 * here left the binner waiting for memory for good: every
-                 * later job timed out until the Pi was power-cycled. Feed it
+                 * here would leave the binner waiting for memory for good:
+                 * every later job times out until a power cycle. Feed it
                  * the sacrificial block as often as it asks, so the job ends;
                  * its tile lists are garbage, so the frame is dropped (the
                  * error result below). Bounded: a job still asking after
@@ -113,7 +113,7 @@ v3d_wait_result v3d_wait_binning_timeout(V3DDevice* device, V3DFrame* frame, v3d
                     E_FEW(("v3d_wait_binning_timeout: spill refused -- finishing the job on the sacrificial block, the frame is dropped\n"));
                 refused = 1;
                 /* Giving up (and the no-block return below) leaves the binner
-                 * waiting for memory, as before this handling -- an accepted
+                 * waiting for memory -- an accepted
                  * limit: a job still asking after 256 MB of sacrificial
                  * tile lists, or no block at all. Its blocks stay on the
                  * retire list: the binner's chunks live in them. */

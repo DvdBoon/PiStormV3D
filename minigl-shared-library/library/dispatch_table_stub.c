@@ -169,7 +169,7 @@ static void Stub_GLPolygonOffset(GLcontext context, GLfloat factor, GLfloat unit
     (void)context; (void)factor; (void)units; stub_call("GLPolygonOffset");
 }
 
-/* Appended 2026-09-08, matching the four new table entries. */
+/* Matching the V23-order table entries. */
 static void Stub_GLClientActiveTextureARB(GLcontext context, GLenum unit) { (void)context; (void)unit; stub_call("GLClientActiveTextureARB"); }
 static void Stub_GLInterleavedArrays(GLcontext context, GLenum format, GLsizei stride, const GLvoid *pointer) { (void)context; (void)format; (void)stride; (void)pointer; stub_call("GLInterleavedArrays"); }
 static void Stub_GLMultiDrawArrays(GLcontext context, GLenum mode, const GLint *first, const GLsizei *count, GLsizei primcount) { (void)context; (void)mode; (void)first; (void)count; (void)primcount; stub_call("GLMultiDrawArrays"); }
@@ -178,7 +178,7 @@ static void Stub_mglChooseZBufferDepth(int bits) { (void)bits; stub_call("mglCho
 static void Stub_GLBlendEquation(GLcontext context, GLenum mode) { (void)context; (void)mode; stub_call("GLBlendEquation"); }
 static void Stub_GLBlendFuncSeparate(GLcontext context, GLenum srcRGB, GLenum dstRGB, GLenum srcAlpha, GLenum dstAlpha) { (void)context; (void)srcRGB; (void)dstRGB; (void)srcAlpha; (void)dstAlpha; stub_call("GLBlendFuncSeparate"); }
 
-/* Appended 2026-09-12 (audit item 10), matching table entries 141 to 151. */
+/* Matching table entries 141 to 151. */
 static GLboolean Stub_GLAreTexturesResident(GLcontext context, GLsizei n, const GLuint *textures, GLboolean *residences) { (void)context; (void)n; (void)textures; (void)residences; stub_call("GLAreTexturesResident"); return GL_TRUE; }
 static void Stub_GLEdgeFlag(GLcontext context, GLboolean flag) { (void)context; (void)flag; stub_call("GLEdgeFlag"); }
 static void Stub_GLEdgeFlagPointer(GLcontext context, GLsizei stride, const GLvoid *pointer) { (void)context; (void)stride; (void)pointer; stub_call("GLEdgeFlagPointer"); }
@@ -192,7 +192,7 @@ static void Stub_GLPrioritizeTextures(GLcontext context, GLsizei n, const GLuint
 static void Stub_GLReadBuffer(GLcontext context, GLenum mode) { (void)context; (void)mode; stub_call("GLReadBuffer"); }
 static void * Stub_MGLCreateContextFromWindow(struct Window *window) { (void)window; stub_call("MGLCreateContextFromWindow"); return NULL; }
 static void * Stub_MGLCreateContextFromBitMap(struct BitMap *bitmap) { (void)bitmap; stub_call("MGLCreateContextFromBitMap"); return NULL; }
-/* Stub bodies for the 47 entries appended for 28.0. Base MiniGL has no
+/* Stub bodies for the 47 entries of minigl.library 28.0. Base MiniGL has no
  * lighting, no display lists, no GLU quadrics and no GLUT at all. */
 static void Stub_GLLightf(GLcontext context, GLenum light, GLenum pname, GLfloat param) { (void)context; (void)light; (void)pname; (void)param; stub_call("GLLightf"); }
 static void Stub_GLLightfv(GLcontext context, GLenum light, GLenum pname, const GLfloat *params) { (void)context; (void)light; (void)pname; (void)params; stub_call("GLLightfv"); }
@@ -809,7 +809,7 @@ const MGLDispatchTable MiniGLDispatchTable = {
     Stub_mglProhibitMipMapping,
     Stub_mglProposeCloseDesktop,
     Stub_GLPolygonOffset,
-    /* --- Published V23 order (2026-09-11), same as the struct (positional init). --- */
+    /* --- Published V23 order, same as the struct (positional init). --- */
     Stub_GLClientActiveTextureARB,
     Stub_GLInterleavedArrays,
     Stub_GLMultiDrawArrays,
@@ -817,14 +817,14 @@ const MGLDispatchTable MiniGLDispatchTable = {
     Stub_GLBlendFuncSeparate,
     Stub_GLIsTexture,
     Stub_mglChooseZBufferDepth,
-    /* --- APPENDED 2026-09-12 (audit fix 4), matching the struct. --- */
+    /* --- 137, matching the struct. --- */
     Stub_GLLineWidth,
-    /* --- APPENDED 2026-09-12 (audit fix 7). --- */
+    /* --- 138. --- */
     Stub_GLTexGenfv,
-    /* --- APPENDED 2026-09-12 (audit fix 9), 139 and 140. --- */
+    /* --- 139 and 140. --- */
     Stub_GLCopyTexImage2D,
     Stub_GLCopyTexSubImage2D,
-    /* --- APPENDED 2026-09-12 (audit item 10), 141 to 151. --- */
+    /* --- 141 to 151. --- */
     Stub_GLAreTexturesResident,
     Stub_GLEdgeFlag,
     Stub_GLEdgeFlagPointer,

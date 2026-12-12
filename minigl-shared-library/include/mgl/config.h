@@ -1,10 +1,5 @@
 
 /*
- * $Id: config.h,v 1.1.1.1 2000/04/07 19:44:51 tfrieden Exp $
- *
- * $Date: 2000/04/07 19:44:51 $
- * $Revision: 1.1.1.1 $
- *
  * (C) 1999 by Hyperion
  * All rights reserved
  *
@@ -23,9 +18,9 @@
 
 #define CLAMP_COLORS 1
 
-/* NO USE_MGLAPI OR NO_MGLMACROS SWITCH HERE. In Hyperion's MiniGL they select
-** an inline alternative to gl.h's gl* macros; this tree carries no such header
-** and defines neither name as a configuration choice.
+/* NO USE_MGLAPI OR NO_MGLMACROS SWITCH HERE. This tree carries no inline
+** alternative to gl.h's gl* macros and defines neither name as a
+** configuration choice.
 **
 ** USE_MGLAPI itself is load-bearing, but only as a suppression: <libraries/
 ** minigl_dispatch.h> defines it around its own includes so gl.h's gl* macro

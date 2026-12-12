@@ -12,36 +12,26 @@
  * MiniGLV3D -- persistent per-context GPU memory pools + binner
  * out-of-memory (OOM) spill handling.
  *
- * Sizing formulas for zbuffer/tile_state/tile_alloc match the
- * CL_Draw_Triangle of the author's earlier rpiv3d.library, with two
- * deliberate changes: the zbuffer's bytes-per-pixel factor follows
- * zbuffer_bits (rpiv3d.library fixes it at 2; see
- * v3d_frame_compute_pool_sizes), and tile_alloc's size drops
- * rpiv3d.library's extra "+= 1024*1024" margin, matching MESA's own
- * production alloc_tile_state(), which uses exactly tilesX*tilesY*64,
- * align(4096), +8192, +512*1024, with no further margin; MESA's comments
- * explain each term (8192 = the PTB's first two automatic chunk allocations,
- * so OOM isn't hit immediately even with zero real geometry; 512*1024 = perf
- * margin, not correctness). Real robustness beyond that initial size comes
- * from the OOM-interrupt spill mechanism below, not from over-provisioning
- * upfront -- so rpiv3d.library's extra 1MB isn't needed once spill handling
- * exists.
+ * Pool sizes: the zbuffer's bytes-per-pixel factor follows zbuffer_bits
+ * (see v3d_frame_compute_pool_sizes), and tile_alloc is exactly
+ * tilesX*tilesY*64, align(4096), +8192, +512*1024 (8192 = the PTB's first
+ * two automatic chunk allocations, so OOM isn't hit immediately even with
+ * zero real geometry; 512*1024 = perf margin, not correctness). Robustness
+ * beyond that initial size comes from the OOM-interrupt spill mechanism
+ * below, not from over-provisioning upfront.
  *
- * OOM handling: V3D_CTL_INT_STS bit V3D_INT_OUTOMEM (v3d_regs.h, cross-
- * referenced against the Linux kernel v3d register header)
- * signals the binner ran out of tile allocation memory mid-frame. Response
- * (confirmed against MESA's own ISR, src/broadcom/simulator/v3dx_simulator.c
- * v3d_isr_core): allocate a new block, write its address/size to
- * V3D_BPOA/V3D_BPOS, and the binner resumes automatically -- this can chain
- * (if the spill itself overflows, the same interrupt fires again). MESA's
- * ISR also calls a GMP (GPU Memory Protection -- a V3D-hardware-internal
- * feature, unrelated to AmigaOS's own lack of memory protection) reload
- * step here; that's not replicated since GMP_CFG's PROT_ENABLE bit is never
- * set anywhere in v3d_init/power_on_V3D, so GMP filtering should be at its
- * power-on-disabled default -- a documented assumption, not a certainty.
+ * OOM handling: V3D_CTL_INT_STS bit V3D_INT_OUTOMEM (v3d_regs.h) signals
+ * the binner ran out of tile allocation memory mid-frame. Response:
+ * allocate a new block, write its address/size to V3D_BPOA/V3D_BPOS, and
+ * the binner resumes automatically -- this can chain (if the spill itself
+ * overflows, the same interrupt fires again). There is no GMP (GPU Memory
+ * Protection, a V3D-internal feature) reload step: GMP_CFG's PROT_ENABLE
+ * bit is never set anywhere in v3d_init/power_on_V3D, so GMP filtering
+ * should be at its power-on-disabled default -- a documented assumption,
+ * not a certainty.
  */
 
-#define V3D_SPILL_BLOCK_SIZE (256 * 1024)  /* matches MESA's own chosen chunk size */
+#define V3D_SPILL_BLOCK_SIZE (256 * 1024)  /* bytes per spill block */
 #define V3D_MAX_SPILL_BLOCKS 8               /* the size of V3DFrame's free-block pool; a binning job takes as many spill blocks as it asks for */
 
 /* spill_blocks/spill_count hold the POOL of FREE spill blocks kept for reuse.
@@ -86,9 +76,8 @@ extern v3d_u32 g_mglv3d_retire_leaks;    /* blocks not tracked because the retir
  * the format must be known before a context exists -- the same reason GLUT's
  * glutInitDisplayMode/glutInitDisplayString must precede glutCreateWindow.
  *
- * D16 is offered because callers may want the memory, but it is a downgrade,
- * BELOW the Warp3D baseline this driver replaces (see
- * v3d_frame_compute_pool_sizes). D32F is the default. */
+ * D16 is offered because callers may want the memory, but it is a precision
+ * downgrade (see v3d_frame_compute_pool_sizes). D32F is the default. */
 extern int g_v3d_requested_zbuffer_bits;
 
 /* Computes zbuffer/tile_state/tile_alloc sizes and tile counts for a width x

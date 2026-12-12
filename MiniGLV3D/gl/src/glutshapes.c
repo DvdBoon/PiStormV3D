@@ -3,10 +3,8 @@
  *
  * The glutSolid* shapes for MiniGLV3D.
  *
- * Every shape emits a per-vertex normal. Nothing consumes normals on the GPU
- * yet, but GL_SPHERE_MAP texgen consumes them on the CPU today and fixed-
- * function lighting will consume them later, so generating them now costs
- * nothing and means the shapes do not have to be revisited.
+ * Every shape emits a per-vertex normal, which lighting and GL_SPHERE_MAP
+ * texgen consume.
  *
  * ONE GLBEGIN BLOCK PER STACK OR RING, never one block for a whole shape. Two
  * reasons: the vertex buffer defaults to 256 entries, and a stack of a

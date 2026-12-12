@@ -10,8 +10,8 @@
  * IT IS SET. With a GL_ARRAY_BUFFER bound, gl*Pointer's "pointer" is an
  * offset; GLVertexPointer and the others turn it into base + offset before
  * storing it (vbo_ResolveArray), so every reader of ArrayPointer -- the
- * gathers, the locked-array path, GLArrayElement's snapshots -- works as it
- * did, on what is to it an ordinary client array. Each array slot also
+ * gathers, the locked-array path, GLArrayElement's snapshots -- works on
+ * what is to it an ordinary client array. Each array slot also
  * remembers which buffer and offset it came from (the *ArrayBuffer and
  * *ArrayOffset fields at the end of GLcontext), so a glBufferData that moves
  * the data re-points every slot that reads it (vbo_Rebase), and

@@ -1,9 +1,4 @@
 /*
- * $Id: gl.h,v 1.10 2000/03/15 17:58:19 hfrieden Exp $
- *
- * $Date: 2000/03/15 17:58:19 $
- * $Revision: 1.10 $
- *
  * (C) 1999 by Hyperion
  * All rights reserved
  *
@@ -329,7 +324,7 @@ typedef struct MGLColor_t
 	GLfloat r,g,b,a;
 } MGLColor;
 
-//Surgeon: w-coord added (currently used for padding)
+//Surgeon: w-coord (currently used for padding)
 typedef struct MGLNormal_t
 {
 	GLfloat x,y,z,w;

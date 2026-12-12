@@ -1,9 +1,4 @@
 /*
- * $Id: matrix.h,v 1.1.1.1 2000/04/07 19:44:51 tfrieden Exp $
- *
- * $Date: 2000/04/07 19:44:51 $
- * $Revision: 1.1.1.1 $
- *
  * (C) 1999 by Hyperion
  * All rights reserved
  *
@@ -63,7 +58,7 @@ typedef struct Matrix_t
 #define  MGLMAT_UNKNOWN		0x4000
 
 #define MGLMASK_0001 (MGLMAT_IDENTITY|MGLMAT_ROTATION|MGLMAT_TRANSLATION|MGLMAT_UNIFORM_SCALE|MGLMAT_GENERAL_SCALE|MGLMAT_ORTHO|MGLMAT_0001|MGLMAT_ROT001|MGLMAT_ROT010|MGLMAT_ROT100)
-//ortho and special case rotations added by surgeon
+//includes ortho and the special case rotations
 
 /* Full 4x4 inverse, column-major in and out; GL_FALSE for a singular
  * matrix (gl/src/matrix.c). GL_EYE_LINEAR texgen needs it -- m_DoInvert

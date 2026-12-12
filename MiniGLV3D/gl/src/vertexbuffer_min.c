@@ -1,9 +1,4 @@
 /*
- * $Id: vertexbuffer.c,v 1.1.1.1 2000/04/07 19:44:51 hfrieden Exp $
- *
- * $Date: 2000/04/07 19:44:51 $
- * $Revision: 1.1.1.1 $
- *
  * (C) 1999 by Hyperion
  * All rights reserved
  *
@@ -210,8 +205,8 @@ void GLArrayElement(GLcontext context, GLint i)
 {
 	/* Same bound check as GLVertex4f, for the same reason: this is the other
 	 * function that advances VertexBufferPointer, and ElementIndex/ElementTexS/
-	 * ElementTexT are all sized to VertexBufferSize. Unguarded it overran three
-	 * allocations at once. */
+	 * ElementTexT are all sized to VertexBufferSize. Unguarded, it would overrun
+	 * three allocations. */
 	if (context->VertexBufferPointer >= context->VertexBufferSize
 	    && !mgl_GrowVertexBuffer(context))
 	{
@@ -322,12 +317,9 @@ void GLEnd(GLcontext context)
 }
 
 /*
- * glPointSize. Surgeon's (marked "surgeon:" in the MiniGL source), and it
- * stored whatever it was handed: GL 1.1 4.1 makes a size of zero or less
- * GL_INVALID_VALUE, and this accepted both. glLineWidth below has always had
- * the test; its sibling never did, and nothing noticed because no game sets a
- * point size at all. milestone_l56_width_perdraw's checks 4 and 5 are what
- * caught it.
+ * glPointSize. Surgeon's (marked "surgeon:" in the MiniGL source). GL 1.1 4.1
+ * makes a size of zero or less GL_INVALID_VALUE; milestone_l56_width_perdraw's
+ * checks 4 and 5 test it.
  *
  * The test has to return explicitly. GLFlagError only RECORDS the error (gl.h),
  * so a bare flag would fall through and store the rejected value anyway.
@@ -387,7 +379,7 @@ void GLLineWidth(GLcontext context, GLfloat width)
  *
  * The MGLFlushPendingRender call stays unconditional: gl_FrameBegin's
  * scratch-allocation failure path returns BEFORE its own flush (the pass
- * then stays unrendered, as before), and an application can depend on
+ * then stays unrendered), and an application can depend on
  * glFinish releasing the between-frames bitmap lock (one that hands its
  * fullscreen display to another program hangs without it). */
 void GLFinish(GLcontext context)
@@ -425,7 +417,7 @@ void GLFlush(GLcontext context)
  * float entry points clamp (below), the ubyte ones are in range by
  * construction. */
 /*
- * Colour components clamped to [0,1], which GL specifies and this did not do.
+ * Colour components clamped to [0,1], as GL specifies.
  *
  * It is not cosmetic. The packed value below ORs four shifted casts together
  * WITHOUT masking any of them, so a component outside [0,1] does not merely
@@ -469,8 +461,8 @@ static inline void SetCurrentColorBody(GLcontext context, GLfloat red, GLfloat g
  * under GL_COMPILE not run); inside one the first glColor marks where the
  * block's own colours begin (dl_CaptureBatch's first_own). Out of line and
  * doing the whole call, so SetCurrentColor returns straight after it: no
- * value has to live across a call there, and every other glColor keeps the
- * registers it had before lists recorded anything (GLBench state.color). */
+ * value has to live across a call there, and every other glColor saves no
+ * registers for lists (GLBench state.color). */
 static __attribute__((noinline)) void SetCurrentColorListed(GLcontext context, GLfloat red, GLfloat green,
                                                             GLfloat blue, GLfloat alpha)
 {
@@ -497,7 +489,7 @@ static inline void SetCurrentColor(GLcontext context, GLfloat red, GLfloat green
 void GLColor4f(GLcontext context, GLfloat red, GLfloat green, GLfloat blue, GLfloat alpha)
 {
 #ifdef CLAMP_COLORS
-	/* Clamp to [0,1] like the original, where Surgeon moved the clamp into
+	/* Clamp to [0,1] like the original, where Surgeon's clamp is in
 	 * the glColor functions (see this file's header comment for the spill
 	 * an unclamped component causes). */
 	if (red   < 0.0f) red   = 0.0f; else if (red   > 1.0f) red   = 1.0f;
@@ -573,10 +565,10 @@ void GLColor3ubv(GLcontext context, GLubyte *v)
  *
  * OUTSIDE A BLOCK only the current normal matters -- GLBegin copies
  * NormalBuffer[NormalBufferPointer] to slot 0 and rewinds, and glGet reads the
- * same slot -- so the normal goes to slot 1 and the pointer stays there. It
- * used to advance on every call too, so a program that sets normals between
- * array draws and never calls glBegin got GL_OUT_OF_MEMORY after 1023 calls
- * (and, with the buffers growing, would grow them for nothing).
+ * same slot -- so the normal goes to slot 1 and the pointer stays there.
+ * Advancing it on every call would give a program that sets normals between
+ * array draws and never calls glBegin GL_OUT_OF_MEMORY, or grow the buffers
+ * for nothing.
  *
  * Inside a block the bound check is the same one GLVertex4f carries: the
  * buffers grow (mgl_GrowVertexBuffer), and only when that fails is the normal
@@ -612,12 +604,10 @@ void GLNormal3f(GLcontext context, GLfloat x, GLfloat y, GLfloat z)
 }
 
 /*
- * The original leaves this body EMPTY, so a normal passed as a vector was
- * silently discarded while the same normal passed as three floats was kept.
- * Nothing in the games reaches it -- no game calls glNormal3fv at all -- but
- * any application that does would have had its texgen fed a stale normal with
- * no indication why, so it forwards rather than staying a mirror of the
- * original's omission.
+ * The original leaves this body EMPTY, which discards a normal passed as a
+ * vector while keeping the same normal passed as three floats, and feeds
+ * texgen a stale one. No game calls glNormal3fv; it forwards for any
+ * application that does.
  */
 void GLNormal3fv(GLcontext context, GLfloat *n)
 {
@@ -651,12 +641,12 @@ void GLIndexiv(GLcontext context, const GLint *c)
 /*
  * glEdgeFlag / glEdgeFlagv. GL uses the edge flag for one thing: marking
  * which polygon edges are boundary edges when glPolygonMode is GL_LINE or
- * GL_POINT. Those modes now reach the rasterizer's own fill bits (CFG_BITS,
+ * GL_POINT. Those modes reach the rasterizer's own fill bits (CFG_BITS,
  * set in draw.c), so the outline is drawn by the hardware from the triangles
  * it is given -- there is no CPU edge list for a flag to filter, and nothing
  * here can suppress an individual edge.
  *
- * Storing the flag and answering GL_EDGE_FLAG is therefore still everything
+ * Storing the flag and answering GL_EDGE_FLAG is therefore everything
  * this driver can do. GL's default is GL_TRUE, every edge a boundary, so an
  * application that never calls this is unaffected; one that does gets edges it
  * asked to suppress.
@@ -738,9 +728,9 @@ void GLTexCoord4f(GLcontext context, GLfloat s, GLfloat t, GLfloat r, GLfloat q)
 	 * single-texture draws (draw.c's `combined`, and smooth_alphatest); every
 	 * other variant uses w = 1.0, so q has no effect there. */
 	/* A q AT OR NEAR ZERO CARRIES NO PERSPECTIVE INFORMATION, and dividing by
-	 * it produced an infinity that did not stay in the texture coordinate:
+	 * it produces an infinity that does not stay in the texture coordinate:
 	 * draw.c reconstructs the vertex w as 1/q and multiplies x,y,z by it, so a
-	 * zero q sent a NaN position to the GPU. Treated as "no q" instead -- s,t
+	 * zero q sends a NaN position to the GPU. Treated as "no q" -- s,t
 	 * stored as given and q forced to 1.0, which is the value glBegin resets it
 	 * to, so the draw simply takes the ordinary w = 1 path. GL leaves q = 0
 	 * undefined, so any finite answer conforms; this one cannot hang the GPU.
@@ -963,7 +953,7 @@ void GLMultiTexCoord2fvARB(GLcontext context, GLenum unit, GLfloat *v)
 }
 
 /*
- * s, t, r, q for any unit (stage C: the r a cube map reads). Unit 0 is
+ * s, t, r, q for any unit (the r a cube map reads). Unit 0 is
  * glTexCoord4f, per-pixel q and all. Units 1-3 have no per-pixel q: s, t and
  * r are divided by q here (exact while q is the same over the primitive; GL
  * ignores q for a cube map), a q at or near 0 taken as 1 as glTexCoord4f
@@ -997,16 +987,15 @@ void GLMultiTexCoord4fARB(GLcontext context, GLenum unit, GLfloat s, GLfloat t, 
 void GLVertex4f(GLcontext context, GLfloat x, GLfloat y, GLfloat z, GLfloat w)
 {
 	/*
-	 * BOUND CHECK, and it is worth the one compare per vertex. Without it this
-	 * function wrote MGLVertex[VertexBufferPointer] and incremented
-	 * unconditionally, so a glBegin/glEnd block longer than the buffer walked
+	 * BOUND CHECK, and it is worth the one compare per vertex. Without it a
+	 * glBegin/glEnd block longer than the buffer would walk
 	 * straight off the end of a malloc'd allocation: at the 256-entry default
 	 * that is 23,552 bytes, and a 64x64 quad mesh is 15,876 vertices x 92 =
 	 * 1,460,592 bytes, a 1.44 MB overrun with no diagnostic.
 	 *
 	 * The cost is one compare against a context field and a not-taken branch,
 	 * against the thirteen float stores this function already performs per
-	 * vertex. An application whose block is too large now loses the vertices
+	 * vertex. An application whose block is too large loses the vertices
 	 * past the limit and gets an error it can read, instead of destroying the
 	 * heap. The fix for such an application is mglChooseVertexBufferSize.
 	 *

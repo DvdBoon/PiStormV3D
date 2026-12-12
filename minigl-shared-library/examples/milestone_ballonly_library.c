@@ -1,26 +1,13 @@
 /*
- * Third isolation test for the milestone_bounce.c "missing chunks" bug --
+ * Isolation test for the milestone_bounce.c "missing chunks" bug --
  * the ball's real drawBall() geometry (6 GL_QUAD_STRIP latitude bands,
  * copied verbatim from milestone_bounce.c/drawBall()), continuously
  * rotating, GL_CULL_FACE enabled -- but NO cage, NO bounce physics, NO
  * GL_DEPTH_TEST toggling, NO translate (rotation only, around the
  * origin).
  *
- * Results so far:
- *  - milestone_cube.c (6 separate single-quad GL_QUADS calls/frame,
- *    same rotation+culling setup): all 6 faces render correctly, no
- *    glitches -- rules out "rotation+culling+multiple draw calls per
- *    frame" in general.
- *  - milestone_ring.c (ONE GL_QUAD_STRIP/frame, 12 quads, red/white
- *    alternating -- the exact multi-color-batch mechanism, same vertex
- *    count as one of the ball's own strips): confirmed "smooth and
- *    normal" by the project owner -- rules out d_DrawQuadStrip's
- *    per-quad multi-color batching mechanism itself.
- *  - milestone_bounce.c (the real thing): confirmed "genuinely glitchy,
- *    unlike the ring. Whole sections disappear sometimes."
- *
- * This demo isolates the one remaining untested variable both prior
- * demos deliberately avoided: SIX quad-strips (a real sphere, not a
+ * This demo isolates one variable that milestone_cube.c and
+ * milestone_ring.c avoid: SIX quad-strips (a real sphere, not a
  * single ring) submitted together in ONE frame, sharing one rotating
  * transform. If this glitches the same way bounce.c does: the bug is in
  * having multiple quad-strips per frame (or the sphere's own geometry,
@@ -135,7 +122,7 @@ static void drawBall(void)
 
 static void draw(void)
 {
-	/* Only pacing mechanism now -- paces the START of each frame to
+	/* Only pacing mechanism -- paces the START of each frame to
 	 * right after vertical blank. Only the -DDEBUG build calls this
 	 * (see the render loop below); the nodebug performance build runs
 	 * flat-out, uncapped.

@@ -4,7 +4,7 @@
 #include <mgl/gl.h>
 
 /*
- * minigl.library deliberately uses MiniGL's historic single current-context
+ * minigl.library deliberately uses MiniGL's single current-context
  * model. Real backend archives own this symbol; the backend-free stub provides
  * its own definition in context_state_stub.c.
  *

@@ -259,11 +259,10 @@ void ClipperXYScaling(V3DContext* context, UWORD width, UWORD height, BOOL y_dow
                                v3d_clipper_xy_scaling, clipperXYScaling);
 
     /* Halve in FLOAT, not integer. width/height arrive as the viewport extent
-     * doubled and truncated (d_ClipRectCompute, draw.c), so an ODD extent made
-     * (2N+1)/2 == N here while the vertex shader kept scaling X by the exact
-     * scale_p uniform -- clipper and rasterizer then half a pixel apart at the
-     * viewport edge. Even extents are unaffected, which is why no game has
-     * shown it. */
+     * doubled and truncated (d_ClipRectCompute, draw.c), so for an ODD extent
+     * integer halving gives (2N+1)/2 == N while the vertex shader scales X by
+     * the exact scale_p uniform -- clipper and rasterizer then half a pixel
+     * apart at the viewport edge. Even extents are unaffected. */
     swap_float32_into(&clipperXYScaling->viewport_half_width_in_1_256th_of_pixel, (width * 0.5f) * 256.f);
     swap_float32_into(&clipperXYScaling->viewport_half_height_in_1_256th_of_pixel,
                       (height * 0.5f) * (y_down ? -256.f : 256.f));
@@ -819,7 +818,7 @@ void TileRenderingModeCFGClearColorsPart1(V3DContext* context, UBYTE target, ULO
      * clear_color_next_16_bits and clear_color_last_8_bits carry the part of
      * V3D's wider-than-32-bit internal clear color above the low 32 bits; the
      * struct has them as two separate PLAIN (non-bitfield) fields because one
-     * combined 24-bit bitfield did not work. Both are zeroed explicitly (LE16
+     * combined 24-bit bitfield does not work. Both are zeroed explicitly (LE16
      * on the 16-bit field per this file's convention for multi-byte fields;
      * the 8-bit field needs no byte-order swap).
      */

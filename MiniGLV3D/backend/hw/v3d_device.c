@@ -345,7 +345,7 @@ int v3d_mem_alloc(V3DDevice* device, v3d_mem* m, unsigned size)
 #endif /* V3D_MEM_USE_MAILBOX */
 
 /* SEVERAL CONTEXTS: every context runs v3d_init on its own V3DDevice, but
- * there is one V3D. Switching the QPUs off at a context's v3d_free stopped
+ * there is one V3D. Switching the QPUs off at a context's v3d_free stops
  * every other context's rendering, so only the last user does it. */
 static int s_v3d_users = 0;
 
