@@ -22,7 +22,7 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
-	1.29 (20261212) - 4 AREAS, one revision for the day.
+	1.29 (20261212) - 6 AREAS, one revision for the day.
 	
 	                  GPU BLOCKS THAT ARE OVERWRITTEN WHOLE ARE ALLOCATED UNCLEARED: a texture
 	                  rename's new block and the GPU copies of buffer objects and display lists come
@@ -37,6 +37,13 @@ mgl.lib/--changelog--
 	
 	                  GL_MIRRORED_REPEAT AND A PER-UNIT LOD BIAS (GL_ARB_texture_mirrored_repeat,
 	                  GL_EXT_texture_lod_bias), on the sampler's own fields. glTexEnvf keeps its float.
+	
+	                  TEXTURE UNIT 1 ENABLED WITHOUT UNIT 0 IS TEXTURED: it draws as an extended draw
+	                  with its own environment, coordinates and LOD bias.
+	
+	                  EACH TEXTURE UNIT HAS ITS OWN TEXTURE MATRIX AND STACK, addressed by the
+	                  GL_TEXTURE calls through glActiveTextureARB and applied to that unit's
+	                  coordinates; GL_TEXTURE_MATRIX and GL_TEXTURE_STACK_DEPTH answer the active unit's.
 
 	1.28 (20261210) - 5 AREAS, one revision for the day.
 	

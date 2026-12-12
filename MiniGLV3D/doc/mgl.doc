@@ -4246,6 +4246,13 @@ mgl.lib/glMatrixMode
 		All three GL 1.1 modes have real storage, including GL_TEXTURE.
 		GL_COLOR, from the imaging subset, is not implemented.
 
+		GL_TEXTURE IS PER UNIT. Each of the four texture units has its own
+		texture matrix and stack: the GL_TEXTURE calls, GL_TEXTURE_MATRIX and
+		GL_TEXTURE_STACK_DEPTH address the active unit's (glActiveTextureARB),
+		and each unit's matrix transforms that unit's coordinates. A unit
+		above 0 whose matrix is not the identity draws as an extended draw
+		(see glTexEnvi).
+
 		A mode other than these is REJECTED with GL_INVALID_ENUM and
 		the current mode is left alone. Storing it would send every later
 		matrix call to whichever stack the selector happened to fall through
@@ -4663,8 +4670,9 @@ mgl.lib/glPushMatrix
 
 		NOTES
 		Fully implemented. Stack depths: modelview 40, projection 5, texture
-		10. GL's minimums are 32, 2 and 2, so a program that nests modelview
-		pushes more than 40 deep -- legal in a full GL -- overflows here.
+		10 for each unit. GL's minimums are 32, 2 and 2, so a program that
+		nests modelview pushes more than 40 deep -- legal in a full GL --
+		overflows here.
 
 		AN OVERFLOW IS SAFE. All three arms bound-check and record
 		GL_STACK_OVERFLOW; an overflowing program renders with a stale matrix.
@@ -5248,7 +5256,9 @@ mgl.lib/glTexEnvi
 		two; GL_RGB_SCALE and GL_ALPHA_SCALE take 1, 2 or 4. They are kept per
 		unit whatever its mode and read when the mode is GL_COMBINE.
 
-		THE EXTENDED DRAW. A draw with texture unit 2 or 3 enabled, GL_COMBINE
+		THE EXTENDED DRAW. A draw with texture unit 2 or 3 enabled, unit 1
+		enabled without unit 0, a texture matrix other than the identity on an
+		enabled unit 1, 2 or 3 (see glMatrixMode), GL_COMBINE
 		on an enabled unit, a cube map (see glBindTexture), GL_REFLECTION_MAP
 		or GL_NORMAL_MAP texgen, texgen on an enabled unit 1, 2 or 3 (see
 		glTexGeni), a user clip plane enabled (see glClipPlane),
@@ -5257,8 +5267,8 @@ mgl.lib/glTexEnvi
 		generated for its texture state and assembled at the first draw that
 		needs them, every unit's mode taken as GL 1.3's combiner for it. Such
 		a draw takes units 2 and 3's coordinates from glMultiTexCoord2fARB in
-		immediate mode and their current coordinate in an array draw, and only
-		unit 0's texture matrix applies. Lit, it takes the shaders glLightfv
+		immediate mode and their current coordinate in an array draw, and each
+		unit's own texture matrix applies. Lit, it takes the shaders glLightfv
 		describes, GL_COLOR_MATERIAL and a real w included; a smooth point and
 		the separate specular colour are drawn as glEnable and glLightModelf
 		describe. A buffer-object draw that is an extended one is gathered
@@ -8242,9 +8252,8 @@ mgl.lib/glActiveTextureARB
 		
 		FUNCTION
 		Selects the server-side active texture unit: the unit glBindTexture,
-		glEnable(GL_TEXTURE_2D, GL_TEXTURE_CUBE_MAP or GL_TEXTURE_3D), glTexEnv
-		and glTexGen
-		address.
+		glEnable(GL_TEXTURE_2D, GL_TEXTURE_CUBE_MAP or GL_TEXTURE_3D), glTexEnv,
+		glTexGen and the GL_TEXTURE matrix calls (see glMatrixMode) address.
 		
 		INPUTS
 		unit - GL_TEXTURE0_ARB to GL_TEXTURE3_ARB
@@ -8253,7 +8262,8 @@ mgl.lib/glActiveTextureARB
 		FOUR UNITS. GL_MAX_TEXTURE_UNITS_ARB answers 4. A unit past
 		GL_TEXTURE3_ARB is refused with GL_INVALID_ENUM and the selection is
 		left alone; the bound is exclusive on purpose. Units 2 and 3 draw as an
-		extended draw (see glTexEnvi), units 0 and 1 as before them.
+		extended draw (see glTexEnvi), and so does unit 1 enabled without unit
+		0; units 0 and 1 together draw on the ordinary path.
 		
 		This is server state, separate from the client active unit
 		glClientActiveTextureARB sets, as GL requires.
@@ -10443,7 +10453,7 @@ mgl.lib/glTexImage3D
 
 		A unit with GL_TEXTURE_3D enabled, and no cube map enabled, samples
 		the texture at s, t and r through the extended draw (see glTexEnvi), r
-		from glTexCoord3f or glTexCoord4f and through unit 0's texture matrix
+		from glTexCoord3f or glTexCoord4f and through the unit's texture matrix
 		as a cube map's; GL_TEXTURE_WRAP_R applies (glTexParameteri).
 
 		Level 0 defines the texture at its size; a level above 0 must have
