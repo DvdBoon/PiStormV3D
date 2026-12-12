@@ -764,12 +764,22 @@ static v3d_u32 v3d_texture_tiling_h(const V3DTexture* tex, v3d_u8 level, v3d_u32
  * (v3d_texture_tiling_h): the box is the data, the height is where it goes.
  */
 static void v3d_texture_upload_at(V3DDevice* device, V3DTexture* tex, v3d_u8 face, v3d_u8 level,
-                                  const void* src, v3d_u32 srcStride);
+                                  const void* src, v3d_u32 srcStride, const v3d_u32* lut);
 
 void v3d_texture_upload_rgba8_level(V3DDevice* device, V3DTexture* tex, v3d_u8 level,
                                      const void* src, v3d_u32 srcStride)
 {
-    v3d_texture_upload_at(device, tex, 0, level, src, srcStride);
+    v3d_texture_upload_at(device, tex, 0, level, src, srcStride, NULL);
+}
+
+/* One index byte per texel, stored as lut[index]: a 2D level expanded through
+ * a palette straight into its tiled layout. */
+void v3d_texture_upload_lut8_level(V3DDevice* device, V3DTexture* tex, v3d_u8 level,
+                                   const v3d_u8* src, v3d_u32 srcStride, const v3d_u32* lut)
+{
+    if (tex->cube)
+        return;
+    v3d_texture_upload_at(device, tex, 0, level, src, srcStride, lut);
 }
 
 /* A cube map's face only: nothing is written into a texture that is not one
@@ -779,20 +789,19 @@ void v3d_texture_upload_rgba8_face(V3DDevice* device, V3DTexture* tex, v3d_u8 fa
 {
     if (!tex->cube || face >= 6)
         return;
-    v3d_texture_upload_at(device, tex, face, level, src, srcStride);
+    v3d_texture_upload_at(device, tex, face, level, src, srcStride, NULL);
 }
 
 /* The one upload implementation: a 2D texture is face 0. A cube map's face f
- * is a whole mip tree at f * cube_stride (V3DTexture.cube). */
+ * is a whole mip tree at f * cube_stride (V3DTexture.cube). With a lut, `src`
+ * holds one index byte per texel and the texel stored is lut[index]. */
 static void v3d_texture_upload_at(V3DDevice* device, V3DTexture* tex, v3d_u8 face, v3d_u8 level,
-                                  const void* src, v3d_u32 srcStride)
+                                  const void* src, v3d_u32 srcStride, const v3d_u32* lut)
 {
-    struct ExecBase* const SysBase = device->sysbase;
     char* tiledData;
     v3d_u32 level_w, level_h, dstStride;
     v3d_texture_box box;
     enum v3d_memory_format format;
-    ULONG len;
 
     if (level >= tex->num_levels) return;
 
@@ -818,15 +827,16 @@ static void v3d_texture_upload_at(V3DDevice* device, V3DTexture* tex, v3d_u8 fac
     /* No source (glTexImage2D with NULL pixels): the level is defined and its
      * texels left as allocated. The flush below still runs, so no dirty line
      * of the allocation is evicted over what a framebuffer job renders. */
-    if (src)
+    if (src && lut)
+        v3d_store_tiled_image_lut8(tiledData, (const v3d_u8*)src, srcStride, lut, format,
+                                   v3d_texture_tiling_h(tex, level, level_h), &box);
+    else if (src)
         v3d_store_tiled_image(tiledData, dstStride, (void*)src, srcStride, format, 4,
                               (int)v3d_texture_tiling_h(tex, level, level_h), &box);
 
-    /* One flush per upload -- AllocVec is v3d_mem_alloc's default backend
-     * (v3d_device.c's V3D_MEM_USE_MAILBOX comment); harmless no-op on
-     * the mailbox path. */
-    len = (ULONG)tex->texture_mem.size;
-    CachePreDMA(tex->texture_mem.hostptr, &len, 0);
+    /* No cache call: the GPU reads texels only in a submitted job, and the
+     * whole-data-cache clean before every submit (v3d_context_flush_for_dma)
+     * covers them. */
 
     if (level > tex->max_level_uploaded)
         tex->max_level_uploaded = level;
@@ -866,12 +876,10 @@ static void v3d_texture_upload_box_at(V3DDevice* device, V3DTexture* tex, v3d_u8
                                       const void* src, v3d_u32 srcStride,
                                       int xoffset, int yoffset, int width, int height)
 {
-    struct ExecBase* const SysBase = device->sysbase;
     char* tiledData;
     v3d_u32 level_w, level_h, dstStride;
     v3d_texture_box box;
     enum v3d_memory_format format;
-    ULONG len;
 
     if (level >= tex->num_levels) return;
 
@@ -898,14 +906,6 @@ static void v3d_texture_upload_box_at(V3DDevice* device, V3DTexture* tex, v3d_u8
 
     v3d_store_tiled_image(tiledData, dstStride, (void*)src, srcStride, format, 4,
                           (int)v3d_texture_tiling_h(tex, level, level_h), &box);
-
-    /* Flush the whole texture_mem region, not just the sub-box -- matches
-     * v3d_texture_upload_rgba8's own one-shot flush; the sub-box write
-     * doesn't touch contiguous memory (tiled, not linear), so a precise
-     * partial flush isn't straightforward and the whole-buffer flush is
-     * cheap enough not to bother. */
-    len = (ULONG)tex->texture_mem.size;
-    CachePreDMA(tex->texture_mem.hostptr, &len, 0);
 }
 
 /* Compressed and 3D textures (V3DTexture.block_bytes, depth): one box of one
@@ -915,13 +915,11 @@ void v3d_texture_upload_box(V3DDevice* device, V3DTexture* tex, v3d_u8 level, v3
                             const void* src, v3d_u32 srcStride,
                             int x, int y, int width, int height, int defines)
 {
-    struct ExecBase* const SysBase = device->sysbase;
     v3d_u32 cpp = tex->block_bytes ? tex->block_bytes : 4;
     v3d_u32 bw = tex->block_bytes ? 4 : 1;
     v3d_u32 level_w, level_h;
     char* tiledData;
     v3d_texture_box box;
-    ULONG len;
 
     if (level >= tex->num_levels || z >= v3d_texture_level_depth(tex, level)) return;
 
@@ -936,9 +934,6 @@ void v3d_texture_upload_box(V3DDevice* device, V3DTexture* tex, v3d_u8 level, v3
         v3d_store_tiled_image(tiledData, level_w * cpp, (void*)src, srcStride,
                               (enum v3d_memory_format)tex->levels[level].tiling_format, (int)cpp,
                               (int)v3d_texture_tiling_h(tex, level, level_h), &box);
-
-    len = (ULONG)tex->texture_mem.size;
-    CachePreDMA(tex->texture_mem.hostptr, &len, 0);
 
     if (defines)
     {

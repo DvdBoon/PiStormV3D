@@ -2426,7 +2426,7 @@ static void *tex_ConvertToRGBA8(GLcontext context, const GLubyte *pixels, int wi
  * deliberately re-enters the public GLTexImage2D/GLTexSubImage2D, so they
  * inherit this.
  */
-static void tex_SyncBeforeModify(GLcontext context, V3DTexture *tex)
+static void tex_SyncRename(GLcontext context, V3DTexture *tex, int copy_old)
 {
 	V3DContext *backend = &context->backend;
 	extern void gl_FrameBegin(GLcontext context);              /* context.c */
@@ -2456,14 +2456,11 @@ static void tex_SyncBeforeModify(GLcontext context, V3DTexture *tex)
 	 * stays valid because nothing frees it until the GPU has finished with
 	 * that command list.
 	 *
-	 * copy_old is UNCONDITIONALLY 1 here, although a write that covers the
-	 * whole allocation could skip it. The skip is only sound once the call is
-	 * past every remaining argument check -- and this helper deliberately runs
-	 * BEFORE them, so that a call which goes on to fail validation cannot
-	 * leave a texture pointing at fresh, unwritten memory. Copying is always
-	 * correct and merely wastes a memcpy on paths that were about to overwrite
-	 * it. */
-	if (v3d_texture_rename(&context->device, tex, 1) == 0)
+	 * copy_old is 1 from tex_SyncBeforeModify, which runs BEFORE its callers'
+	 * argument checks: a call that goes on to fail validation must not leave a
+	 * texture pointing at fresh, unwritten memory. tex_PalExpand passes 0 when
+	 * the write that follows covers the whole texture and cannot fail. */
+	if (v3d_texture_rename(&context->device, tex, copy_old) == 0)
 	{
 		/* MANDATORY, and the rename is silently undone without it -- draw.c
 		 * caches the emitted shader-state record on the V3DTexture POINTER,
@@ -2481,6 +2478,11 @@ static void tex_SyncBeforeModify(GLcontext context, V3DTexture *tex)
 	backend->force_new_pass = TRUE;
 	gl_FrameBegin(context);
 	tex->last_draw_frame = 0;
+}
+
+static void tex_SyncBeforeModify(GLcontext context, V3DTexture *tex)
+{
+	tex_SyncRename(context, tex, 1);
 }
 
 /*
@@ -2834,16 +2836,17 @@ static void tex_PalKeepSub(GLcontext context, GLint name, const GLubyte *pixels,
 		memcpy(s->index + (size_t)(y0 + y) * (size_t)s->w + x, src + y * rowBytes, (size_t)width);
 }
 
-/* Texture `name`'s level 0 again, through the palette in effect now. Renamed
- * first when a draw binned this frame names its texels, so that draw keeps
- * the colours it was drawn with. Nothing when there is no palette to read:
- * no error may come of a palette change. */
+/* Texture `name`'s level 0 again, through the palette in effect now, from
+ * the kept indices straight into the tiled block. Renamed first when a draw
+ * binned this frame names its texels, so that draw keeps the colours it was
+ * drawn with; the rename copies nothing when level 0 is the whole texture.
+ * Nothing when there is no palette to read: no error may come of a palette
+ * change. */
 static void tex_PalExpand(GLcontext context, GLint name)
 {
 	tex_PalSlot *s = tex_PalGet(context, name, 0);
 	V3DTexture *tex = s ? context->textureObjects[name] : NULL;
-	tex_UnpackSave sv;
-	void *rgba;
+	int built;
 
 	if (tex == NULL || s->index == NULL || tex->cube || tex->dim3 || tex->block_bytes ||
 	    tex->width != (v3d_u16)s->w || tex->height != (v3d_u16)s->h)
@@ -2851,16 +2854,15 @@ static void tex_PalExpand(GLcontext context, GLint name)
 	if (!tex_PalOwnInEffect(context, s) && (context->PaletteData == NULL || context->PaletteSize <= 0))
 		return;
 
-	tex_SyncBeforeModify(context, tex);
-	tex_TightUnpack(context, &sv);
 	tex_PalSelect(context, name);
-	rgba = tex_ConvertToRGBA8(context, s->index, s->w, s->h, TEX_SRCFMT_COLOR_INDEX8, tex->no_alpha);
+	built = tex_BuildPaletteLUT(context, (tex->no_alpha == V3D_TEXBASE_NOALPHA &&
+	                                     tex_SrcCarriesAlpha(TEX_SRCFMT_COLOR_INDEX8)) ? 1 : 0);
 	s_upload_pal = NULL;
-	tex_RestoreUnpack(context, &sv);
-	if (rgba == NULL)
+	if (built < 0)
 		return;
-	tex_UploadLevel(context, tex, -1, 0, rgba, (v3d_u32)(s->w * 4));
-	tex_Free(rgba);
+	tex_SyncRename(context, tex, !(tex->num_levels == 1 && tex->levels[0].padded_w == tex->width &&
+	                               tex->levels[0].padded_h == tex->height));
+	v3d_texture_upload_lut8_level(&context->device, tex, 0, s->index, (v3d_u32)s->w, g_tex_palette_lut);
 }
 
 /* Every texture whose palette in effect is the shared one: after it changed. */

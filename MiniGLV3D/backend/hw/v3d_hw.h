@@ -1978,6 +1978,10 @@ void v3d_store_tiled_image(void *dst, v3d_u32 dst_stride,
                            enum v3d_memory_format tiling_format, int componentsPerPixel,
                            v3d_u32 image_h,
                            const v3d_texture_box *box);
+// Upload to GPU, 4-byte texels from one index byte each: the texel is lut[index]
+void v3d_store_tiled_image_lut8(void *dst, const v3d_u8 *src, v3d_u32 src_stride,
+                                const v3d_u32 *lut, enum v3d_memory_format tiling_format,
+                                v3d_u32 image_h, const v3d_texture_box *box);
 
 #ifdef __cplusplus
 }

@@ -1091,7 +1091,6 @@ static const GLubyte *dl_GpuCopy(GLcontext context, dl_batch *b)
         w[7] = dl_Swap(v->v.v0);
     }
     free(order);
-    CachePreDMA(b->gpu.hostptr, &len, 0);
     b->gpu_n0 = b->norms[0];
     return (const GLubyte *)b->gpu.hostptr;
 }

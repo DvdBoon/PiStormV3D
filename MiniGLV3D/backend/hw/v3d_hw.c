@@ -675,3 +675,60 @@ void v3d_store_tiled_image(void* dst, v3d_u32 dst_stride, void* src, v3d_u32 src
 	v3d_move_tiled_image(dst, dst_stride, src, src_stride, tiling_format, componentsPerPixel,
 		                 image_h, box, FALSE);
 }
+
+/* 4-byte texels from one index byte each: the texel stored is lut[index].
+ * A box on whole 4x4 utiles is written a utile at a time (64 bytes in raster
+ * order), any other box a texel at a time. */
+static inline void v3d_store_lut8_general(
+	void* gpu, const v3d_u8* src, v3d_u32 src_stride, const v3d_u32* lut, v3d_u32 image_h,
+	const v3d_texture_box* box,
+	v3d_u32 (*get_pixel_offset)(v3d_u32 componentsPerPixel, v3d_u32 image_h, v3d_u32 x, v3d_u32 y))
+{
+	v3d_u32 x, y, r;
+
+	if (((box->x | box->y | box->width | box->height) & 3) == 0)
+	{
+		for (y = 0; y < (v3d_u32)box->height; y += 4)
+			for (x = 0; x < (v3d_u32)box->width; x += 4)
+			{
+				v3d_u32* d = (v3d_u32*)((char*)gpu + get_pixel_offset(4, image_h, box->x + x, box->y + y));
+				const v3d_u8* s = src + y * src_stride + x;
+
+				for (r = 0; r < 4; r++, s += src_stride, d += 4)
+				{
+					d[0] = lut[s[0]]; d[1] = lut[s[1]]; d[2] = lut[s[2]]; d[3] = lut[s[3]];
+				}
+			}
+		return;
+	}
+	for (y = 0; y < (v3d_u32)box->height; y++)
+		for (x = 0; x < (v3d_u32)box->width; x++)
+			*(v3d_u32*)((char*)gpu + get_pixel_offset(4, image_h, box->x + x, box->y + y)) =
+				lut[src[y * src_stride + x]];
+}
+
+void v3d_store_tiled_image_lut8(void* dst, const v3d_u8* src, v3d_u32 src_stride, const v3d_u32* lut,
+	                            enum v3d_memory_format tiling_format, v3d_u32 image_h,
+	                            const v3d_texture_box* box)
+{
+	switch (tiling_format)
+	{
+		case V3D_MEMORY_FORMAT_UIF_XOR:
+			v3d_store_lut8_general(dst, src, src_stride, lut, image_h, box, v3d_get_uif_xor_pixel_offset);
+			break;
+		case V3D_MEMORY_FORMAT_UIF_NO_XOR:
+			v3d_store_lut8_general(dst, src, src_stride, lut, image_h, box, v3d_get_uif_no_xor_pixel_offset);
+			break;
+		case V3D_MEMORY_FORMAT_UB_LINEAR_2_UIF_BLOCKS_WIDE:
+			v3d_store_lut8_general(dst, src, src_stride, lut, image_h, box, v3d_get_ublinear_2_column_pixel_offset);
+			break;
+		case V3D_MEMORY_FORMAT_UB_LINEAR_1_UIF_BLOCK_WIDE:
+			v3d_store_lut8_general(dst, src, src_stride, lut, image_h, box, v3d_get_ublinear_1_column_pixel_offset);
+			break;
+		case V3D_MEMORY_FORMAT_LINEARTILE:
+			v3d_store_lut8_general(dst, src, src_stride, lut, image_h, box, v3d_get_lt_pixel_offset);
+			break;
+		default:
+			break;
+	}
+}

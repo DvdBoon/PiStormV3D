@@ -441,10 +441,8 @@ void v3d_texture_drain_parked_all(V3DDevice* device);
 /*
  * Tiles `src` (srcStride bytes/row, already RGBA8-ordered -- use
  * v3d_texture_convert_row first for other source formats) into
- * tex->texture_mem via v3d_store_tiled_image. Flushes the whole of
- * tex->texture_mem via CachePreDMA once -- AllocVec is v3d_mem_alloc's default
- * backend (v3d_device.c's V3D_MEM_USE_MAILBOX comment); harmless no-op
- * if linked against the mailbox path instead. Sets tex->resident,
+ * tex->texture_mem via v3d_store_tiled_image. No cache call: the clean
+ * before every submit (v3d_context_flush_for_dma) covers it. Sets tex->resident,
  * clears tex->dirty.
  */
 void v3d_texture_upload_rgba8(V3DDevice* device, V3DTexture* tex, const void* src, v3d_u32 srcStride);
@@ -457,6 +455,13 @@ void v3d_texture_upload_rgba8(V3DDevice* device, V3DTexture* tex, const void* sr
  */
 void v3d_texture_upload_rgba8_level(V3DDevice* device, V3DTexture* tex, v3d_u8 level,
                                      const void* src, v3d_u32 srcStride);
+
+/*
+ * The same for a 2D texture from one index byte per texel: the texel stored
+ * is lut[index], the 32-bit word an RGBA8 upload would have stored.
+ */
+void v3d_texture_upload_lut8_level(V3DDevice* device, V3DTexture* tex, v3d_u8 level,
+                                   const v3d_u8* src, v3d_u32 srcStride, const v3d_u32* lut);
 
 /*
  * For glTexSubImage2D: same as v3d_texture_upload_rgba8, but writes

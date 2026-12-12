@@ -262,7 +262,6 @@ static const GLubyte *vbo_GpuCopy(GLcontext context, MGLBufferObject *b)
 	n = len / 4;
 	for (i = 0; i < n; i++)
 		w[i] = LE32(w[i]);
-	CachePreDMA(b->gpu.hostptr, &len, 0);
 	b->gpu_version = b->version;
 	return (const GLubyte *)b->gpu.hostptr;
 }
@@ -308,7 +307,6 @@ static const GLubyte *vbo_GpuRaw(GLcontext context, MGLBufferObject *b)
 		return NULL;
 	}
 	memcpy(b->raw.hostptr, b->data, b->size);
-	CachePreDMA(b->raw.hostptr, &len, 0);
 	b->raw_version = b->version;
 	return (const GLubyte *)b->raw.hostptr;
 }
@@ -410,7 +408,6 @@ int vbo_GpuIndices(GLcontext context, GLenum type, GLintptr offset, GLsizei coun
 			for (i = 0; i < len / 4; i++)
 				w[i] = LE32(w[i]);
 		}
-		CachePreDMA(b->idx_gpu.hostptr, &len, 0);
 		b->idx_version = b->version;
 		b->idx_type = type;
 	}

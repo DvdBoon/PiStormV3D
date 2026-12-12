@@ -431,17 +431,11 @@ int v3d_backend_alloc_scratch_color(V3DDevice* device, V3DContext* context);
  * ordinary Amiga memory, unlike the RPi mailbox's deliberately-uncached
  * GPU memory, needs the ARM-side CPU cache explicitly flushed before V3D
  * reads it (CachePreDMA), or V3D can hang seeing stale/garbage data.
- * Flushes the used part of the current build_slot's four CL buffers, which
- * are rebuilt every frame -- binning_buf, state_buf, tile_list_buf,
- * render_buf. Call this once per frame, right before invalidating V3D's
- * own caches and submitting.
- *
- * Does NOT cover: zbuffer/tile_state/tile_alloc (V3D's own read-write
- * scratch, flushed once by v3d_context_init right after allocation -- the
- * CPU never writes to them again), shader-code/texture data (flushed by
- * the code that writes them: gl_EnsureShaders in draw.c once, v3d_texture.c
- * after every upload), or a state_buf block retired by a grow (flushed by
- * v3d_cl_claim_grow before it is retired).
+ * One clean of the whole data cache, so it covers everything the CPU wrote
+ * that the job reads: the CL buffers, texels, and the GPU copies of buffer
+ * objects and display lists, none of which make a cache call of their own.
+ * Call this once per submit, right before invalidating V3D's own caches and
+ * submitting.
  * Harmless to call even when linked against the mailbox-backed
  * v3d_mem_alloc (v3d_device.c, opt-in via V3D_MEM_USE_MAILBOX) -- that
  * memory is already uncached, so the flush is a redundant but cheap

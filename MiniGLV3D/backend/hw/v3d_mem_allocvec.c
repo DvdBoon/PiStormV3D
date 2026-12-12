@@ -9,7 +9,7 @@
  * allocator. The caller must flush the ARM-side CPU cache around V3D's
  * accesses (v3d_context_flush_for_dma, v3d_context.c/h, before each submit;
  * one-time flushes in v3d_context_init for zbuffer/tile_state/tile_alloc,
- * and by the code that writes shader and texture data). Motivation: the
+ * and by the code that writes shader code). Motivation: the
  * mailbox only has ~16MB of GPU memory reserved, a real ceiling as
  * MiniGLV3D's allocations grow; AllocVec'd memory doesn't have that cap.
  *
