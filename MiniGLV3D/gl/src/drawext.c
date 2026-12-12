@@ -446,15 +446,15 @@ extern int         tex_ExtGenMask(GLcontext context, int u, int cube);
 extern GLboolean   tex_UnitsExtended(GLcontext context);     /* texture.c */
 extern void        tex_ExtGenBegin(GLcontext context);
 extern void        tex_ExtGenVertex(GLcontext context, int u, int mask, const MGLVertex *v, GLfloat *str);
-extern int         tex_ExtTexMatrix3(GLcontext context, GLfloat *m);
+extern int         tex_ExtTexMatrix3(GLcontext context, int u, GLfloat *m);
 extern void mglv3d_ShaderSem(struct ExecBase* SysBase, int obtain);   /* draw.c */
 extern void mglv3d_ExtForget(void);                                   /* draw.c */
 
-/* The texture matrix's s,t rows (a b tx, c d ty) when it is not the
- * identity, for unit 0 (draw.c's v_TexMatrixActive test). */
-static int d_ExtTexMatrix(float* m6, const GLcontext context)
+/* Unit u's texture matrix's s,t rows (a b tx, c d ty) when it is not the
+ * identity (draw.c's v_TexMatrixActive test). */
+static int d_ExtTexMatrix(float* m6, const GLcontext context, int u)
 {
-	const ULONG *b = (const ULONG *)context->Texture[context->TextureNr].v;
+	const ULONG *b = (const ULONG *)MGL_TEXMAT(context, u)->v;
 	const float *m = (const float *)b;
 
 	if (b[OF_11] == 0x3F800000UL && b[OF_22] == 0x3F800000UL &&
@@ -1168,11 +1168,11 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 	ULONG default_attr_values_address, unif_frag_address, unif_vex_address, unif_coord_address;
 	ULONG staterecordAddress, nrec, nwords, stip = 0;
 	int unif_frag_pre_capacity;
-	int u, i, nunits, lit, lit_n, lit_local, lit_spot, colmat, smooth, colour, real_w, pw, aw, texmat_on;
+	int u, i, nunits, lit, lit_n, lit_local, lit_spot, colmat, smooth, colour, real_w, pw, aw;
 	int alpha, point, sepspec, ow;
 	int imm23, immr, tcw, anycube, anygen, nclip;
-	float tm[6];
-	float tm3[12];
+	int tmon[V3D_GEN_UNITS];
+	float tmu[V3D_GEN_UNITS][12];
 
 	if (backend->frame_corrupted)
 		return GL_TRUE;
@@ -1336,9 +1336,11 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 		return GL_TRUE;
 	attr = posbuf + count * pw;
 
-	/* Unit 0's texture matrix: the s,t plane for a 2D texture, the s,t,r rows
-	 * for a cube map (texcube.c). */
-	texmat_on = cube[0] ? tex_ExtTexMatrix3(context, tm3) : d_ExtTexMatrix(tm, context);
+	/* Each unit's texture matrix: the s,t plane for a 2D texture, the s,t,r
+	 * rows for a cube map (texcube.c). */
+	for (u = 0; u < V3D_GEN_UNITS; u++)
+		tmon[u] = (tex[u] == NULL) ? 0 : cube[u] ? tex_ExtTexMatrix3(context, u, tmu[u])
+		                                          : d_ExtTexMatrix(tmu[u], context, u);
 	/* Units 2 and 3: an immediate-mode block's own pairs, the side array
 	 * filled up to the last vertex; an array draw (or no memory) takes the
 	 * current pair for every vertex. */
@@ -1410,10 +1412,10 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 		{
 			if (tex[u] == NULL)
 				continue;
-			if (cube[u] || gen[u])
+			if (cube[u] || gen[u] || tmon[u])
 			{
 				/* s,t,r -- the vertex's, the generated ones over
-				 * them, unit 0's texture matrix -- and three words for a cube
+				 * them, the unit's texture matrix -- and three words for a cube
 				 * map, two for a 2D texture. */
 				GLfloat str[3];
 
@@ -1440,20 +1442,21 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 				str[2] = immr ? context->ExtTexR[vi * 4 + u] : context->CurTexR[u];
 				if (gen[u])
 					tex_ExtGenVertex(context, u, gen[u], v, str);
-				if (u == 0 && texmat_on)
+				if (tmon[u])
 				{
+					const float* m = tmu[u];
 					GLfloat s0 = str[0], t0 = str[1], r0 = str[2];
 
-					if (cube[0])
+					if (cube[u])
 					{
-						str[0] = tm3[0] * s0 + tm3[1] * t0 + tm3[2]  * r0 + tm3[3];
-						str[1] = tm3[4] * s0 + tm3[5] * t0 + tm3[6]  * r0 + tm3[7];
-						str[2] = tm3[8] * s0 + tm3[9] * t0 + tm3[10] * r0 + tm3[11];
+						str[0] = m[0] * s0 + m[1] * t0 + m[2]  * r0 + m[3];
+						str[1] = m[4] * s0 + m[5] * t0 + m[6]  * r0 + m[7];
+						str[2] = m[8] * s0 + m[9] * t0 + m[10] * r0 + m[11];
 					}
 					else
 					{
-						str[0] = tm[0] * s0 + tm[1] * t0 + tm[2];
-						str[1] = tm[3] * s0 + tm[4] * t0 + tm[5];
+						str[0] = m[0] * s0 + m[1] * t0 + m[2];
+						str[1] = m[3] * s0 + m[4] * t0 + m[5];
 					}
 				}
 				swap_float32_into(&a[0], str[0]);
@@ -1469,8 +1472,8 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 			}
 			if (u == 0)
 			{
-				swap_float32_into(&a[0], texmat_on ? tm[0] * v->v.u0 + tm[1] * v->v.v0 + tm[2] : v->v.u0);
-				swap_float32_into(&a[1], texmat_on ? tm[3] * v->v.u0 + tm[4] * v->v.v0 + tm[5] : v->v.v0);
+				swap_float32_into(&a[0], v->v.u0);
+				swap_float32_into(&a[1], v->v.v0);
 			}
 			else if (u == 1)
 			{
@@ -1864,7 +1867,7 @@ GLboolean mglv3d_ExtEmitSkin(GLcontext context, const d_vbo_draw* d, UBYTE primT
 			return GL_FALSE;
 	}
 	t0 = tex_ExtUnitTexture(context, 0, &cube0);
-	if (t0 != NULL && (cube0 || !d->tex || d_ExtTexMatrix(tm, context)))
+	if (t0 != NULL && (cube0 || !d->tex || d_ExtTexMatrix(tm, context, 0)))
 		return GL_FALSE;
 
 	backend->fog_enable = context->Fog_State;

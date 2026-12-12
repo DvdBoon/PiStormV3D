@@ -731,14 +731,15 @@ static int mgl_QueryState(GLcontext context, GLenum pname, GLfloat *v)
 			for (i = 0; i < 16; i++) v[i] = context->Projection[context->ProjectionNr].v[i];
 			return 16;
 		/* GL_TEXTURE, the third matrix mode, has real storage (context.h),
-		 * so it answers the same two queries as the other two. */
+		 * so it answers the same two queries as the other two: the active
+		 * unit's. */
 		case GL_TEXTURE_MATRIX:
-			for (i = 0; i < 16; i++) v[i] = context->Texture[context->TextureNr].v[i];
+			for (i = 0; i < 16; i++) v[i] = CurrentT->v[i];
 			return 16;
 		case GL_MATRIX_MODE:            v[0] = (GLfloat)context->CurrentMatrixMode;            return 1;
 		case GL_MODELVIEW_STACK_DEPTH:  v[0] = (GLfloat)(context->ModelViewStackPointer + 1);  return 1;
 		case GL_PROJECTION_STACK_DEPTH: v[0] = (GLfloat)(context->ProjectionStackPointer + 1); return 1;
-		case GL_TEXTURE_STACK_DEPTH:    v[0] = (GLfloat)(context->TextureStackPointer + 1);    return 1;
+		case GL_TEXTURE_STACK_DEPTH:    v[0] = (GLfloat)(MGL_TEXSTACK_PTR(context, context->ActiveTexture) + 1); return 1;
 
 		/* ---- comparison and face state, mapped back from the backend ---- */
 		case GL_DEPTH_FUNC:      v[0] = (GLfloat)mgl_ZModeToGL(context->backend.zmode);            return 1;

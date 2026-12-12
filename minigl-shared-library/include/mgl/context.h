@@ -1450,6 +1450,17 @@ struct GLcontext_t
 	/* GL_EXT_texture_lod_bias, per unit (texture.c, tex_SetLodBias): added to
 	 * every LOD the unit's TMU computes (the sampler's fixed bias). 0 at first. */
 	GLfloat                 TexLodBias[MGL_TEXUNITS];
+	/* Texture units 1 to 3's texture matrices: each unit's double-buffered
+	 * pair and stack, as Texture/TextureNr/TextureStack are unit 0's. The
+	 * GL_TEXTURE matrix calls act on the active unit's (MGL_TEXMAT below). */
+	GLuint                  TexUnitMatNr[MGL_TEXUNITS - 1];
+	Matrix                  TexUnitMat[MGL_TEXUNITS - 1][2];
+	int                     TexUnitStackPointer[MGL_TEXUNITS - 1];
+	Matrix                  TexUnitStack[MGL_TEXUNITS - 1][TEXTURE_STACK_SIZE];
+	/* Bit u set while unit u's texture matrix is not the identity, for units
+	 * 1 to 3 (texture.c, tex_TexMatrixChanged): what sends their draws to the
+	 * extended path, tested without reading the matrix. */
+	GLuint                  TexMatNotIdentity;
 };
 
 /* Stencil bitplanes in the framebuffer: none (see StencilTest_State). */
@@ -1459,8 +1470,17 @@ struct GLcontext_t
  * RGBA8 texels are 64 MB, and the texture state's depth field holds 1023. */
 #define     MGL_MAX_3D_TEXTURE_SIZE 256
 
-#define     CurrentT  (&(context->Texture[context->TextureNr]))
-#define     SwitchT   context->TextureNr = !(context->TextureNr)
+/* Texture unit u's texture matrix: the pair index, the pair, the current
+ * matrix, the stack pointer and the stack. Unit 0's are the Texture fields,
+ * units 1 to 3's the TexUnit* fields. */
+#define     MGL_TEXMAT_NR(c, u)    (*((u) == 0 ? &(c)->TextureNr : &(c)->TexUnitMatNr[(u) - 1]))
+#define     MGL_TEXMAT_PAIR(c, u)  ((u) == 0 ? (c)->Texture : (c)->TexUnitMat[(u) - 1])
+#define     MGL_TEXMAT(c, u)       (&MGL_TEXMAT_PAIR(c, u)[MGL_TEXMAT_NR(c, u)])
+#define     MGL_TEXSTACK_PTR(c, u) (*((u) == 0 ? &(c)->TextureStackPointer : &(c)->TexUnitStackPointer[(u) - 1]))
+#define     MGL_TEXSTACK(c, u)     ((u) == 0 ? (c)->TextureStack : (c)->TexUnitStack[(u) - 1])
+
+#define     CurrentT  MGL_TEXMAT(context, context->ActiveTexture)
+#define     SwitchT   MGL_TEXMAT_NR(context, context->ActiveTexture) = !MGL_TEXMAT_NR(context, context->ActiveTexture)
 
 
 /*
@@ -1483,21 +1503,21 @@ void p_Switch(GLcontext context);
 #define CMATRIX(context) context->CurrentMatrixMode == GL_MODELVIEW ?\
 	(&(context->ModelView[context->ModelViewNr])):\
 	(context->CurrentMatrixMode == GL_TEXTURE ?\
-	(&(context->Texture[context->TextureNr])):\
+	CurrentT:\
 	(MGL_EXTRA_MATRIX(context->CurrentMatrixMode) ? p_Matrix(context, 0) :\
 	(&(context->Projection[context->ProjectionNr]))))
 
 #define OMATRIX(context) context->CurrentMatrixMode == GL_MODELVIEW ?\
 	(&(context->ModelView[!(context->ModelViewNr)])):\
 	(context->CurrentMatrixMode == GL_TEXTURE ?\
-	(&(context->Texture[!(context->TextureNr)])):\
+	(&MGL_TEXMAT_PAIR(context, context->ActiveTexture)[!MGL_TEXMAT_NR(context, context->ActiveTexture)]):\
 	(MGL_EXTRA_MATRIX(context->CurrentMatrixMode) ? p_Matrix(context, 1) :\
 	(&(context->Projection[!(context->ProjectionNr)]))))
 
 #define SMATRIX(context) if (context->CurrentMatrixMode == GL_MODELVIEW)\
 	context->ModelViewNr = !(context->ModelViewNr);\
    else if (context->CurrentMatrixMode == GL_TEXTURE)\
-	context->TextureNr = !(context->TextureNr);\
+	SwitchT;\
    else if (MGL_EXTRA_MATRIX(context->CurrentMatrixMode))\
 	p_Switch(context);\
    else context->ProjectionNr = !(context->ProjectionNr)

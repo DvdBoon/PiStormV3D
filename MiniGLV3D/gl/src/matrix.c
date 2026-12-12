@@ -65,6 +65,7 @@ INLINE void m_LoadIdentity(Matrix *pA);
 INLINE void m_Mult(Matrix *pA, float *v, int vtype, Matrix *pC);
 void m_CombineMatrices(GLcontext context);
 void GLMatrixInit(GLcontext context);
+extern void tex_TexMatrixChanged(GLcontext context);   /* texture.c */
 
 
 /* CM_0..CM_8: the upper 3x3 block, row by row, as OF_ offsets */
@@ -1793,6 +1794,7 @@ void GLLoadIdentity(GLcontext context)
    }
    context->CombinedValid = GL_FALSE;
    context->InvRotValid = GL_FALSE;
+   tex_TexMatrixChanged(context);
 }
 
 void MGLPrintMatrix(GLcontext context, int mode)
@@ -1836,14 +1838,14 @@ void MGLPrintMatrixStack(GLcontext context, int mode)
    }
    else if (mode == GL_TEXTURE)
    {
-      if (context->TextureStackPointer == 0) {
+      if (MGL_TEXSTACK_PTR(context, context->ActiveTexture) == 0) {
          D(("Empty\n\n\n"));
          return;
       }
-      for (i=context->TextureStackPointer-1; i>=0; i--)
+      for (i=MGL_TEXSTACK_PTR(context, context->ActiveTexture)-1; i>=0; i--)
       {
          D(("%d:\n", i));
-         m_PrintMatrix(&(context->TextureStack[i]));
+         m_PrintMatrix(&(MGL_TEXSTACK(context, context->ActiveTexture)[i]));
       }
    }
    else
@@ -1871,6 +1873,7 @@ void GLLoadMatrixf(GLcontext context, const GLfloat *m)
    context->CombinedValid = GL_FALSE;
    context->InvRotValid = GL_FALSE;
    m_LoadMatrixf(CMATRIX(context), m);
+   tex_TexMatrixChanged(context);
 }
 
 void GLLoadMatrixd(GLcontext context, const GLdouble *m)
@@ -1881,6 +1884,7 @@ void GLLoadMatrixd(GLcontext context, const GLdouble *m)
    context->CombinedValid = GL_FALSE;
    context->InvRotValid = GL_FALSE;
    m_LoadMatrixd(CMATRIX(context), m);
+   tex_TexMatrixChanged(context);
 }
 
 void GLPushMatrix(GLcontext context)
@@ -1928,14 +1932,14 @@ void GLPushMatrix(GLcontext context)
    }
    else if (context->CurrentMatrixMode == GL_TEXTURE)
    {
-      if (context->TextureStackPointer >= TEXTURE_STACK_SIZE)
+      if (MGL_TEXSTACK_PTR(context, context->ActiveTexture) >= TEXTURE_STACK_SIZE)
       {
          GLFlagError(context, 1, GL_STACK_OVERFLOW);
          return;
       }
-      m_MatCopy(&(context->TextureStack[context->TextureStackPointer]),
+      m_MatCopy(&(MGL_TEXSTACK(context, context->ActiveTexture)[MGL_TEXSTACK_PTR(context, context->ActiveTexture)]),
          CurrentT);
-      context->TextureStackPointer ++;
+      MGL_TEXSTACK_PTR(context, context->ActiveTexture) ++;
    }
    else
    {
@@ -1977,14 +1981,15 @@ void GLPopMatrix(GLcontext context)
    }
    else if (context->CurrentMatrixMode == GL_TEXTURE)
    {
-      if (context->TextureStackPointer <= 0)
+      if (MGL_TEXSTACK_PTR(context, context->ActiveTexture) <= 0)
       {
          GLFlagError(context, 1, GL_INVALID_OPERATION);
          return;
       }
-      context->TextureStackPointer --;
+      MGL_TEXSTACK_PTR(context, context->ActiveTexture) --;
       m_MatCopy(CurrentT,
-         &(context->TextureStack[context->TextureStackPointer]));
+         &(MGL_TEXSTACK(context, context->ActiveTexture)[MGL_TEXSTACK_PTR(context, context->ActiveTexture)]));
+      tex_TexMatrixChanged(context);
    }
    else
    {
@@ -2052,6 +2057,7 @@ layout:
       OMATRIX(context)
       );
    SMATRIX(context);
+   tex_TexMatrixChanged(context);
 }
 
 void GLOrtho(GLcontext context, GLdouble left, GLdouble right, GLdouble bottom, GLdouble top, GLdouble zNear, GLdouble zFar)
@@ -2096,6 +2102,7 @@ layout:
 
    m_Mult(CMATRIX(context), v, MGLMAT_ORTHO, OMATRIX(context));
    SMATRIX(context);
+   tex_TexMatrixChanged(context);
 }
 
 void GLMultMatrixf(GLcontext context, const GLfloat *mat)
@@ -2107,6 +2114,7 @@ void GLMultMatrixf(GLcontext context, const GLfloat *mat)
 
    m_Mult(CMATRIX(context), (float *)mat, MGLMAT_UNKNOWN, OMATRIX(context));
    SMATRIX(context);
+   tex_TexMatrixChanged(context);
 }
 
 void GLMultMatrixd(GLcontext context, const GLdouble *mat)
@@ -2126,6 +2134,7 @@ void GLMultMatrixd(GLcontext context, const GLdouble *mat)
 
    m_Mult(CMATRIX(context), v, MGLMAT_UNKNOWN, OMATRIX(context));
    SMATRIX(context);
+   tex_TexMatrixChanged(context);
 }
 
 /*
@@ -2214,6 +2223,7 @@ x x x 0
 
    m_Mult(CMATRIX(context), v, MGLMAT_ROTATION, OMATRIX(context));
    SMATRIX(context);
+   tex_TexMatrixChanged(context);
    #undef v
 }
 
@@ -2326,6 +2336,7 @@ else /* GLROT_100, the only selector left -- validated above */
 
    m_Mult(CMATRIX(context), v, xyz, OMATRIX(context));
    SMATRIX(context);
+   tex_TexMatrixChanged(context);
 #undef v
 }
 
@@ -2431,6 +2442,7 @@ else /* GLROT_100, the only selector left -- validated above */
 
    m_Mult(CMATRIX(context), v, xyz, OMATRIX(context));
    SMATRIX(context);
+   tex_TexMatrixChanged(context);
 #undef v
 }
 
@@ -2464,6 +2476,7 @@ void GLScaled(GLcontext context, GLdouble x, GLdouble y, GLdouble z)
 
    m_Mult(CMATRIX(context), v, MGLMAT_GENERAL_SCALE, OMATRIX(context));
    SMATRIX(context);
+   tex_TexMatrixChanged(context);
    #undef v
 }
 
@@ -2505,6 +2518,7 @@ void GLTranslated(GLcontext context, GLdouble x, GLdouble y, GLdouble z)
 
    m_Mult(CMATRIX(context), v, MGLMAT_TRANSLATION, OMATRIX(context));
    SMATRIX(context);
+   tex_TexMatrixChanged(context);
    #undef v
 }
 
@@ -2536,10 +2550,14 @@ layout:
 
    m_Mult(CMATRIX(context), vv, MGLMAT_TRANSLATION, OMATRIX(context));
    SMATRIX(context);
+   tex_TexMatrixChanged(context);
 }
 
 void GLMatrixInit(GLcontext context)
 {
+   GLuint active;
+   int u;
+
    context->ModelViewStackPointer = 0;
    context->ProjectionStackPointer = 0;
    context->ModelViewNr = 0;
@@ -2555,8 +2573,19 @@ void GLMatrixInit(GLcontext context)
     * coordinate to 0 until the application loads the texture matrix. */
    context->TextureStackPointer = 0;
    context->TextureNr = 0;
+   active = context->ActiveTexture;
+   context->ActiveTexture = 0;
    GLMatrixMode(context, GL_TEXTURE);
    GLLoadIdentity(context);
+   context->ActiveTexture = active;
+   for (u = 0; u < MGL_TEXUNITS - 1; u++)
+   {
+      context->TexUnitStackPointer[u] = 0;
+      context->TexUnitMatNr[u] = 0;
+      m_LoadIdentity(&context->TexUnitMat[u][0]);
+      m_LoadIdentity(&context->TexUnitMat[u][1]);
+   }
+   context->TexMatNotIdentity = 0;
    GLMatrixMode(context, GL_PROJECTION);
    GLLoadIdentity(context);
    GLMatrixMode(context, GL_MODELVIEW);

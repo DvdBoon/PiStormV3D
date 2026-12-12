@@ -386,14 +386,14 @@ void tex_ExtGenVertex(GLcontext context, int u, int mask, const MGLVertex *v, GL
 }
 
 /*
- * Unit 0's texture matrix for a cube map: the s, t and r rows with q 1 (its
- * fourth column the translation), as m[0..11] = row s, row t, row r. 0 when
- * those rows are the identity's, the test on the bit patterns draw.c's
- * v_TexMatrixActive makes.
+ * Unit u's texture matrix: the s, t and r rows with q 1 (its fourth column
+ * the translation), as m[0..11] = row s, row t, row r. 0 when those rows are
+ * the identity's, the test on the bit patterns draw.c's v_TexMatrixActive
+ * makes.
  */
-int tex_ExtTexMatrix3(GLcontext context, GLfloat *m)
+int tex_ExtTexMatrix3(GLcontext context, int u, GLfloat *m)
 {
-	const ULONG *b = (const ULONG *)context->Texture[context->TextureNr].v;
+	const ULONG *b = (const ULONG *)MGL_TEXMAT(context, u)->v;
 	const float *f = (const float *)b;
 
 	if (b[OF_11] == 0x3F800000UL && b[OF_22] == 0x3F800000UL && b[OF_33] == 0x3F800000UL &&

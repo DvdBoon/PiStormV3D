@@ -4205,8 +4205,8 @@ static const char* g_fragment_shader_multitexture_replace_assembly[] = {
     "or rf9, rf22, rf22 ; nop",
     "or rf10, rf23, rf23 ; nop",
 
-    "vfpack tlb, rf4.l, rf8  ; nop ; thrsw",
-    "vfpack tlb, rf3.l, rf10 ; nop",
+    "vfpack tlb, rf7, rf8  ; nop ; thrsw",
+    "vfpack tlb, rf9, rf10 ; nop",
     "nop                   ; nop",
 };
 
@@ -8492,7 +8492,7 @@ static const char* g_fragment_shader_multitexture_replace_fog_assembly[] = {
     "nop ; fmul rf9, rf9, rf11",
     "fadd rf9, rf9, rf12 ; nop",
     "vfpack tlb, rf7, rf8  ; nop ; thrsw",
-    "vfpack tlb, rf9, rf3.h ; nop",
+    "vfpack tlb, rf9, rf10 ; nop",
     "nop                   ; nop",
 };
 

@@ -143,24 +143,36 @@ GLfloat *tex_UnitEnvColor(GLcontext context, int u)
  * ExtTexDraw (context.h): a draw needs the generated shaders when unit 2 or 3
  * is enabled, or an enabled unit is in GL_COMBINE -- or (texcube.c's
  * tex_UnitNeedsExt) has a cube map enabled or generates a coordinate the
- * variant path does not -- or a user clip plane (ClipPlaneMask), the logic
- * op (ColorLogicOp_State) or the polygon stipple (PolygonStipple_State) is
- * enabled. Called by everything that changes an enable, an environment mode
- * or a texgen mode, so the draw path tests one flag. A unit enabled without a
+ * variant path does not -- or unit 1 is enabled without unit 0, or a unit
+ * above 0 has a texture matrix of its own -- or a user clip plane
+ * (ClipPlaneMask), the logic op (ColorLogicOp_State) or the polygon stipple
+ * (PolygonStipple_State) is enabled. Called by everything that changes an
+ * enable, an environment mode, a texgen mode or a texture matrix, so the draw
+ * path tests one flag. A unit enabled without a
  * complete texture still counts; the draw finds it has nothing to sample and
  * draws the old way, unless a clip plane, the logic op or (for a polygon) the
  * stipple is on.
  */
 extern GLboolean tex_UnitNeedsExt(GLcontext context, int u);     /* texcube.c */
+extern int       tex_ExtTexMatrix3(GLcontext context, int u, GLfloat *m);   /* texcube.c */
 
-/* Whether unit u by itself sends a draw to the generated shaders. */
+/* Whether unit u is enabled: a cube map or a 3D texture enables the unit as
+ * GL_TEXTURE_2D does. */
+static GLboolean tex_UnitOn(GLcontext context, int u)
+{
+	return (*tex_UnitEnable(context, u) || context->TexUnit[u].EnabledCube ||
+	        context->TexUnit[u].Enabled3D) ? GL_TRUE : GL_FALSE;
+}
+
+/* Whether unit u by itself sends a draw to the generated shaders. The variant
+ * path samples unit 1 only beside unit 0, and applies unit 0's texture matrix
+ * alone. */
 static GLboolean tex_UnitExt(GLcontext context, int u)
 {
-	/* A cube map or a 3D texture enables the unit as GL_TEXTURE_2D does. */
-	if (!*tex_UnitEnable(context, u) && !context->TexUnit[u].EnabledCube &&
-	    !context->TexUnit[u].Enabled3D)
+	if (!tex_UnitOn(context, u))
 		return GL_FALSE;
-	return (u >= MAX_TEXUNIT || *tex_UnitEnv(context, u) == GL_COMBINE || tex_UnitNeedsExt(context, u))
+	return (u >= MAX_TEXUNIT || *tex_UnitEnv(context, u) == GL_COMBINE || tex_UnitNeedsExt(context, u) ||
+	        (u == 1 && !tex_UnitOn(context, 0)) || (context->TexMatNotIdentity & (1U << u)))
 	       ? GL_TRUE : GL_FALSE;
 }
 
@@ -188,12 +200,22 @@ GLboolean tex_UnitsExtended(GLcontext context)
 	return GL_FALSE;
 }
 
-/* After unit u's GL_TEXTURE_2D enable changed to `on` (MGLSetState). Enabling
- * can only set ExtTexDraw and disabling only clear it, so a flag that already
- * says so needs no test, and an enable tests unit u alone -- GLQuake toggles
- * unit 1 around every surface. */
+/* After unit u's GL_TEXTURE_2D enable changed to `on` (MGLSetState). For a
+ * unit above 0, enabling can only set ExtTexDraw and disabling only clear it,
+ * so a flag that already says so needs no test, and an enable tests unit u
+ * alone -- GLQuake toggles unit 1 around every surface. Unit 0's enable also
+ * decides whether unit 1 draws alone: a set flag is recomputed, and a clear
+ * one is set by unit 0 itself when enabled or by unit 1 when unit 0 is not. */
 void tex_UpdateExtendedUnit(GLcontext context, int u, GLboolean on)
 {
+	if (u == 0)
+	{
+		if (context->ExtTexDraw)
+			tex_UpdateExtended(context);
+		else if (tex_UnitExt(context, on ? 0 : 1))
+			context->ExtTexDraw = GL_TRUE;
+		return;
+	}
 	if (on)
 	{
 		if (!context->ExtTexDraw && tex_UnitExt(context, u))
@@ -201,6 +223,26 @@ void tex_UpdateExtendedUnit(GLcontext context, int u, GLboolean on)
 	}
 	else if (context->ExtTexDraw)
 		tex_UpdateExtended(context);
+}
+
+/* After every matrix call (matrix.c): a texture matrix of unit 1 to 3 decides
+ * whether that unit's draws take the generated shaders. Its TexMatNotIdentity
+ * bit follows the matrix, and the flag is recomputed when the bit changes. */
+void tex_TexMatrixChanged(GLcontext context)
+{
+	GLfloat m[12];
+	GLuint u, bit, now;
+
+	if (context->CurrentMatrixMode != GL_TEXTURE || context->ActiveTexture == 0)
+		return;
+	u = context->ActiveTexture;
+	bit = 1U << u;
+	now = tex_ExtTexMatrix3(context, (int)u, m) ? bit : 0;
+	if ((context->TexMatNotIdentity & bit) != now)
+	{
+		context->TexMatNotIdentity ^= bit;
+		tex_UpdateExtended(context);
+	}
 }
 
 /* GL 1.3's combine defaults for every unit, and units 2 and 3's environment
