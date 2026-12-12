@@ -101,6 +101,8 @@
 extern struct ExecBase *SysBase;
 
 void tex_FreeTextures(GLcontext context);
+static void tex_PalForget(GLcontext context, GLint name);   /* below, with the palettes */
+static void tex_PalFreeAll(GLcontext context);
 void tex_SetEnv(GLcontext context, GLenum env);
 void tex_SetMinFilter(GLcontext context, GLenum min);
 void tex_SetMagFilter(GLcontext context, GLenum mag);
@@ -583,6 +585,7 @@ void GLDeleteTextures(GLcontext context, GLsizei n, const GLuint *textures)
 			context->textureObjects[name] = NULL;
 		}
 
+		tex_PalForget(context, (GLint)name);
 		context->GeneratedTextures[name] = 0;
 	}
 }
@@ -652,6 +655,7 @@ void tex_FreeTextures(GLcontext context)
 			context->textureObjects[i] = NULL;
 		}
 	}
+	tex_PalFreeAll(context);
 
 	/* Release every parked block, or a session's worth of renamed allocations
 	 * leaks. Unconditional: after the flush above there is nothing left
@@ -1907,6 +1911,11 @@ void GLBindTexture(GLcontext context, GLenum target, GLuint texture)
  * application may call glColorTable between uploads. */
 static v3d_u32 g_tex_palette_lut[256];
 
+/* The palette an upload expands through when it is a texture's own
+ * (tex_PalSelect); NULL: the shared one, context->PaletteData. */
+static const GLubyte *s_upload_pal;
+static GLint s_upload_pal_size;
+
 /* Expands context->PaletteData into g_tex_palette_lut. Returns 0 on success,
  * -1 if no palette has been supplied.
  *
@@ -1932,8 +1941,8 @@ static v3d_u32 g_tex_palette_lut[256];
  */
 static int tex_BuildPaletteLUT(GLcontext context, int opaque)
 {
-	const GLubyte *pal = (const GLubyte *)context->PaletteData;
-	int entries = (int)context->PaletteSize;
+	const GLubyte *pal = s_upload_pal ? s_upload_pal : (const GLubyte *)context->PaletteData;
+	int entries = s_upload_pal ? (int)s_upload_pal_size : (int)context->PaletteSize;
 	int i;
 
 	if (pal == NULL || entries <= 0)
@@ -2606,6 +2615,203 @@ static void tex_UploadLevel(GLcontext context, V3DTexture *tex, int face, GLint 
 }
 
 /*
+ * PER-TEXTURE PALETTES (GL_EXT_paletted_texture) UNDER THE SHARED ONE
+ * (GL_EXT_shared_texture_palette). glColorTable(GL_TEXTURE_2D) with a texture
+ * bound gives that texture its own palette; GL_COLOR_TABLE and
+ * GL_SHARED_TEXTURE_PALETTE_EXT set the shared one, context->PaletteData. A
+ * texture shows its own palette, or the shared one while
+ * GL_SHARED_TEXTURE_PALETTE_EXT is enabled or when it has none of its own.
+ *
+ * The indices are expanded to RGBA8 at upload, so level 0's index image is
+ * kept and expanded again whenever the palette in effect changes
+ * (tex_PalExpand). A higher level keeps the palette it was uploaded with.
+ */
+typedef struct {
+	GLubyte *own;        /* 256 entries R,G,B,A as GLColorTable stores them; NULL: none */
+	GLint    own_size;
+	GLenum   own_format;
+	GLubyte *index;      /* level 0's indices, w x h, tightly packed; NULL: none */
+	GLint    w, h;
+} tex_PalSlot;
+
+/* Texture `name`'s slot, NULL for name 0 or none; `create` makes the table. */
+static tex_PalSlot *tex_PalGet(GLcontext context, GLint name, int create)
+{
+	tex_PalSlot *t = (tex_PalSlot *)context->TexPalettes;
+
+	if (name <= 0 || name > context->textureObjectCount)
+		return NULL;
+	if (t == NULL)
+	{
+		if (!create)
+			return NULL;
+		t = (tex_PalSlot *)calloc((size_t)context->textureObjectCount + 1, sizeof(tex_PalSlot));
+		if (t == NULL)
+			return NULL;
+		context->TexPalettes = t;
+	}
+	return &t[name];
+}
+
+static void tex_PalDropIndex(GLcontext context, GLint name)
+{
+	tex_PalSlot *s = tex_PalGet(context, name, 0);
+
+	if (s == NULL)
+		return;
+	free(s->index);
+	s->index = NULL;
+	s->w = s->h = 0;
+}
+
+/* glDeleteTextures: the name's palette and indices go with it. */
+static void tex_PalForget(GLcontext context, GLint name)
+{
+	tex_PalSlot *s = tex_PalGet(context, name, 0);
+
+	if (s == NULL)
+		return;
+	free(s->own);
+	s->own = NULL;
+	s->own_size = 0;
+	tex_PalDropIndex(context, name);
+}
+
+/* The context's end (tex_FreeTextures). */
+static void tex_PalFreeAll(GLcontext context)
+{
+	GLint i;
+
+	if (context->TexPalettes == NULL)
+		return;
+	for (i = 1; i <= context->textureObjectCount; i++)
+		tex_PalForget(context, i);
+	free(context->TexPalettes);
+	context->TexPalettes = NULL;
+}
+
+static int tex_PalOwnInEffect(GLcontext context, const tex_PalSlot *s)
+{
+	return (s != NULL && s->own != NULL && !context->SharedTexturePalette_State) ? 1 : 0;
+}
+
+/* Which palette texture `name`'s next expansion reads (tex_BuildPaletteLUT).
+ * Name 0 (or any texture without its own in effect) reads the shared one. */
+static void tex_PalSelect(GLcontext context, GLint name)
+{
+	tex_PalSlot *s = tex_PalGet(context, name, 0);
+
+	s_upload_pal      = tex_PalOwnInEffect(context, s) ? s->own : NULL;
+	s_upload_pal_size = s_upload_pal ? s->own_size : 0;
+}
+
+/* Keeps a level 0 upload's indices, read with the unpack state
+ * tex_ConvertToRGBA8 reads them with (one byte a pixel). */
+static void tex_PalKeep(GLcontext context, GLint name, const GLubyte *pixels, int width, int height)
+{
+	tex_PalSlot *s = tex_PalGet(context, name, 1);
+	int rowBytes = (context->CurUnpackRowLength > 0) ? context->CurUnpackRowLength : width;
+	int align = context->UnpackAlign;
+	const GLubyte *src;
+	int y;
+
+	if (s == NULL)
+		return;
+	tex_PalDropIndex(context, name);
+	if (align > 1 && (rowBytes % align))
+		rowBytes += align - (rowBytes % align);
+	s->index = (GLubyte *)malloc((size_t)width * (size_t)height);
+	if (s->index == NULL)
+		return;
+	src = pixels + context->CurUnpackSkipRows * rowBytes + context->CurUnpackSkipPixels;
+	for (y = 0; y < height; y++)
+		memcpy(s->index + (size_t)y * (size_t)width, src + y * rowBytes, (size_t)width);
+	s->w = width;
+	s->h = height;
+}
+
+/* A level 0 sub-image: into the kept indices, or, from anything but indices,
+ * the kept image no longer describes the texels and is dropped. */
+static void tex_PalKeepSub(GLcontext context, GLint name, const GLubyte *pixels, int is_index,
+                           int x, int y0, int width, int height)
+{
+	tex_PalSlot *s = tex_PalGet(context, name, 0);
+	int rowBytes = (context->CurUnpackRowLength > 0) ? context->CurUnpackRowLength : width;
+	int align = context->UnpackAlign;
+	const GLubyte *src;
+	int y;
+
+	if (s == NULL || s->index == NULL)
+		return;
+	if (!is_index || x < 0 || y0 < 0 || x + width > s->w || y0 + height > s->h)
+	{
+		tex_PalDropIndex(context, name);
+		return;
+	}
+	if (align > 1 && (rowBytes % align))
+		rowBytes += align - (rowBytes % align);
+	src = pixels + context->CurUnpackSkipRows * rowBytes + context->CurUnpackSkipPixels;
+	for (y = 0; y < height; y++)
+		memcpy(s->index + (size_t)(y0 + y) * (size_t)s->w + x, src + y * rowBytes, (size_t)width);
+}
+
+/* Texture `name`'s level 0 again, through the palette in effect now. Renamed
+ * first when a draw binned this frame names its texels, so that draw keeps
+ * the colours it was drawn with. Nothing when there is no palette to read:
+ * no error may come of a palette change. */
+static void tex_PalExpand(GLcontext context, GLint name)
+{
+	tex_PalSlot *s = tex_PalGet(context, name, 0);
+	V3DTexture *tex = s ? context->textureObjects[name] : NULL;
+	tex_UnpackSave sv;
+	void *rgba;
+
+	if (tex == NULL || s->index == NULL || tex->cube || tex->dim3 || tex->block_bytes ||
+	    tex->width != (v3d_u16)s->w || tex->height != (v3d_u16)s->h)
+		return;
+	if (!tex_PalOwnInEffect(context, s) && (context->PaletteData == NULL || context->PaletteSize <= 0))
+		return;
+
+	tex_SyncBeforeModify(context, tex);
+	tex_TightUnpack(context, &sv);
+	tex_PalSelect(context, name);
+	rgba = tex_ConvertToRGBA8(context, s->index, s->w, s->h, TEX_SRCFMT_COLOR_INDEX8, tex->no_alpha);
+	s_upload_pal = NULL;
+	tex_RestoreUnpack(context, &sv);
+	if (rgba == NULL)
+		return;
+	tex_UploadLevel(context, tex, -1, 0, rgba, (v3d_u32)(s->w * 4));
+	tex_Free(rgba);
+}
+
+/* Every texture whose palette in effect is the shared one: after it changed. */
+static void tex_PalExpandShared(GLcontext context)
+{
+	tex_PalSlot *t = (tex_PalSlot *)context->TexPalettes;
+	GLint i;
+
+	if (t == NULL)
+		return;
+	for (i = 1; i <= context->textureObjectCount; i++)
+		if (t[i].index != NULL && !tex_PalOwnInEffect(context, &t[i]))
+			tex_PalExpand(context, i);
+}
+
+/* GL_SHARED_TEXTURE_PALETTE_EXT switched (context.c): every texture with a
+ * palette of its own changes between that and the shared one. */
+void tex_PalSharedChanged(GLcontext context)
+{
+	tex_PalSlot *t = (tex_PalSlot *)context->TexPalettes;
+	GLint i;
+
+	if (t == NULL)
+		return;
+	for (i = 1; i <= context->textureObjectCount; i++)
+		if (t[i].index != NULL && t[i].own != NULL)
+			tex_PalExpand(context, i);
+}
+
+/*
  * A CUBE MAP'S FACE (stage C) comes through here too, with its face target:
  * the texture is the one bound to the active unit's cube map binding, every
  * face square and of one size -- the first face's level 0 allocates all six
@@ -2790,7 +2996,11 @@ void GLTexImage2DNoMIP(GLcontext context, GLenum gltarget, GLint level, GLint in
 		}
 		else
 		{
-			void *lvl = tex_ConvertToRGBA8(context, (const GLubyte *)pixels, width, height, srcfmt, mip->no_alpha);
+			void *lvl;
+
+			tex_PalSelect(context, (face >= 0) ? 0 : current);
+			lvl = tex_ConvertToRGBA8(context, (const GLubyte *)pixels, width, height, srcfmt, mip->no_alpha);
+			s_upload_pal = NULL;
 			if (!lvl) return;
 			tex_UploadLevel(context, mip, face, level, lvl, (v3d_u32)(width * 4));
 			tex_Free(lvl);
@@ -2942,10 +3152,22 @@ void GLTexImage2DNoMIP(GLcontext context, GLenum gltarget, GLint level, GLint in
 	{
 		/* Includes an RGBA8 source into an RGB internalformat: it needs its
 		 * alpha set, which cannot be done in the caller's own buffer. */
+		tex_PalSelect(context, (face >= 0) ? 0 : current);
 		rgba8 = tex_ConvertToRGBA8(context, (const GLubyte *)pixels, width, height, srcfmt, tex->no_alpha);
+		s_upload_pal = NULL;
 		if (!rgba8) return;
 		tex_UploadLevel(context, tex, face, 0, rgba8, (v3d_u32)(width * 4));
 		tex_Free(rgba8);
+	}
+
+	/* A 2D texture's level 0 from indices is kept for the palette's sake;
+	 * from anything else, or no data, any kept one is gone. */
+	if (face < 0)
+	{
+		if (pixels != NULL && srcfmt == TEX_SRCFMT_COLOR_INDEX8)
+			tex_PalKeep(context, current, (const GLubyte *)pixels, width, height);
+		else
+			tex_PalDropIndex(context, current);
 	}
 
 	tex->format = V3D_SRCFMT_RGBA8; /* always RGBA8 once resident, regardless of source format */
@@ -3139,6 +3361,11 @@ void GLTexSubImage2DNoMIP(GLcontext context, GLenum target, GLint level, GLint x
 	 * !no_alpha is what keeps an RGBA8 source bound for an RGB internalformat
 	 * on the converting path, since its alpha has to be forced and that cannot
 	 * be done in the caller's own buffer. */
+	/* Level 0's kept indices follow the sub-image (tex_PalKeepSub). */
+	if (face < 0 && level == 0)
+		tex_PalKeepSub(context, current, (const GLubyte *)pixels, srcfmt == TEX_SRCFMT_COLOR_INDEX8,
+		               xoffset, yoffset, width, height);
+
 	if (srcfmt == V3D_SRCFMT_RGBA8 && !tex->no_alpha
 	    && tex_UnpackIsTrivial(context, width))
 	{
@@ -3155,7 +3382,9 @@ void GLTexSubImage2DNoMIP(GLcontext context, GLenum target, GLint level, GLint x
 
 	/* A sub-image is stored in the texture's own internalformat, so an RGB
 	 * texture keeps alpha 255 here too -- see tex_InternalFormatNoAlpha. */
+	tex_PalSelect(context, (face >= 0) ? 0 : current);
 	rgba8 = tex_ConvertToRGBA8(context, (const GLubyte *)pixels, width, height, srcfmt, tex->no_alpha);
+	s_upload_pal = NULL;
 	GLFlagError(context, rgba8 == NULL, GL_OUT_OF_MEMORY);
 	/* A real bail-out is needed here too: GLFlagError does not return, so
 	 * without it a conversion failure would upload from a NULL source
@@ -3220,6 +3449,7 @@ static V3DTexture *tex_Respecify(GLcontext context, GLint name, int width, int h
 		gl_InvalidateTexStateCache(tex);
 		v3d_texture_free(&context->device, tex);
 	}
+	tex_PalDropIndex(context, name);   /* compressed or 3D: no indices to keep */
 	save = *tex;
 	r = depth ? v3d_texture_alloc_3d(&context->device, tex, (v3d_u16)width, (v3d_u16)height, (v3d_u16)depth)
 	          : v3d_texture_alloc_compressed(&context->device, tex, (v3d_u16)width, (v3d_u16)height,
@@ -4150,8 +4380,10 @@ static void tex_PaletteStore(GLubyte *where, int count, const GLvoid *data, GLen
 	}
 }
 
-/* Builds context->PaletteData, the palette GL_COLOR_INDEX uploads expand
- * through (see tex_BuildPaletteLUT).
+/* Builds a palette GL_COLOR_INDEX texels expand through (tex_BuildPaletteLUT):
+ * the bound texture's own for GL_TEXTURE_2D, else the shared one,
+ * context->PaletteData (see tex_PalSlot). Either change re-expands the
+ * textures it is in effect for.
  *
  * WHAT IS STORED: four bytes per entry, R,G,B,A, already in the form the
  * texel takes, so tex_BuildPaletteLUT has one layout to read. GL's two
@@ -4190,18 +4422,10 @@ void GLColorTable(GLcontext context, GLenum target, GLenum internalformat, GLint
 	 * not a palette, or a context with no palette storage reach the copy
 	 * loops. A negative width is refused the same way. */
 	if (width < 0 || width > 256) { GLFlagError(context, 1, GL_INVALID_VALUE); return; }
-	/* Accept all THREE targets, each writing the one context palette.
-	 * GL_COLOR_TABLE is this header's own positional enum;
-	 * GL_SHARED_TEXTURE_PALETTE_EXT the real 0x81FB value a client built
-	 * against its own GL headers passes; GL_TEXTURE_2D the entry point of
-	 * EXT_paletted_texture, which glGetString advertises -- refusing it sets a
-	 * STICKY GL_INVALID_OPERATION and then fails that client's upload too,
-	 * nothing having been stored.
-	 *
-	 * Still ONE palette per context, not per texture: correct for
-	 * set-palette-then-upload, because the indices are expanded through the
-	 * current palette at upload time, and unable either way to honour a palette
-	 * changed after a texture is resident -- the index image is not retained. */
+	/* THREE targets. GL_COLOR_TABLE is this header's own positional enum and
+	 * GL_SHARED_TEXTURE_PALETTE_EXT the real 0x81FB value, both the shared
+	 * palette; GL_TEXTURE_2D, EXT_paletted_texture's own, is the bound
+	 * texture's palette, or the shared one with no texture bound. */
 	if (target != GL_COLOR_TABLE && target != GL_SHARED_TEXTURE_PALETTE_EXT
 	    && target != GL_TEXTURE_2D)
 	{
@@ -4217,12 +4441,47 @@ void GLColorTable(GLcontext context, GLenum target, GLenum internalformat, GLint
 		return;
 	}
 
+	if (target == GL_TEXTURE_2D)
+	{
+		GLint name = *tex_UnitBinding(context, (int)context->ActiveTexture);
+		tex_PalSlot *s = tex_PalGet(context, name, 1);
+
+		if (s != NULL)
+		{
+			if (s->own == NULL && (s->own = (GLubyte *)malloc(256 * 4)) == NULL)
+			{
+				GLFlagError(context, 1, GL_OUT_OF_MEMORY);
+				return;
+			}
+			tex_PaletteStore(s->own, width, data, format, type, base);
+			s->own_format = base;
+			s->own_size   = width;
+			if (tex_PalOwnInEffect(context, s))
+				tex_PalExpand(context, name);
+			return;
+		}
+	}
+
 	where = (GLubyte *)context->PaletteData;
 	if (where == NULL) { GLFlagError(context, 1, GL_INVALID_OPERATION); return; }
 
 	tex_PaletteStore(where, width, data, format, type, base);
 	context->PaletteFormat = base;
 	context->PaletteSize   = width;
+	tex_PalExpandShared(context);
+}
+
+/* The bound texture's slot when `target` is GL_TEXTURE_2D and that texture
+ * has a palette of its own (its name in *name); else NULL, the shared one. */
+static tex_PalSlot *tex_PalOwnFor(GLcontext context, GLenum target, GLint *name)
+{
+	tex_PalSlot *s;
+
+	*name = *tex_UnitBinding(context, (int)context->ActiveTexture);
+	if (target != GL_TEXTURE_2D)
+		return NULL;
+	s = tex_PalGet(context, *name, 0);
+	return (s != NULL && s->own != NULL) ? s : NULL;
 }
 
 /* The colour-table targets the getters and glColorSubTable take: the same
@@ -4234,25 +4493,36 @@ static int tex_PaletteTarget(GLenum target)
 }
 
 /* Replaces entries start .. start+count-1, converted as glColorTable converts
- * them, to the table's own base format. Like glColorTable it reaches only
- * textures uploaded afterwards (the indices are expanded at upload). */
+ * them, to the table's own base format, and re-expands as glColorTable does. */
 void GLColorSubTable(GLcontext context, GLenum target, GLsizei start, GLsizei count, GLenum format, GLenum type, const GLvoid *data)
 {
+	GLint name;
+	tex_PalSlot *s;
+	GLubyte *pal;
+	GLint size;
+
 	if (!tex_PaletteTarget(target) || tex_PaletteSourceComponents(format) == 0 ||
 	    !tex_PaletteTypeAccepted(type))
 	{
 		GLFlagError(context, 1, GL_INVALID_ENUM);
 		return;
 	}
-	if (start < 0 || count < 0 || start + count > context->PaletteSize)
+	s    = tex_PalOwnFor(context, target, &name);
+	pal  = s ? s->own : (GLubyte *)context->PaletteData;
+	size = s ? s->own_size : context->PaletteSize;
+	if (start < 0 || count < 0 || start + count > size)
 	{
 		GLFlagError(context, 1, GL_INVALID_VALUE);
 		return;
 	}
-	if (context->PaletteData == NULL) { GLFlagError(context, 1, GL_INVALID_OPERATION); return; }
+	if (pal == NULL) { GLFlagError(context, 1, GL_INVALID_OPERATION); return; }
 
-	tex_PaletteStore((GLubyte *)context->PaletteData + 4 * start, count, data, format, type,
-	                 context->PaletteFormat);
+	tex_PaletteStore(pal + 4 * start, count, data, format, type,
+	                 s ? s->own_format : context->PaletteFormat);
+	if (s == NULL)
+		tex_PalExpandShared(context);
+	else if (tex_PalOwnInEffect(context, s))
+		tex_PalExpand(context, name);
 }
 
 /* One component, 0..255, written as `type` at element n, by GL's conversions:
@@ -4277,24 +4547,31 @@ static void tex_PalettePut(GLvoid *dst, GLenum type, int n, GLubyte c)
  * GL_RGBA destination is written A,R,G,B, the order glColorTable reads. */
 void GLGetColorTable(GLcontext context, GLenum target, GLenum format, GLenum type, GLvoid *table)
 {
-	const GLubyte *e = (const GLubyte *)context->PaletteData;
+	const GLubyte *e;
 	int ncomp = tex_PaletteSourceComponents(format);
 	int i;
+	GLint name, size;
+	GLenum pfmt;
+	tex_PalSlot *s;
 
 	if (!tex_PaletteTarget(target) || ncomp == 0 || !tex_PaletteTypeAccepted(type))
 	{
 		GLFlagError(context, 1, GL_INVALID_ENUM);
 		return;
 	}
+	s    = tex_PalOwnFor(context, target, &name);
+	e    = s ? s->own : (const GLubyte *)context->PaletteData;
+	size = s ? s->own_size : context->PaletteSize;
+	pfmt = s ? s->own_format : context->PaletteFormat;
 	if (e == NULL || table == NULL)
 		return;
 
-	for (i = 0; i < context->PaletteSize; i++, e += 4)
+	for (i = 0; i < size; i++, e += 4)
 	{
 		GLubyte r = e[0], g = e[1], b = e[2], a = e[3];
 		int k = i * ncomp;
 
-		switch (context->PaletteFormat)
+		switch (pfmt)
 		{
 			case GL_ALPHA:           r = g = b = 0;      break;
 			case GL_LUMINANCE:
@@ -4331,12 +4608,15 @@ void GLGetColorTable(GLcontext context, GLenum target, GLenum format, GLenum typ
  * component the base format has). With no table yet: GL_RGBA, 0 wide. */
 static int tex_ColorTableParameter(GLcontext context, GLenum target, GLenum pname, GLint *params)
 {
-	GLenum base = context->PaletteSize ? (GLenum)context->PaletteFormat : GL_RGBA;
+	GLint name;
+	tex_PalSlot *s = tex_PalOwnFor(context, target, &name);
+	GLint width = s ? s->own_size : context->PaletteSize;
+	GLenum base = width ? (s ? s->own_format : (GLenum)context->PaletteFormat) : GL_RGBA;
 	int rgb = 0, alpha = 0, lum = 0, inten = 0;
 
 	if (!tex_PaletteTarget(target)) { GLFlagError(context, 1, GL_INVALID_ENUM); return 0; }
 
-	if (context->PaletteSize)
+	if (width)
 		switch (base)
 		{
 			case GL_ALPHA:           alpha = 8;          break;
@@ -4350,7 +4630,7 @@ static int tex_ColorTableParameter(GLcontext context, GLenum target, GLenum pnam
 	switch (pname)
 	{
 		case GL_COLOR_TABLE_FORMAT:         *params = (GLint)base;              return 1;
-		case GL_COLOR_TABLE_WIDTH:          *params = context->PaletteSize;     return 1;
+		case GL_COLOR_TABLE_WIDTH:          *params = width;                    return 1;
 		case GL_COLOR_TABLE_RED_SIZE:
 		case GL_COLOR_TABLE_GREEN_SIZE:
 		case GL_COLOR_TABLE_BLUE_SIZE:      *params = rgb;                      return 1;

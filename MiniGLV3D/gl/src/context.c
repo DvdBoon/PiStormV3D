@@ -5933,7 +5933,13 @@ void MGLSetState(GLcontext context, const GLenum cap, const GLboolean flag)
 			context->PolygonOffsetPoint_State = flag;
 			break;
 		case GL_SHARED_TEXTURE_PALETTE_EXT:
-			context->SharedTexturePalette_State = flag;
+			if (context->SharedTexturePalette_State != flag)
+			{
+				extern void tex_PalSharedChanged(GLcontext context);   /* texture.c */
+
+				context->SharedTexturePalette_State = flag;
+				tex_PalSharedChanged(context);
+			}
 			break;
 		/* Accepted and stored; nothing to drive (see context.h). Games enable
 		 * GL_NORMALIZE for scaled models and GL_LINE_SMOOTH for nicer lines

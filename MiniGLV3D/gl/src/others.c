@@ -601,7 +601,7 @@ static int mgl_QueryState(GLcontext context, GLenum pname, GLfloat *v)
 		case GL_DITHER:              v[0] = (GLfloat)context->Dither_State;              return 1;
 		case GL_POINT_SMOOTH:        v[0] = (GLfloat)context->PointSmooth_State;         return 1;
 		case GL_POLYGON_OFFSET_FILL: v[0] = (GLfloat)context->PolygonOffsetFill_State;   return 1;
-		/* The three state-only capabilities (see context.h). */
+		/* The two state-only capabilities and the shared palette (see context.h). */
 		case GL_POLYGON_OFFSET_LINE:  v[0] = (GLfloat)context->PolygonOffsetLine_State;  return 1;
 		case GL_POLYGON_OFFSET_POINT: v[0] = (GLfloat)context->PolygonOffsetPoint_State; return 1;
 		case GL_SHARED_TEXTURE_PALETTE_EXT:
@@ -1039,18 +1039,12 @@ const GLubyte * GLGetString(GLcontext context, GLenum name)
 		case GL_EXTENSIONS:
 			/* GL_EXT_paletted_texture + GL_EXT_shared_texture_palette
 			 * advertise GL_COLOR_INDEX texture upload (TEX_SRCFMT_COLOR_INDEX8
-			 * / tex_BuildPaletteLUT in texture.c).
-			 *
-			 * The shared-palette semantics are the honest ones: ONE palette per
-			 * context, which GLColorTable writes through any of its three
-			 * targets, GL_TEXTURE_2D included. A paletted-texture client still
-			 * gets a per-texture RESULT, because the indices are expanded
-			 * through whichever palette is current at upload. What is missing
-			 * is a palette changed after a texture is resident -- the index
-			 * image is not retained, so nothing re-expands, glColorSubTableEXT
-			 * included -- and GL_TEXTURE_INDEX_SIZE_EXT, which does not exist
-			 * here. Both names are listed because Quake2
-			 * wants both before it will use the shared path.
+			 * / tex_BuildPaletteLUT in texture.c): each texture its own
+			 * palette, the shared one winning while enabled, and a palette
+			 * change recolouring level 0 of the textures it applies to
+			 * (tex_PalSlot). GL_TEXTURE_INDEX_SIZE_EXT does not exist here.
+			 * Both names are listed because Quake2 wants both before it will
+			 * use the shared path.
 			 *
 			 * NOTE the MGL_ prefixes on two entries are deliberate and must
 			 * stay: "GL_MGL_ARB_multitexture" CONTAINS "GL_ARB_multitexture"

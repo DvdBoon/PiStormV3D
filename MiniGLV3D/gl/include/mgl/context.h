@@ -877,19 +877,17 @@ struct GLcontext_t
 	const GLvoid   *EdgeFlagArrayPointer;  /* glEdgeFlagPointer, default NULL */
 	GLsizei         EdgeFlagArrayStride;   /* GL_EDGE_FLAG_ARRAY_STRIDE, as given, default 0 */
 
-	/* Three capabilities glEnable keeps as STATE ONLY. MGLSetState records
-	 * GL_INVALID_ENUM for a capability it does not know, so these three --
-	 * legal names with nothing for the driver to do -- are named explicitly
-	 * rather than turned into errors:
+	/* Three capabilities MGLSetState names explicitly, since it records
+	 * GL_INVALID_ENUM for one it does not know -- two of them STATE ONLY:
 	 *  - GL_POLYGON_OFFSET_LINE / GL_POLYGON_OFFSET_POINT offset polygons drawn
 	 *    in line or point polygon mode. GL_LINE draws as real lines here
 	 *    by the rasterizer's own fill bits (CFG_BITS, set in draw.c) rather
 	 *    than as offsettable polygons, so neither offset has anything to apply
 	 *    to. draw.c's depth offset reads PolygonOffsetFill_State, never these
 	 *    two, and must go on doing so.
-	 *  - GL_SHARED_TEXTURE_PALETTE_EXT picks the shared palette over per-texture
-	 *    ones. This driver has only the shared palette (GLColorTable), applied
-	 *    at upload, so it is in effect either way.
+	 *  - GL_SHARED_TEXTURE_PALETTE_EXT, which is not state only: enabled, the
+	 *    shared palette wins over a texture's own, and switching it expands
+	 *    every texture with both again (texture.c, tex_PalSharedChanged).
 	 * Stored so glIsEnabled and the getters answer truthfully. GL's default for
 	 * all three is disabled. Appended, like everything above. */
 	GLboolean       PolygonOffsetLine_State;
@@ -1485,6 +1483,11 @@ struct GLcontext_t
 	 * fragment shader discards a polygon's fragments whose bit is 0. */
 	ULONG                   PolygonStipple[32];
 	GLboolean               PolygonStipple_State;
+	/* GL_EXT_paletted_texture's per-texture state (texture.c, tex_PalSlot),
+	 * indexed by texture name, allocated at the first own palette or index
+	 * upload: each texture's own palette and its level 0 index image, kept so
+	 * the texels can be expanded again when the palette in effect changes. */
+	void                   *TexPalettes;
 };
 
 /* Stencil bitplanes in the framebuffer: none (see StencilTest_State). */
