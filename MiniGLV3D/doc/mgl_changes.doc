@@ -24,9 +24,9 @@ mgl.lib/--changelog--
 
 	1.29 (20261212) - 4 AREAS, one revision for the day.
 	
-	                  GPU BLOCKS THAT ARE OVERWRITTEN WHOLE COME FROM AN EXEC MEMORY POOL: a texture
-	                  rename's new block and the GPU copies of buffer objects and display lists, one pool
-	                  per context, not cleared. The driver keeps no recycled blocks of its own.
+	                  GPU BLOCKS THAT ARE OVERWRITTEN WHOLE ARE ALLOCATED UNCLEARED: a texture
+	                  rename's new block and the GPU copies of buffer objects and display lists come
+	                  from AllocVec without MEMF_CLEAR. The driver keeps no recycled blocks of its own.
 	
 	                  A CONTEXT FREES ITS OWN MEMORY WITHOUT WRITING INTO IT AFTERWARDS, in
 	                  mglDeleteContext and when a create fails.
