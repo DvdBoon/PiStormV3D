@@ -218,8 +218,8 @@ static void vbo_Rebase(GLcontext context, GLuint name, GLboolean deleted)
  * block is parked (v3d_texture_park_mem: released once a render wait has
  * retired the command list naming it) and a new one allocated; only if the
  * park list is full does this wait for the GPU instead. New copies come from
- * the recycling pool the drained blocks go to (v3d_mem_pool_alloc), so a
- * buffer rewritten every frame reuses its own earlier blocks.
+ * the device's exec memory pool (v3d_mem_pool_alloc), uncleared: every copy
+ * overwrites its whole block.
  */
 static void vbo_MemRelease(GLcontext context, v3d_mem *m, GLboolean gpu_idle)
 {

@@ -5394,6 +5394,17 @@ GLboolean MGLInitContext(GLcontext context)
 	return GL_TRUE;
 }
 
+/* Frees the context's own block. The device and the block's record both live
+ * IN that block, and v3d_mem_free clears the record after freeing it: freed
+ * through copies, nothing is written into the block once it is free. */
+static void ctx_FreeSelf(GLcontext context)
+{
+	V3DDevice device = context->device;
+	v3d_mem   self   = context->selfMem;
+
+	v3d_mem_free(&device, &self);
+}
+
 void *MGLCreateContext(int offx, int offy, int w, int h)
 {
 	GLcontext context;
@@ -5430,7 +5441,7 @@ void *MGLCreateContext(int offx, int offy, int w, int h)
 	{
 		E(("MGLCreateContext: v3d_init failed\n"));
 		E(("Error: v3d_init failed\n"));
-		v3d_mem_free(&context->device, &context->selfMem);
+		ctx_FreeSelf(context);
 		return NULL;
 	}
 	D(("MGLCreateContext: v3d_init OK\n"));
@@ -5440,7 +5451,7 @@ void *MGLCreateContext(int offx, int offy, int w, int h)
 		if (GL_FALSE == vid_OpenDisplay(context, w,h, GL_FALSE))
 		{
 			v3d_free(&context->device);
-			v3d_mem_free(&context->device, &context->selfMem);
+			ctx_FreeSelf(context);
 			E(("MGLCreateContext: vid_OpenDisplay failed\n"));
 			E(("Error: opening of display failed\n"));
 			return NULL;
@@ -5452,7 +5463,7 @@ void *MGLCreateContext(int offx, int offy, int w, int h)
 		if (GL_FALSE == vid_OpenWindow(context, w,h))
 		{
 			v3d_free(&context->device);
-			v3d_mem_free(&context->device, &context->selfMem);
+			ctx_FreeSelf(context);
 			E(("MGLCreateContext: vid_OpenWindow failed\n"));
 			E(("Error: opening of display failed\n"));
 			return NULL;
@@ -5535,14 +5546,14 @@ void *MGLCreateContextFromWindow(struct Window *window)
 	{
 		E(("MGLCreateContextFromWindow: v3d_init failed\n"));
 		E(("Error: v3d_init failed\n"));
-		v3d_mem_free(&context->device, &context->selfMem);
+		ctx_FreeSelf(context);
 		return NULL;
 	}
 
 	if (GL_FALSE == vid_AdoptWindow(context, window, w, h))
 	{
 		v3d_free(&context->device);
-		v3d_mem_free(&context->device, &context->selfMem);
+		ctx_FreeSelf(context);
 		E(("MGLCreateContextFromWindow: vid_AdoptWindow failed\n"));
 		E(("Error: could not render into the supplied window\n"));
 		return NULL;
@@ -5617,14 +5628,14 @@ void *MGLCreateContextFromBitMap(struct BitMap *bitmap)
 	{
 		E(("MGLCreateContextFromBitMap: v3d_init failed\n"));
 		E(("Error: v3d_init failed\n"));
-		v3d_mem_free(&context->device, &context->selfMem);
+		ctx_FreeSelf(context);
 		return NULL;
 	}
 
 	if (GL_FALSE == vid_AdoptBitMap(context, bitmap, w, h))
 	{
 		v3d_free(&context->device);
-		v3d_mem_free(&context->device, &context->selfMem);
+		ctx_FreeSelf(context);
 		E(("MGLCreateContextFromBitMap: vid_AdoptBitMap failed\n"));
 		E(("Error: could not render into the supplied bitmap\n"));
 		return NULL;
@@ -5775,7 +5786,7 @@ void MGLDeleteContext(GLcontext context)
 	if (mini_CurrentContext == context)
 		mini_CurrentContext = NULL;
 
-	v3d_mem_free(&context->device, &context->selfMem);
+	ctx_FreeSelf(context);
 }
 
 #define ED (flag == GL_TRUE?GL_TRUE:GL_FALSE)

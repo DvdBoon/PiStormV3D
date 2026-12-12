@@ -426,16 +426,15 @@ int  v3d_texture_rename(V3DDevice* device, V3DTexture* tex, int copy_old);
  * full, in which case the caller must fall back. */
 int  v3d_texture_park_mem(V3DDevice* device, v3d_mem* mem);
 
-/* Allocate `size` bytes of GPU memory, from the recycling pool when a drained
- * block of exactly that size is there (contents undefined: not cleared), else
- * with v3d_mem_alloc. For blocks that are parked and recreated at the same
- * size, as textures are on a rename. Returns 0 on success, -1 on failure. */
+/* Allocate `size` bytes of GPU memory from the device's exec memory pool
+ * (v3d_mem_allocvec.c), NOT cleared: for blocks the caller overwrites whole,
+ * as a rename's copy does. Freed with v3d_mem_free like any other block.
+ * Returns 0 on success, -1 on failure. */
 int  v3d_mem_pool_alloc(V3DDevice* device, v3d_mem* out, v3d_u32 size);
 
 /* Park a block that nothing will want back -- a deleted texture's, or the
- * level-0 block a mip-chain promotion left behind: the drain FREES it
- * instead of keeping it in the recycling pool, which only renames draw
- * from. Same return as v3d_texture_park_mem. */
+ * level-0 block a mip-chain promotion left behind. The drain frees it like
+ * every other parked block. Same return as v3d_texture_park_mem. */
 int  v3d_texture_retire_mem(V3DDevice* device, v3d_mem* mem);
 
 /* Everything parked so far may be named by the command list this present
@@ -450,7 +449,7 @@ void v3d_texture_parked_mark_submitted(V3DDevice* device);
  * render wait has actually succeeded. */
 void v3d_texture_drain_parked(V3DDevice* device);
 
-/* Teardown: release everything, submitted or not, plus the recycling pool. */
+/* Teardown: release every parked block of this device, submitted or not. */
 void v3d_texture_drain_parked_all(V3DDevice* device);
 
 /*

@@ -40,9 +40,57 @@
 #include <proto/exec.h>
 
 #include "../include/v3d_device.h"
+#include "../include/v3d_texture.h"   /* v3d_mem_pool_alloc */
 #include "v3d_debug.h"
 
 #define V3D_ALLOCVEC_ALIGN 64
+
+/* exec memory pool for blocks every user overwrites whole: texture renames and
+ * buffer and display-list GPU copies. AllocPooled clears nothing, which is what
+ * these blocks want. Bit 0 of ->handle marks a pooled block; its first longword
+ * holds the size FreePooled needs. The pool lives as long as the device. */
+#define V3D_POOL_PUDDLE (256 * 1024)
+#define V3D_POOL_THRESH (64 * 1024)
+
+int v3d_mem_pool_alloc(V3DDevice* device, v3d_mem* m, v3d_u32 size)
+{
+    struct ExecBase* const SysBase = device->sysbase;
+    ULONG total = (ULONG)size + V3D_ALLOCVEC_ALIGN + 4;
+    ULONG* raw;
+    ULONG aligned;
+
+    m->size = 0;
+    m->handle = 0;
+    m->busaddr = 0;
+    m->hostptr = 0;
+
+    if (!device->mempool)
+        device->mempool = CreatePool(MEMF_PUBLIC | MEMF_REVERSE, V3D_POOL_PUDDLE, V3D_POOL_THRESH);
+    if (!device->mempool)
+        return -1;
+    raw = (ULONG*)AllocPooled(device->mempool, total);
+    if (!raw)
+        return -1;
+    raw[0] = total;
+
+    aligned = ((ULONG)raw + 4 + V3D_ALLOCVEC_ALIGN - 1) & ~(V3D_ALLOCVEC_ALIGN - 1);
+    m->size = size;
+    m->handle = (unsigned)raw | 1;
+    m->hostptr = (void*)aligned;
+    m->busaddr = (unsigned)aligned;
+    device->BytesAllocated += m->size;
+    return 0;
+}
+
+/* Every pooled block must be freed before this. */
+void v3d_mem_pool_delete(V3DDevice* device)
+{
+    struct ExecBase* const SysBase = device->sysbase;
+
+    if (device->mempool)
+        DeletePool(device->mempool);
+    device->mempool = NULL;
+}
 
 void v3d_mem_free(V3DDevice* device, v3d_mem* m)
 {
@@ -52,7 +100,13 @@ void v3d_mem_free(V3DDevice* device, v3d_mem* m)
     {
         device->BytesAllocated -= m->size;
         D(("AllocVec-freeing %lu bytes, raw = %lx aligned = %lx\n", m->size, m->handle, (ULONG)m->hostptr));
-        FreeVec((APTR)m->handle);
+        if (m->handle & 1)
+        {
+            ULONG* raw = (ULONG*)(m->handle & ~1UL);
+            FreePooled(device->mempool, raw, raw[0]);
+        }
+        else
+            FreeVec((APTR)m->handle);
     }
     m->size = 0;
     m->handle = 0;

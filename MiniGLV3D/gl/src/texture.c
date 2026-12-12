@@ -653,9 +653,9 @@ void tex_FreeTextures(GLcontext context)
 		}
 	}
 
-	/* Release every parked block and the recycling pool, or a session's worth
-	 * of renamed allocations leaks. Unconditional: after the flush above there
-	 * is nothing left running that could name them. */
+	/* Release every parked block, or a session's worth of renamed allocations
+	 * leaks. Unconditional: after the flush above there is nothing left
+	 * running that could name them. */
 	v3d_texture_drain_parked_all(&context->device);
 }
 

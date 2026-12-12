@@ -607,9 +607,9 @@ struct GLcontext_t
 
 	/* This struct's own allocation record: MGLCreateContext and its
 	 * FromWindow/FromBitMap variants allocate the context with
-	 * v3d_mem_alloc (MEMF_CLEAR). Held directly on the struct so
-	 * MGLDeleteContext can free it via the normal
-	 * v3d_mem_free(device, &selfMem) path. */
+	 * v3d_mem_alloc (MEMF_CLEAR). Held directly on the struct;
+	 * ctx_FreeSelf (context.c) frees it through a copy, since the
+	 * record lives in the block it frees. */
 	v3d_mem                 selfMem;
 
 	struct Window *         v3dWindow;

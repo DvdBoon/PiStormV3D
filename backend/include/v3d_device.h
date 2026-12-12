@@ -31,12 +31,14 @@ typedef struct V3DDevice {
     v3d_u32 BytesAllocated;
     struct v3d_device_info deviceInfo;
     int counted;                     /* this device holds one of v3d_device.c's V3D users */
+    APTR mempool;                    /* exec memory pool of v3d_mem_pool_alloc's blocks */
 } V3DDevice;
 
 int  v3d_init(V3DDevice* device);
 void v3d_free(V3DDevice* device);
 int  v3d_mem_alloc(V3DDevice* device, v3d_mem* m, unsigned size);
 void v3d_mem_free(V3DDevice* device, v3d_mem* m);
+void v3d_mem_pool_delete(V3DDevice* device);
 int  v3d_qpu_active(V3DDevice* device);
 
 #endif /* V3D_DEVICE_H */

@@ -517,54 +517,20 @@ void v3d_texture_free(V3DDevice* device, V3DTexture* tex)
 /* Capped deliberately, and OVERFLOW IS NOT SILENT: v3d_texture_park_mem returns
  * failure, and v3d_texture_rename then fails so its caller falls back to the
  * synchronous pass split, which is slow but correct. */
-/* SIZED FOR SPEED, NOT FOR MEMORY. The target has RAM to spare and does not
- * have bandwidth to spare, so both caps are set well past any realistic
- * per-frame rename count; they exist to never be reached.
- *
- * Peak memory is roughly (renames per frame) x 2 x texture size, not
- * V3D_TEX_PARK_MAX x 2: blocks MOVE from the park list into the pool at the
- * drain, they do not accumulate in both. For a 128x128 texture (65,856 bytes)
- * even 200 renames a frame is about 26MB.
- *
- * THE POOL MUST NOT BE SMALLER THAN THE PARK LIST. A smaller pool throws every
- * drained block past its capacity at FreeVec and makes the next frame
- * re-AllocVec it -- with MEMF_REVERSE (a last-fit scan) and MEMF_CLEAR zeroing
- * a block about to be overwritten. Keep them equal.
+/* SIZED FOR SPEED, NOT FOR MEMORY: the cap exists to never be reached.
  *
  * 4096, A BOUND THAT CAN BE STATED. The list only accumulates between presents
  * -- gl_FramePresent marks every parked block submitted and the next successful
- * wait drains them -- so what matters is the most that can be parked in ONE
- * frame. For DELETES that is bounded: a texture is deleted once, so at most
- * textureObjectCount-1 of them, 4095 at the default name table. A whole level
- * teardown in a single frame fits exactly, which is the reachable case.
- *
- * RENAMES are not bounded that way (one texture can be renamed repeatedly), so
- * the list can still fill -- but a rename that cannot park fails SAFE: the
- * caller falls back to a synchronous pass split, slow and correct.
- * glDeleteTextures leaks a block it cannot park rather than freeing it.
- *
- * MEMORY COST: s_park 69,632 bytes and s_pool 65,536, so 135,168 together --
- * essentially all of this object's BSS, and the library's BSS total is 184,548
- * bytes. That makes them the largest BSS consumer in the driver by a wide
- * margin; the assembler's buffers no longer count, being allocated only while
- * a context's shaders assemble.
- *
- * AND NO FRAME TIME COST. Heretic II and Quake 2 are the heaviest rename
- * workloads there are -- the live renderers with the most per-frame
- * uploads -- so the deeper tail of tex_pool_alloc's linear scan is simply
- * never reached. The scan is O(pool depth) per rename and the pool fills to
- * roughly the renames in a frame, so it is quadratic in that count; no live
- * game gets near the deep end. g_mglv3d_texture_rename_fails leaving 0 is
- * what keeps that true: if it ever moves, bucket this pool by size the way
- * MESA's v3d_bo_cache does (size_list[] indexed by size/4096) instead of
- * tuning the cap. */
+ * wait drains them -- so what matters is the most parked in ONE frame. Deletes
+ * are bounded by the name table (4095 at the default); renames are not, but a
+ * rename that cannot park falls back to a synchronous pass split, and
+ * glDeleteTextures leaks a block it cannot park rather than freeing it. */
 #define V3D_TEX_PARK_MAX 4096
-#define V3D_TEX_POOL_MAX V3D_TEX_PARK_MAX
 
 typedef struct {
     v3d_mem mem;
     v3d_u8  submitted;   /* 1 once a CL that may name this block has been submitted */
-    v3d_u8  release;     /* 1: freed at the drain, never pooled (v3d_texture_retire_mem) */
+    v3d_u8  release;     /* 1: a retired block (v3d_texture_retire_mem), for the census */
     V3DDevice* owner;    /* the context (its device) whose command lists may name it */
 } v3d_parked_mem;
 
@@ -573,17 +539,6 @@ static int s_park_count = 0;
 /* Blocks parked and released, and drains run, since the library opened: what
  * glDeleteTextures' overflow report (v3d_texture_park_census) reads. */
 static ULONG s_parked_total, s_drained_total, s_drain_calls;
-
-/* Recycling pool, fed ONLY from the drain (never from the park -- a block still
- * in flight must not be handed back out). Keyed on exact requested size, which
- * is sufficient because tiling is a pure address permutation of
- * (width, height, cpp): two allocations of the same requested size and the same
- * dimensions have identical layout. It exists to dodge AllocVec's MEMF_CLEAR,
- * which would otherwise zero the whole block on every rename for nothing --
- * every caller either copies the old texels over the whole block or is about
- * to overwrite it. */
-static v3d_mem s_pool[V3D_TEX_POOL_MAX];
-static int s_pool_count = 0;
 
 /* Renames performed, monotonic. This is the direct measurement of how often the
  * hazard actually fires. Costs one increment on a path that is already
@@ -601,31 +556,6 @@ int g_mglv3d_texture_rename_fails = 0;
  * binned this frame will name. Should be 0 on any real workload: reaching it
  * needs more than V3D_TEX_PARK_MAX parks between two presents. */
 int g_mglv3d_texture_park_overflows = 0;
-
-static int tex_pool_alloc(V3DDevice* device, v3d_mem* out, v3d_u32 size)
-{
-    int i;
-
-    for (i = 0; i < s_pool_count; i++)
-    {
-        if (s_pool[i].size == size)
-        {
-            *out = s_pool[i];
-            s_pool[i] = s_pool[--s_pool_count];
-            return 0;
-        }
-    }
-    return v3d_mem_alloc(device, out, size);
-}
-
-/* The pool for other GPU blocks that
- * are parked and recreated at the same size -- buffer objects' GPU copies
- * (gl/src/buffer.c). Without it every parked copy would land in the pool and
- * stay there, matched by no texture's size. */
-int v3d_mem_pool_alloc(V3DDevice* device, v3d_mem* out, v3d_u32 size)
-{
-    return tex_pool_alloc(device, out, size);
-}
 
 static int tex_park(V3DDevice* device, v3d_mem* mem, v3d_u8 release)
 {
@@ -655,14 +585,8 @@ int v3d_texture_park_mem(V3DDevice* device, v3d_mem* mem)
     return tex_park(device, mem, 0);
 }
 
-/* THE POOL IS FOR SAME-SIZE RECREATIONS ONLY. tex_pool_alloc is called by
- * v3d_texture_rename and v3d_mem_pool_alloc (buffer objects' and display-list
- * blocks' GPU copies) -- v3d_texture_alloc and the mip-chain promotion
- * allocate fresh -- so a deleted texture's block that went into the pool stayed there,
- * allocated, until the context was deleted: each deleted 2048x2048 texture
- * kept its 16.8 MB, and a game that deletes its textures at every level change
- * gained the whole set each time. Such a block is parked only for the GPU's
- * sake and freed at the drain. */
+/* A deleted texture's block: parked only for the GPU's sake, freed at the
+ * drain. */
 int v3d_texture_retire_mem(V3DDevice* device, v3d_mem* mem)
 {
     return tex_park(device, mem, 1);
@@ -696,10 +620,7 @@ void v3d_texture_drain_parked(V3DDevice* device)
             continue;
         }
 
-        if (!s_park[i].release && s_pool_count < V3D_TEX_POOL_MAX)
-            s_pool[s_pool_count++] = s_park[i].mem;
-        else
-            v3d_mem_free(device, &s_park[i].mem);
+        v3d_mem_free(device, &s_park[i].mem);
 
         /* Swap-remove; do NOT advance i -- the element just moved into this
          * slot has not been tested yet. */
@@ -710,7 +631,7 @@ void v3d_texture_drain_parked(V3DDevice* device)
 
 /* What the park list holds, for glDeleteTextures' report when it overflows:
  * c[0] all blocks, c[1] this device's, c[2] of those submitted, c[3] of those
- * deletes (released at the drain, never pooled), c[4] blocks parked, c[5]
+ * deletes, c[4] blocks parked, c[5]
  * released and c[6] drains run since the library opened. Blocks of a device
  * no longer alive are among c[0] - c[1]: nothing drains them. */
 void v3d_texture_park_census(V3DDevice* device, ULONG* c)
@@ -751,10 +672,6 @@ void v3d_texture_drain_parked_all(V3DDevice* device)
         }
         i++;
     }
-
-    for (i = 0; i < s_pool_count; i++)
-        v3d_mem_free(device, &s_pool[i]);
-    s_pool_count = 0;
 }
 
 int v3d_texture_rename(V3DDevice* device, V3DTexture* tex, int copy_old)
@@ -771,7 +688,7 @@ int v3d_texture_rename(V3DDevice* device, V3DTexture* tex, int copy_old)
     /* Allocate BEFORE parking, so a failure leaves the texture exactly as it
      * was and the caller can fall back to the pass split. Same ordering
      * discipline v3d_texture_alloc_mipchain already uses. */
-    if (tex_pool_alloc(device, &tex->texture_mem, size) < 0)
+    if (v3d_mem_pool_alloc(device, &tex->texture_mem, size) < 0)
     {
         tex->texture_mem = old_mem;
         g_mglv3d_texture_rename_fails++;

@@ -353,6 +353,9 @@ void v3d_free(V3DDevice* device)
 {
     int ret;
 
+    /* This device's exec memory pool, whatever other contexts still run. */
+    v3d_mem_pool_delete(device);
+
     if (device->counted)
     {
         device->counted = 0;
