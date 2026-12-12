@@ -688,7 +688,7 @@ int v3d_texture_rename(V3DDevice* device, V3DTexture* tex, int copy_old)
     /* Allocate BEFORE parking, so a failure leaves the texture exactly as it
      * was and the caller can fall back to the pass split. Same ordering
      * discipline v3d_texture_alloc_mipchain already uses. */
-    if (v3d_mem_pool_alloc(device, &tex->texture_mem, size) < 0)
+    if (v3d_mem_alloc_uncleared(device, &tex->texture_mem, size) < 0)
     {
         tex->texture_mem = old_mem;
         g_mglv3d_texture_rename_fails++;

@@ -218,8 +218,7 @@ static void vbo_Rebase(GLcontext context, GLuint name, GLboolean deleted)
  * block is parked (v3d_texture_park_mem: released once a render wait has
  * retired the command list naming it) and a new one allocated; only if the
  * park list is full does this wait for the GPU instead. New copies come from
- * the device's exec memory pool (v3d_mem_pool_alloc), uncleared: every copy
- * overwrites its whole block.
+ * v3d_mem_alloc_uncleared: every copy overwrites its whole block.
  */
 static void vbo_MemRelease(GLcontext context, v3d_mem *m, GLboolean gpu_idle)
 {
@@ -253,7 +252,7 @@ static const GLubyte *vbo_GpuCopy(GLcontext context, MGLBufferObject *b)
 
 	vbo_MemRelease(context, &b->gpu, GL_FALSE);
 	len = ((ULONG)b->size + 3) & ~3UL;
-	if (v3d_mem_pool_alloc(&context->device, &b->gpu, len) != 0)
+	if (v3d_mem_alloc_uncleared(&context->device, &b->gpu, len) != 0)
 	{
 		b->gpu.hostptr = 0;
 		return NULL;
@@ -303,7 +302,7 @@ static const GLubyte *vbo_GpuRaw(GLcontext context, MGLBufferObject *b)
 
 	vbo_MemRelease(context, &b->raw, GL_FALSE);
 	len = ((ULONG)b->size + 3) & ~3UL;
-	if (v3d_mem_pool_alloc(&context->device, &b->raw, len) != 0)
+	if (v3d_mem_alloc_uncleared(&context->device, &b->raw, len) != 0)
 	{
 		b->raw.hostptr = 0;
 		return NULL;
@@ -393,7 +392,7 @@ int vbo_GpuIndices(GLcontext context, GLenum type, GLintptr offset, GLsizei coun
 	{
 		vbo_MemRelease(context, &b->idx_gpu, GL_FALSE);
 		len = ((ULONG)b->size + 3) & ~3UL;
-		if (v3d_mem_pool_alloc(&context->device, &b->idx_gpu, len) != 0)
+		if (v3d_mem_alloc_uncleared(&context->device, &b->idx_gpu, len) != 0)
 		{
 			b->idx_gpu.hostptr = 0;
 			return 0;

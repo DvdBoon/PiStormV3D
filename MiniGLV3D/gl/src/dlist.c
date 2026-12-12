@@ -1053,7 +1053,7 @@ static const GLubyte *dl_GpuCopy(GLcontext context, dl_batch *b)
         }
         dl_QuadOrder(b, order);
     }
-    if (v3d_mem_pool_alloc(&context->device, &b->gpu, len) != 0)
+    if (v3d_mem_alloc_uncleared(&context->device, &b->gpu, len) != 0)
     {
         free(order);
         b->gpu.hostptr = 0;

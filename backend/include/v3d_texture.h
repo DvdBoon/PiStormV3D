@@ -412,11 +412,11 @@ int  v3d_texture_rename(V3DDevice* device, V3DTexture* tex, int copy_old);
  * full, in which case the caller must fall back. */
 int  v3d_texture_park_mem(V3DDevice* device, v3d_mem* mem);
 
-/* Allocate `size` bytes of GPU memory from the device's exec memory pool
- * (v3d_mem_allocvec.c), NOT cleared: for blocks the caller overwrites whole,
+/* Allocate `size` bytes of GPU memory with AllocVec (v3d_mem_allocvec.c),
+ * NOT cleared: for blocks the caller overwrites whole,
  * as a rename's copy does. Freed with v3d_mem_free like any other block.
  * Returns 0 on success, -1 on failure. */
-int  v3d_mem_pool_alloc(V3DDevice* device, v3d_mem* out, v3d_u32 size);
+int  v3d_mem_alloc_uncleared(V3DDevice* device, v3d_mem* out, v3d_u32 size);
 
 /* Park a block that nothing will want back -- a deleted texture's, or the
  * level-0 block a mip-chain promotion left behind. The drain frees it like
