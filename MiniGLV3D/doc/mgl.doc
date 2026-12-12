@@ -629,8 +629,7 @@ mgl.lib/MGLCreateContextFromBitMap
 		context - Pointer to the created context, or NULL on failure.
 		
 		NOTES
-		This is MiniGLV3D's own entry point. No existing MiniGL program
-		expects it.
+		This is MiniGLV3D's own entry point.
 		
 		The bytes-per-pixel requirement is checked off the lock's
 		bytes-per-row, NOT off GetBitMapAttr(BMA_DEPTH): a truecolour bitmap
@@ -824,10 +823,6 @@ mgl.lib/MGLDeleteContext
 		calling each published setter in turn. MGLResizeContext keeps the
 		settings, because it keeps the context, and none of them is read after
 		context creation.
-
-		A program that exits WITHOUT deleting its context still leaves
-		them set. The close-desktop proposal is additionally consumed when
-		the display opens, so that one is covered either way.
 		
 		mini_CurrentContext is cleared, so gl.h's gl* macros have no
 		dangling pointer to dereference afterwards. It is a library-side
@@ -2561,9 +2556,7 @@ mgl.lib/glBlendFunc
 		The constant-colour factors (GL_CONSTANT_COLOR and the rest) are
 		GL 1.2 and are absent.
 
-		Every blended draw goes to the fixed-function hardware blend unit;
-		the software-blend shader variants exist in the assembler but are not
-		selected anywhere.
+		Every blended draw goes to the fixed-function hardware blend unit.
 
 		There is a fast path: an unchanged pair returns before any enum is
 		mapped, which matters because games re-assert the same blend
@@ -3401,7 +3394,7 @@ mgl.lib/glFogf
 		and the fog fragment uniforms are built from it on every draw; eye-
 		space distance is not remapped.
 
-		The fog distance is the eye-space |z|, as Mesa takes it by default:
+		The fog distance is the eye-space |z|:
 		derived from the clip w under a perspective projection and from the
 		window depth under glOrtho. A projection whose last row (under
 		glOrtho, whose third row) carries x or y terms, a modelview whose last
@@ -7914,8 +7907,7 @@ mgl.lib/glTexCoord4f
 		multiplies x, y and z by it, so without this an infinity would not stay
 		in the texture coordinate: a zero q would reach the GPU as a NaN
 		POSITION. GL leaves q = 0 undefined, so any finite answer conforms. The
-		threshold is 1.0e-8, which is the Glide shim's own guard on oow rather
-		than a number chosen here.
+		threshold is 1.0e-8, the Glide shim's own guard on oow.
 
 		IF YOU ARE WRITING ORDINARY GL CODE, DO NOT USE THIS FUNCTION. Passing
 		GL's own arguments -- true s and t with q as the homogeneous divisor --
@@ -7937,13 +7929,6 @@ mgl.lib/glTexCoord4f
 		carrying s, t and q as three components with a fragment divide, which
 		also unblocks the GL_Q and GL_R texture coordinate generation planes.
 
-		EVEN THE GLIDE SHIM NOW ROUTES AROUND THIS. BRender's 3dfx shim has
-		three paths and two of them avoid glTexCoord4f entirely, using
-		glTexCoord2f with a reconstructed w and either glVertex4f or glVertex3f;
-		its own comment says some MiniGL backends interpolate the explicit
-		texture q incorrectly while the homogeneous vertex path works. Only its
-		legacy fallback still passes sow, tow and oow here.
-		
 		The raw s and t, undivided, are what the array gather falls back on,
 		so mixing glTexCoord4f with glArrayElement gathers the pre-divided
 		values.
@@ -10296,8 +10281,7 @@ mgl.lib/glBitmap
 		Unpacked as GL unpacks GL_BITMAP: rows padded to GL_UNPACK_ALIGNMENT
 		bytes, GL_UNPACK_ROW_LENGTH and the skips in bits, the first row the
 		bottom one, the most significant bit first unless GL_UNPACK_LSB_FIRST.
-		The lower-left corner is floor(raster position - origin), as MESA
-		places it.
+		The lower-left corner is floor(raster position - origin).
 
 		Each run of set bits in a row is one quad in window space at the
 		raster depth, in the raster colour, through the application's depth,
@@ -10372,7 +10356,7 @@ mgl.lib/glCompressedTexImage2D
 
 		NOTES
 		THE BLOCKS ARE KEPT AS THEY ARE: the four S3TC formats are the TMU's
-		BC1, BC2 and BC3, laid out in 4x4 blocks as MESA lays them out. DXT1
+		BC1, BC2 and BC3, laid out in 4x4 blocks. DXT1
 		RGB reads alpha 1; DXT1 RGBA's transparent texels read alpha 0.
 		GL_COMPRESSED_TEXTURE_FORMATS lists the four.
 
@@ -10455,8 +10439,7 @@ mgl.lib/glTexImage3D
 		NOTES
 		Each slice is converted as glTexImage2D converts an image, with
 		GL_UNPACK_IMAGE_HEIGHT rows a slice and GL_UNPACK_SKIP_IMAGES slices
-		skipped, and stored as RGBA8 slices laid out as MESA lays out a 3D
-		texture. GL_MAX_3D_TEXTURE_SIZE answers 256.
+		skipped, and stored as RGBA8 slices. GL_MAX_3D_TEXTURE_SIZE answers 256.
 
 		A unit with GL_TEXTURE_3D enabled, and no cube map enabled, samples
 		the texture at s, t and r through the extended draw (see glTexEnvi), r
@@ -10950,13 +10933,12 @@ mgl.lib/gluNewQuadric
 		and the call returns without drawing.
 
 		That it is reported on the GL context, not through GLU, is worth
-		knowing. GLU itself defines nothing for a NULL quadric -- SGI's
-		implementation dereferences it -- and the quadric's own error
-		callback cannot be the channel, because the object that would
-		carry it is exactly what is missing. The GL error flag is the one
-		channel that exists. Note the consequence for the other direction:
-		a program that checks glGetError around its GL calls can see an
-		error raised by a GLU call.
+		knowing. GLU itself defines nothing for a NULL quadric, and the
+		quadric's own error callback cannot be the channel, because the
+		object that would carry it is exactly what is missing. The GL error
+		flag is the one channel that exists. Note the consequence for the
+		other direction: a program that checks glGetError around its GL
+		calls can see an error raised by a GLU call.
 
 		This applies to gluDeleteQuadric too, which may surprise: deleting
 		NULL is not the harmless no-op that free(NULL) is, because reaching
@@ -11174,7 +11156,7 @@ mgl.lib/gluQuadricOrientation
 		surfaces, which matters to an application using GL_CULL_FACE: the
 		normal and the face direction never disagree.
 		
-		One deliberate divergence from GLU survives, in the cone: for
+		There is one deliberate divergence from GLU, in the cone: for
 		GLU_INSIDE on a TAPERED cone the z part of the side normal is
 		negated along with the xy part, where GLU negates only xy and
 		leaves its zNormal alone. GLU's own sphere and disc negate fully,
@@ -12291,9 +12273,7 @@ mgl.lib/glutSolidCube
 		normal it emits is its n[0] = (-1,0,0); the face ORDER here
 		reproduces that. An application that draws afterwards without
 		setting a normal inherits the value, which is exactly what
-		GL_SPHERE_MAP texgen consumes. freeglut cannot arbitrate any of
-		these leftover normals, because its solids go through vertex
-		arrays and vertex arrays never set a current normal.
+		GL_SPHERE_MAP texgen consumes.
 		
 		Every face is wound counter-clockwise seen from outside, so
 		GL_CULL_FACE behaves as expected; an application is free to flip
@@ -12377,12 +12357,10 @@ mgl.lib/glutSolidCone
 		stacks - subdivisions along z, passed to gluCylinder
 		
 		NOTES
-		THE BASE DISC IS DRAWN, AND DRAWN FIRST. The references disagree
-		on whether a solid cone has a base at all: GLUT 3.7 draws none, so
-		its cone viewed from below vanishes under GL_CULL_FACE, while
-		freeglut draws one as its first strip. Keeping the disc follows
-		freeglut and closes the solid; drawing it FIRST is what leaves a
-		side normal current on return, which is the value GLUT 3.7 leaves.
+		THE BASE DISC IS DRAWN, AND DRAWN FIRST. GLUT 3.7 draws no base, so
+		its cone viewed from below vanishes under GL_CULL_FACE; the disc
+		closes the solid, and drawing it FIRST is what leaves a side normal
+		current on return, which is the value GLUT 3.7 leaves.
 		
 		THE CURRENT NORMAL LEFT ON RETURN is therefore gluCylinder's last
 		column normal, (0, f*height/L, f*base/L) with
@@ -12396,14 +12374,12 @@ mgl.lib/glutSolidCone
 		rejects a negative height and draws nothing.
 		
 		slices below 3 is raised to 3. stacks below 1 DRAWS NOTHING AT ALL:
-		this returns before the base disc, which is what GLUT, GLU and
-		freeglut all do for it -- GLUT's own glutSolidCone is a bare
-		gluCylinder call and gluCylinder rejects stacks below 1. Returning
-		later would leave a lone base disc, a partial figure no reference
-		draws. SLICES IS CLAMPED ONCE, FOR BOTH
-		HALVES -- the wall gluCylinder draws and the base disc -- so a large
-		slices cannot cost the disc vertices with GL_OUT_OF_MEMORY flagged while
-		the wall stays whole.
+		this returns before the base disc, as GLUT does -- its
+		glutSolidCone is a bare gluCylinder call and gluCylinder rejects
+		stacks below 1 -- so no lone base disc is drawn. SLICES IS CLAMPED
+		ONCE, FOR BOTH HALVES -- the wall gluCylinder draws and the base
+		disc -- so a large slices cannot cost the disc vertices with
+		GL_OUT_OF_MEMORY flagged while the wall stays whole.
 
 		The clamp is the TIGHTER of the two bounds and is applied before
 		either half is drawn. The disc is a GL_TRIANGLE_FAN of slices+2
@@ -12458,8 +12434,7 @@ mgl.lib/glutSolidTorus
 		to 2pi instead would leave (1, 0, 0) and match no reference.
 		
 		GLUT's y is NEGATED in both the vertex and the normal, so the ring
-		angle runs clockwise seen from +z; freeglut uses +sin. The point
-		set is the same torus either way, the traversal direction is not.
+		angle runs clockwise seen from +z.
 		
 		SIDES IS CLAMPED to the largest a quad strip can carry. A band is
 		2*(sides+1) vertices, and a vertex past MGL_VB_GROW_MAX is dropped with
