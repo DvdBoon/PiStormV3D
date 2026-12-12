@@ -22,7 +22,7 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
-	1.29 (20261212) - 2 AREAS, one revision for the day.
+	1.29 (20261212) - 3 AREAS, one revision for the day.
 	
 	                  GPU BLOCKS THAT ARE OVERWRITTEN WHOLE COME FROM AN EXEC MEMORY POOL: a texture
 	                  rename's new block and the GPU copies of buffer objects and display lists, one pool
@@ -30,6 +30,10 @@ mgl.lib/--changelog--
 	
 	                  A CONTEXT FREES ITS OWN MEMORY WITHOUT WRITING INTO IT AFTERWARDS, in
 	                  mglDeleteContext and when a create fails.
+	
+	                  EACH TEXTURE HAS ITS OWN PALETTE, AND THE SHARED ONE WINS OVER IT WHILE
+	                  GL_SHARED_TEXTURE_PALETTE_EXT IS ENABLED. A palette change, or switching it,
+	                  recolours the resident textures it applies to.
 
 	1.28 (20261210) - 5 AREAS, one revision for the day.
 	

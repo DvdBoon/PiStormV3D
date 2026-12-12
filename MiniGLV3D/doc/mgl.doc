@@ -1614,10 +1614,10 @@ mgl.lib/MGLSetState
 		as real lines and points rather than as offsettable polygons, so
 		neither has anything to apply to. The depth offset reads
 		GL_POLYGON_OFFSET_FILL only.
-		GL_SHARED_TEXTURE_PALETTE_EXT - this driver has only the shared
-		palette, applied at upload, so it is in effect either way.
-		These three are named explicitly rather than left to fall through
+		These two are named explicitly rather than left to fall through
 		to GL_INVALID_ENUM, and glIsEnabled answers them truthfully.
+		GL_SHARED_TEXTURE_PALETTE_EXT, by contrast, is acted on: enabled,
+		the shared palette wins over a texture's own (see glColorTable).
 		
 		REFUSED, against GL 1.1: GL_POLYGON_SMOOTH, GL_TEXTURE_1D and
 		GL_AUTO_NORMAL record GL_INVALID_ENUM. All of them ARE token values in
@@ -2795,20 +2795,19 @@ mgl.lib/glColorTable
 		data - the palette entries
 
 		NOTES
-		There is ONE palette per context, shared by every texture -- the
-		GL_EXT_shared_texture_palette semantics, not
-		GL_EXT_paletted_texture's per-texture palettes, although both names
-		are advertised by glGetString(GL_EXTENSIONS). All three targets write
-		that one palette; GL_TEXTURE_2D is accepted because it is
-		GL_EXT_paletted_texture's own target and refusing it leaves a client
-		using the advertised extension with a sticky GL_INVALID_OPERATION.
+		THE BOUND TEXTURE'S OWN PALETTE OR THE SHARED ONE. GL_TEXTURE_2D with
+		a texture bound sets that texture's own palette
+		(GL_EXT_paletted_texture); GL_COLOR_TABLE and
+		GL_SHARED_TEXTURE_PALETTE_EXT, or GL_TEXTURE_2D with no texture
+		bound, set the shared one. A texture shows its own palette, or the
+		shared one while GL_SHARED_TEXTURE_PALETTE_EXT is enabled or when it
+		has none of its own.
 
-		A program that sets its palette before each upload still gets a
-		per-texture RESULT, because the indices are expanded through whichever
-		palette is current at the time of the upload. What cannot be honoured
-		is a palette changed AFTER a texture is resident: the index image is
-		not retained, so nothing re-expands. Such a texture has to be
-		uploaded again.
+		A PALETTE CHANGE RECOLOURS RESIDENT TEXTURES. Level 0's indices are
+		kept, so changing a palette, or switching
+		GL_SHARED_TEXTURE_PALETTE_EXT, expands every texture it applies to
+		again; a draw made earlier in the frame keeps the colours it was drawn
+		with. Higher mip levels keep the palette they were uploaded with.
 
 		DELIBERATE DEVIATION FROM THE SPEC: for format GL_RGBA the source is
 		read as A,R,G,B, where GL defines R,G,B,A.
@@ -3268,10 +3267,8 @@ mgl.lib/glEnable
 		enabling them is not an error, with nothing for the driver to do:
 		GL_POLYGON_OFFSET_LINE and GL_POLYGON_OFFSET_POINT (a line- or
 		point-mode polygon is drawn as real lines or points, not as an
-		offsettable polygon, so neither has anything to apply to) and
-		GL_SHARED_TEXTURE_PALETTE_EXT (the shared palette is the only palette
-		there is, so it is in effect either way). All three are answered
-		truthfully by glIsEnabled and the getters.
+		offsettable polygon, so neither has anything to apply to). Both are
+		answered truthfully by glIsEnabled and the getters.
 
 		ACCEPTED, STORED, AND READ BY NOTHING: MGL_PERSPECTIVE_MAPPING. There
 		is no toggle to drive -- perspective correction is not optional on this
@@ -3951,13 +3948,10 @@ mgl.lib/glGetString
 		"GL_ARB_multitexture" as a substring, so strstr-based detection still
 		finds it, while an exact-match test does not.
 
-		GL_EXT_paletted_texture is listed although the palette is per CONTEXT,
-		not per texture. glColorTable accepts that extension's own
-		GL_TEXTURE_2D target, and a program that sets its palette before each
-		upload gets a per-texture result, because the indices are expanded
-		through the palette current at upload time. What the advertisement
-		overstates is a palette changed AFTER a texture is resident, which
-		this driver cannot honour, glColorSubTableEXT included, and
+		GL_EXT_paletted_texture gives each texture its own palette (glColorTable's
+		GL_TEXTURE_2D target), and a palette changed after a texture is
+		resident recolours its level 0; higher mip levels keep the palette
+		they were uploaded with. What the advertisement overstates is
 		GL_TEXTURE_INDEX_SIZE_EXT, which does not exist.
 
 		GL_EXTENSIONS does not list GL_ARB_vertex_blend or
@@ -10067,8 +10061,9 @@ mgl.lib/glColorSubTable
 		(GL_EXT_paletted_texture).
 
 		INPUTS
-		target - GL_COLOR_TABLE, GL_SHARED_TEXTURE_PALETTE_EXT or GL_TEXTURE_2D,
-		       each the context's one palette, as for glColorTable
+		target - GL_COLOR_TABLE or GL_SHARED_TEXTURE_PALETTE_EXT, the shared
+		         palette; GL_TEXTURE_2D, the bound texture's own when it has
+		         one, else the shared palette
 		start - the first entry to replace
 		count - how many
 		format, type - as glColorTable takes them
@@ -10077,8 +10072,8 @@ mgl.lib/glColorSubTable
 		NOTES
 		The entries are converted as glColorTable converts them, to the
 		table's own base format, and a GL_RGBA source is read A,R,G,B as
-		there. Like glColorTable it reaches the textures uploaded afterwards:
-		the indices are expanded at upload.
+		there. Like glColorTable it recolours the resident textures the
+		palette applies to.
 
 		An unknown target, format or type records GL_INVALID_ENUM; a negative
 		start or count, or an end past the table's width, GL_INVALID_VALUE.
