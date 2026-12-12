@@ -22,7 +22,7 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
-	1.29 (20261212) - 8 AREAS, one revision for the day.
+	1.29 (20261212) - 9 AREAS, one revision for the day.
 	
 	                  GPU BLOCKS THAT ARE OVERWRITTEN WHOLE ARE ALLOCATED UNCLEARED: a texture
 	                  rename's new block and the GPU copies of buffer objects and display lists come
@@ -52,6 +52,9 @@ mgl.lib/--changelog--
 	                  A TEXTURE UPLOAD, A BUFFER OBJECT'S GPU COPY AND A DISPLAY LIST'S GPU COPY MAKE NO
 	                  CACHE CALL OF THEIR OWN: the clean of the whole data cache before every submit
 	                  covers what the CPU wrote.
+
+	                  glDrawPixels' OWN TEXTURE IS RENAMED WITHOUT A COPY before a tile of its size is
+	                  uploaded into it, when level 0 is all it holds: the upload writes every byte.
 
 	1.28 (20261210) - 5 AREAS, one revision for the day.
 	
