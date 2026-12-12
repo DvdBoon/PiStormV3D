@@ -3636,8 +3636,8 @@ mgl.lib/glGetBooleanv
 		TEXTURE UNITS AND TEXTURES: GL_MAX_TEXTURE_UNITS_ARB answers 4, and
 		GL_ACTIVE_TEXTURE_ARB and GL_CLIENT_ACTIVE_TEXTURE_ARB the selected
 		units as GL_TEXTUREn_ARB; GL_MAX_CUBE_MAP_TEXTURE_SIZE answers 4096, a
-		face being a 2D texture's level 0, and
-		GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT 16.
+		face being a 2D texture's level 0, GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT
+		16, and GL_MAX_TEXTURE_LOD_BIAS_EXT 15.
 
 		FRAMEBUFFER OBJECTS: GL_FRAMEBUFFER_BINDING_EXT and
 		GL_RENDERBUFFER_BINDING_EXT answer the bound names,
@@ -3936,8 +3936,9 @@ mgl.lib/glGetString
 		GL_EXT_bgra (see glTexImage2D and glReadPixels), GL_EXT_rescale_normal
 		(see glLightfv), GL_SGIS_texture_lod (see glTexParameteri),
 		GL_EXT_separate_specular_color (see glLightModelf),
-		GL_ARB_texture_border_clamp and GL_EXT_texture_filter_anisotropic
-		(see glTexParameteri), GL_ARB_texture_env_combine,
+		GL_ARB_texture_border_clamp, GL_EXT_texture_filter_anisotropic and
+		GL_ARB_texture_mirrored_repeat (see glTexParameteri),
+		GL_EXT_texture_lod_bias (see glTexEnvfv), GL_ARB_texture_env_combine,
 		GL_ARB_texture_env_dot3 and GL_ARB_texture_env_crossbar (see
 		glTexEnvi), GL_ARB_texture_cube_map and GL_EXT_texture_cube_map (see
 		glBindTexture), GL_ARB_texture_compression and
@@ -5135,7 +5136,9 @@ mgl.lib/glTexEnvfv
 		colour GL_BLEND blends toward.
 		
 		INPUTS
-		target - GL_TEXTURE_ENV, the only accepted value
+		target - GL_TEXTURE_ENV, or GL_TEXTURE_FILTER_CONTROL_EXT with pname
+		         GL_TEXTURE_LOD_BIAS_EXT (GL_EXT_texture_lod_bias): the
+		         active unit's LOD bias, params[0], held to +-15
 		pname - GL_TEXTURE_ENV_COLOR, GL_TEXTURE_ENV_MODE, or a GL_COMBINE
 		        parameter (see glTexEnvi), the two scales as floats
 		params - pointer to four GLfloats; one for the mode
@@ -5182,7 +5185,8 @@ mgl.lib/glTexEnvi
 		fragment colour.
 
 		INPUTS
-		target - GL_TEXTURE_ENV, the only accepted value
+		target - GL_TEXTURE_ENV, or GL_TEXTURE_FILTER_CONTROL_EXT for the LOD
+		         bias (see glTexEnvfv)
 		pname - GL_TEXTURE_ENV_MODE, or one of GL_COMBINE's parameters (NOTES);
 		        GL_TEXTURE_ENV_COLOR needs four floats, so glTexEnvfv takes it
 		param - GL_MODULATE, GL_DECAL, GL_REPLACE, GL_BLEND, GL_ADD or
@@ -5275,8 +5279,9 @@ mgl.lib/glTexEnvi
 		unit the call addresses. No texture need be bound: the value is kept until
 		one is.
 
-		glTexEnvf and glTexEnviv are macros over this function; glTexEnvfv is its
-		own entry point. There is no glGetTexEnv.
+		glTexEnviv is a macro over this function. glTexEnvf keeps its float: its
+		own function, and for a library client glTexEnvfv's entry point.
+		There is no glGetTexEnv.
 
 		SEEALSO
 		glTexParameteri(), glTexImage2D(), glEnable()
@@ -5561,8 +5566,9 @@ mgl.lib/glTexParameteri
 		the edge under GL_LINEAR is not done; GL_CLAMP_TO_BORDER
 		(GL_ARB_texture_border_clamp, 0x812D) maps to the hardware's border,
 		which samples GL_TEXTURE_BORDER_COLOR outside [0,1] -- see
-		glTexParameterfv. Any other value records GL_INVALID_ENUM and leaves
-		the mode unchanged.
+		glTexParameterfv; GL_MIRRORED_REPEAT (GL_ARB_texture_mirrored_repeat,
+		0x8370) maps to the hardware's mirror. Any other value records
+		GL_INVALID_ENUM and leaves the mode unchanged.
 
 		GL_EXT_texture_filter_anisotropic: GL_TEXTURE_MAX_ANISOTROPY_EXT below
 		1 records GL_INVALID_VALUE and above 16 is 16; GL's default, 1, is
