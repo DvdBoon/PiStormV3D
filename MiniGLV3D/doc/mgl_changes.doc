@@ -22,12 +22,16 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
-	1.30 (20261213) - 1 AREA, one revision for the day.
+	1.30 (20261213) - 2 AREAS, one revision for the day.
 
 	                  EVERY BLENDED DRAW BLENDS EXCEPT THOSE glVertexBlendARB LISTS: immediate mode,
 	                  display lists, client arrays, any weight or index type and every primitive go
 	                  through the skinned shaders, copied per primitive. A glWeight or glMatrixIndex
 	                  call between glBegin and glEnd applies from the next vertex on.
+
+	                  BLENDED DRAWS WITH TEXTURE UNITS, CUBE MAPS AND TEXTURE MATRICES BLEND: every unit,
+	                  environment mode and combine, cube maps, texture matrices and clip planes, for
+	                  every kind of draw.
 
 	1.29 (20261212) - 10 AREAS, one revision for the day.
 	

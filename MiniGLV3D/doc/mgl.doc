@@ -9667,12 +9667,11 @@ mgl.lib/glVertexBlendARB
 
 		EVERY DRAW BLENDS -- immediate mode, display lists, glArrayElement,
 		glDrawArrays and glDrawElements from client memory or buffer objects,
-		every primitive, GL_FLAT -- EXCEPT a lit draw, a second texture unit,
-		an extended draw other than one a clip plane, the logic op or the
-		stipple alone makes (see glTexEnvi), texgen, a texture matrix,
-		GL_REPLACE or GL_DECAL, a four-component vertex array or a glVertex4
-		w other than 1, a smooth point, and a GL_LINE or GL_POINT polygon
-		mode. Those are DRAWN UNBLENDED, by GL_MODELVIEW alone.
+		every primitive, GL_FLAT, every texture unit, environment mode and
+		combine, cube maps, texture matrices, clip planes, the logic op and the
+		stipple -- EXCEPT a lit draw, texgen, a four-component vertex array or
+		a glVertex4 w other than 1, a smooth point, and a GL_LINE or GL_POINT
+		polygon mode. Those are DRAWN UNBLENDED, by GL_MODELVIEW alone.
 
 		glDrawArrays, and glDrawElements with a GL_ELEMENT_ARRAY_BUFFER bound,
 		of points, lines, line strips, triangles, triangle strips, triangle
