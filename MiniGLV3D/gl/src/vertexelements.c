@@ -57,6 +57,8 @@ extern void d_DrawLineLoop(GLcontext context);
 extern void d_DrawTrianglesLocked(GLcontext context, int nidx, GLenum type, const GLvoid *indices, int first);
 extern const GLvoid *vbo_ResolveIndices(GLcontext context, const GLvoid *indices);   /* buffer.c */
 extern int d_DrawElementsVBO(GLcontext context, GLenum mode, GLsizei count, GLenum type, const GLvoid *indices);   /* draw.c */
+extern int d_SkinDraw(GLcontext context, GLenum mode, int n, int (*fetch)(GLcontext, int, int, void *),
+                      void *u, int log);   /* draw.c */
 
 /* Tells draw.c where its real-w answer comes from for the draw inside the
  * bracket: 1 when GatherVertexFromIndex or a specialised gather
@@ -675,6 +677,18 @@ static int DrawLockedTriangles(GLcontext context, int count, GLenum type, const 
 	return 1;
 }
 
+/* d_SkinDraw's fetch: the element index k names into VertexBuffer[slot]. */
+typedef struct { GLenum type; const GLvoid *indices; int ae; } ve_skin_args;
+
+static int ve_SkinFetch(GLcontext context, int k, int slot, void *u)
+{
+	const ve_skin_args *a = (const ve_skin_args *)u;
+	int e = ReadIndex(a->type, a->indices, k);
+
+	GatherVertexFromIndex(context, slot, e, a->ae ? k : -1);
+	return e;
+}
+
 void GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLenum type, const GLvoid *indices)
 {
 	int chunk_cap;
@@ -753,6 +767,20 @@ void GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLenum type, 
 	if (!fromArrayElement && context->ArrayBufferOf[0] &&
 	    d_DrawElementsVBO(context, mode, count, type, indices_arg))
 		return;
+
+	/* Vertex blending the direct path did not take (draw.c, d_SkinDraw); a
+	 * glArrayElement block takes the values not from an array from its glBegin log. */
+	if (context->VertexBlend_State)
+	{
+		ve_skin_args a;
+
+		a.type = type;
+		a.indices = indices;
+		a.ae = fromArrayElement;
+		mglv3d_ub2f_sync(context);
+		if (d_SkinDraw(context, mode, count, ve_SkinFetch, &a, fromArrayElement))
+			return;
+	}
 
 	mglv3d_ub2f_sync(context);
 

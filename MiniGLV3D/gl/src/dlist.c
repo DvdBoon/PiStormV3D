@@ -204,6 +204,8 @@ extern int  g_mglv3d_first_colour_vertex;   /* vertexbuffer_min.c */
 static GLcontext s_gpu_context;
 
 extern void MGLFlushPendingRender(GLcontext context);   /* context.c */
+extern int d_SkinDraw(GLcontext context, GLenum mode, int n, int (*fetch)(GLcontext, int, int, void *),
+                      void *u, int log);   /* draw.c */
 extern int  d_DrawBatchDirect(GLcontext context, GLenum mode, GLuint nverts, const GLubyte *gpu);   /* draw.c */
 
 static void dl_FreeGpu(dl_batch *b, GLboolean gpu_idle)
@@ -1148,7 +1150,7 @@ static void dl_ReplayBatch(GLcontext context, dl_batch *b)
      * while that is the normal its GPU copy baked in (or no copy exists yet:
      * it is made now, with this one); otherwise through the gathers. Compared
      * as bytes, which keeps float code out of GLCallList. */
-    if (b->direct_ok
+    if (!context->VertexBlend_State && b->direct_ok
         && !(b->norm_prefix > 0 && context->Lighting_State && b->gpu.hostptr
              && memcmp(&b->gpu_n0, &b->norms[0], sizeof(MGLNormal)) != 0)
         && (b->colour_agnostic || b->own_uniform || context->ShadeModel != GL_FLAT)
@@ -1247,6 +1249,9 @@ static void dl_ReplayBatch(GLcontext context, dl_batch *b)
         GLDrawElements(context, b->primitive, (GLsizei)b->nverts,
                        GL_UNSIGNED_INT, b->elems);
     }
+    else if (context->VertexBlend_State &&
+             d_SkinDraw(context, b->primitive, (int)b->nverts, NULL, NULL, 1))
+        ;   /* drawn blended, with the current weights and indices (draw.c) */
     else if (b->draw != NULL)
     {
         context->CurrentDraw = b->draw;

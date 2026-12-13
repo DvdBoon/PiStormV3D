@@ -25,6 +25,8 @@
 #include "sysinc.h"
 #include <string.h>
 
+extern void d_SkinLog(GLcontext context, int after);   /* draw.c */
+
 static void p_Identity(Matrix *m)
 {
 	int i;
@@ -231,6 +233,8 @@ static void p_SetWeights(GLcontext context, GLint size, const GLfloat *w)
 	GLfloat sum = 0.0f;
 	int i;
 
+	if (context->CurrentPrimitive != GL_BASE && context->VertexBlend_State)
+		d_SkinLog(context, 0);
 	if (size < 1 || size > MGL_MAX_VERTEX_UNITS || w == NULL ||
 	    (context->WeightSumUnity_State && size == MGL_MAX_VERTEX_UNITS))
 	{
@@ -245,6 +249,8 @@ static void p_SetWeights(GLcontext context, GLint size, const GLfloat *w)
 	}
 	if (context->WeightSumUnity_State)
 		context->CurrentWeight[size] = 1.0f - sum;
+	if (context->CurrentPrimitive != GL_BASE && context->VertexBlend_State)
+		d_SkinLog(context, 1);
 }
 
 /* Integer weights convert as colours do (GL 1.1 table 2.6): unsigned to
@@ -379,6 +385,8 @@ static void p_SetIndices(GLcontext context, GLint size, const GLuint *idx)
 {
 	int i;
 
+	if (context->CurrentPrimitive != GL_BASE && context->VertexBlend_State)
+		d_SkinLog(context, 0);
 	if (size < 1 || size > MGL_MAX_VERTEX_UNITS)
 	{
 		GLFlagError(context, 1, GL_INVALID_VALUE);
@@ -386,6 +394,8 @@ static void p_SetIndices(GLcontext context, GLint size, const GLuint *idx)
 	}
 	for (i = 0; i < size; i++)
 		context->CurrentMatrixIndex[i] = (GLubyte)(idx[i] < MGL_MAX_PALETTE_MATRICES ? idx[i] : 0);
+	if (context->CurrentPrimitive != GL_BASE && context->VertexBlend_State)
+		d_SkinLog(context, 1);
 }
 
 void GLMatrixIndexubvARB(GLcontext context, GLint size, const GLubyte *indices)

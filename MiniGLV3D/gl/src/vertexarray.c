@@ -102,6 +102,8 @@ extern unsigned long g_mglv3d_lock_epoch;   /* vertexelements.c */
 extern const GLvoid *vbo_ResolveArray(GLcontext context, int slot, const GLvoid *pointer);
 extern void vbo_RecordInterleaved(GLcontext context);
 extern int d_DrawArraysVBO(GLcontext context, GLenum mode, GLint first, GLsizei count);   /* draw.c */
+extern int d_SkinDraw(GLcontext context, GLenum mode, int n, int (*fetch)(GLcontext, int, int, void *),
+                      void *u, int log);   /* draw.c */
 
 /* Can this draw's attribute records read the app's arrays directly?
  *
@@ -1301,6 +1303,15 @@ __attribute__((noinline)) int mglv3d_gather_fast_indexed(GLcontext context, GLen
 }
 
 
+/* d_SkinDraw's fetch: array element first + k into VertexBuffer[slot]. */
+static int va_SkinFetch(GLcontext context, int k, int slot, void *u)
+{
+	int e = *(const GLint *)u + k;
+
+	GatherVertexFromArray(context, slot, e);
+	return e;
+}
+
 void GLDrawArrays(GLcontext context, GLenum mode, GLint first, GLsizei count)
 {
 	int chunk_cap;
@@ -1358,6 +1369,14 @@ void GLDrawArrays(GLcontext context, GLenum mode, GLint first, GLsizei count)
 	 * the state allows (draw.c, d_DrawArraysVBO), gathered below when not. */
 	if (context->ArrayBufferOf[0] && d_DrawArraysVBO(context, mode, first, count))
 		return;
+
+	/* Vertex blending the direct path did not take (draw.c, d_SkinDraw). */
+	if (context->VertexBlend_State)
+	{
+		mglv3d_ub2f_sync(context);
+		if (d_SkinDraw(context, mode, count, va_SkinFetch, &first, 0))
+			return;
+	}
 
 	mglv3d_ub2f_sync(context);
 

@@ -7299,6 +7299,445 @@ int d_DrawElementsVBO(GLcontext context, GLenum mode, GLsizei count, GLenum type
 }
 
 /*
+ * A BLENDED DRAW THE DIRECT PATH DOES NOT TAKE (GL_ARB_vertex_blend,
+ * GL_ARB_matrix_palette): immediate mode, display lists, client arrays, any
+ * weight or index type, every primitive. Each primitive becomes independent
+ * points, lines or triangles in GL's vertex order, packed in the direct path's
+ * layout into the frame's state memory, and d_DirectEmit draws them with the
+ * skinned shaders. GL_FLAT gives a primitive's vertices its provoking colour.
+ */
+typedef struct
+{
+	GLint   at;                                 /* the first vertex the values apply to */
+	GLfloat w[MGL_MAX_VERTEX_UNITS];
+	GLubyte m[MGL_MAX_VERTEX_UNITS];
+} d_skin_log;
+
+typedef struct
+{
+	int (*fetch)(GLcontext context, int k, int slot, void *u);   /* NULL: VertexBuffer[k] as it is */
+	void *u;
+	const GLubyte *wbase, *ibase;               /* the weight and index arrays; NULL: not from an array */
+	int log;                                    /* values not from an array come from the glBegin log */
+} d_skin_src;
+
+extern const GLubyte *vbo_DataAt(GLcontext context, GLuint name, GLintptr offset);   /* buffer.c */
+
+/* palette.c, a weight or index call between glBegin and glEnd under
+ * GL_VERTEX_BLEND_ARB: before the change (keeps the values glBegin began
+ * with) and after it (the new values, from the next vertex on). */
+void d_SkinLog(GLcontext context, int after)
+{
+	d_skin_log *l;
+
+	if (!after)
+	{
+		if (context->SkinLogN == 0)
+		{
+			memcpy(context->SkinStartWeight, context->CurrentWeight, sizeof(context->SkinStartWeight));
+			memcpy(context->SkinStartIndex, context->CurrentMatrixIndex, sizeof(context->SkinStartIndex));
+		}
+		return;
+	}
+	if (context->SkinLogN >= context->SkinLogCap)
+	{
+		GLint cap = context->SkinLogCap ? context->SkinLogCap * 2 : 64;
+		d_skin_log *n = (d_skin_log *)malloc((size_t)cap * sizeof(d_skin_log));
+
+		if (n == NULL)
+			return;
+		if (context->SkinLog != NULL)
+		{
+			memcpy(n, context->SkinLog, (size_t)context->SkinLogN * sizeof(d_skin_log));
+			free(context->SkinLog);
+		}
+		context->SkinLog = n;
+		context->SkinLogCap = cap;
+	}
+	l = (d_skin_log *)context->SkinLog + context->SkinLogN++;
+	l->at = (GLint)context->VertexBufferPointer;
+	memcpy(l->w, context->CurrentWeight, sizeof(l->w));
+	memcpy(l->m, context->CurrentMatrixIndex, sizeof(l->m));
+}
+
+/* The context's end (context.c, after tex_FreeTextures). */
+void d_SkinFree(GLcontext context)
+{
+	free(context->SkinLog);
+	context->SkinLog = NULL;
+	context->SkinLogN = context->SkinLogCap = 0;
+}
+
+/* Multi-byte array data honours MGL_ARRAY_TRANSFORMATIONS' little-endian
+ * promise, as the gathers do (vertexarray.c, v_LoadU32). */
+static ULONG d_SkinU32(const GLubyte *p, int le)
+{
+	ULONG v = *(const ULONG *)p;
+
+	return le ? LE32(v) : v;
+}
+
+static ULONG d_SkinU16(const GLubyte *p, int le)
+{
+	UWORD v = *(const UWORD *)p;
+
+	return le ? (ULONG)(((v >> 8) | (v << 8)) & 0xFFFF) : (ULONG)v;
+}
+
+static GLdouble d_SkinF64(const GLubyte *p, int le)
+{
+	union { GLubyte b[8]; GLdouble d; } v;
+	int i;
+
+	for (i = 0; i < 8; i++)
+		v.b[i] = p[le ? 7 - i : i];
+	return v.d;
+}
+
+/* Element e's weights as floats, with glWeight*vARB's integer conversions. */
+static void d_SkinWeightsAt(GLcontext context, const GLubyte *base, int e, GLfloat *w)
+{
+	const int le = (context->VertexArrayPipeline == GL_FALSE);
+	GLenum t = context->WeightArrayType;
+	int n = context->WeightArraySize, i;
+	int ts = (t == GL_BYTE || t == GL_UNSIGNED_BYTE) ? 1 : (t == GL_SHORT || t == GL_UNSIGNED_SHORT) ? 2
+	       : (t == GL_DOUBLE) ? 8 : 4;
+	const GLubyte *p = base + (size_t)e * (size_t)(context->WeightArrayStride ? context->WeightArrayStride : n * ts);
+
+	for (i = 0; i < MGL_MAX_VERTEX_UNITS; i++, p += ts)
+	{
+		union { ULONG u; GLfloat f; } v;
+
+		if (i >= n)
+		{
+			w[i] = 0.0f;
+			continue;
+		}
+		switch (t)
+		{
+			case GL_BYTE:           w[i] = (2.0f * (GLfloat)*(const GLbyte *)p + 1.0f) / 255.0f; break;
+			case GL_UNSIGNED_BYTE:  w[i] = (GLfloat)*p / 255.0f; break;
+			case GL_SHORT:          w[i] = (2.0f * (GLfloat)(GLshort)d_SkinU16(p, le) + 1.0f) / 65535.0f; break;
+			case GL_UNSIGNED_SHORT: w[i] = (GLfloat)d_SkinU16(p, le) / 65535.0f; break;
+			case GL_INT:            w[i] = (GLfloat)((2.0 * (double)(GLint)d_SkinU32(p, le) + 1.0) / 4294967295.0); break;
+			case GL_UNSIGNED_INT:   w[i] = (GLfloat)((double)d_SkinU32(p, le) / 4294967295.0); break;
+			case GL_DOUBLE:         w[i] = (GLfloat)d_SkinF64(p, le); break;
+			default:                v.u = d_SkinU32(p, le); w[i] = v.f; break;
+		}
+	}
+}
+
+/* Element e's palette indices; one past the palette reads 0, as glMatrixIndex*vARB. */
+static void d_SkinIndicesAt(GLcontext context, const GLubyte *base, int e, GLubyte *m)
+{
+	const int le = (context->VertexArrayPipeline == GL_FALSE);
+	GLenum t = context->MatrixIndexArrayType;
+	int n = context->MatrixIndexArraySize, i;
+	int ts = (t == GL_UNSIGNED_BYTE) ? 1 : (t == GL_UNSIGNED_SHORT) ? 2 : 4;
+	const GLubyte *p = base + (size_t)e * (size_t)(context->MatrixIndexArrayStride ? context->MatrixIndexArrayStride : n * ts);
+
+	for (i = 0; i < MGL_MAX_VERTEX_UNITS; i++, p += ts)
+	{
+		ULONG v;
+
+		if (i >= n)
+		{
+			m[i] = 0;
+			continue;
+		}
+		v = (t == GL_UNSIGNED_BYTE) ? (ULONG)*p : (t == GL_UNSIGNED_SHORT) ? d_SkinU16(p, le) : d_SkinU32(p, le);
+		m[i] = (GLubyte)(v < MGL_MAX_PALETTE_MATRICES ? v : 0);
+	}
+}
+
+/* Source vertex k, its weights and indices: from the arrays, else the glBegin
+ * log (the last call at or before k), else the current values. */
+static const MGLVertex *d_SkinVertex(GLcontext context, const d_skin_src *s, int k, int slot,
+                                     GLfloat *w, GLubyte *m)
+{
+	const MGLVertex *v;
+	int e = -1;
+
+	if (s->fetch)
+	{
+		e = s->fetch(context, k, slot, s->u);
+		v = &context->VertexBuffer[slot];
+	}
+	else
+		v = &context->VertexBuffer[k];
+
+	if (!s->wbase || !s->ibase)
+	{
+		const GLfloat *cw = context->CurrentWeight;
+		const GLubyte *cm = context->CurrentMatrixIndex;
+
+		if (s->log && context->SkinLogN > 0)
+		{
+			const d_skin_log *lg = (const d_skin_log *)context->SkinLog;
+			int lo = 0, hi = context->SkinLogN - 1, f = -1;
+
+			while (lo <= hi)
+			{
+				int mid = (lo + hi) >> 1;
+
+				if (lg[mid].at <= k)
+				{
+					f = mid;
+					lo = mid + 1;
+				}
+				else
+					hi = mid - 1;
+			}
+			cw = (f >= 0) ? lg[f].w : context->SkinStartWeight;
+			cm = (f >= 0) ? lg[f].m : context->SkinStartIndex;
+		}
+		if (!s->wbase)
+			memcpy(w, cw, sizeof(GLfloat) * MGL_MAX_VERTEX_UNITS);
+		if (!s->ibase)
+			memcpy(m, cm, MGL_MAX_VERTEX_UNITS);
+	}
+	if (s->wbase)
+		d_SkinWeightsAt(context, s->wbase, e, w);
+	if (s->ibase)
+		d_SkinIndicesAt(context, s->ibase, e, m);
+	return v;
+}
+
+/* Primitive i of `mode` over n vertices, as an independent one: its vertices
+ * into k[], its provoking vertex into *pk (GL's flat-shading vertex); returns
+ * its vertex count, 0 past the last. Quads split along 0-2, keeping GL's order. */
+static int d_SkinPrim(GLenum mode, int n, int i, int *k, int *pk)
+{
+	int q = i >> 1;
+
+	switch (mode)
+	{
+		case GL_POINTS:
+			if (i >= n) return 0;
+			k[0] = *pk = i;
+			return 1;
+		case GL_LINES:
+			if (i >= n / 2) return 0;
+			k[0] = 2 * i; k[1] = *pk = 2 * i + 1;
+			return 2;
+		case GL_LINE_STRIP:
+			if (i >= n - 1) return 0;
+			k[0] = i; k[1] = *pk = i + 1;
+			return 2;
+		case GL_LINE_LOOP:
+			if (n < 2 || i >= n) return 0;
+			k[0] = i; k[1] = *pk = (i + 1 < n) ? i + 1 : 0;
+			return 2;
+		case GL_TRIANGLES:
+			if (i >= n / 3) return 0;
+			k[0] = 3 * i; k[1] = 3 * i + 1; k[2] = *pk = 3 * i + 2;
+			return 3;
+		case GL_TRIANGLE_STRIP:
+			if (i >= n - 2) return 0;
+			k[0] = (i & 1) ? i + 1 : i; k[1] = (i & 1) ? i : i + 1; k[2] = *pk = i + 2;
+			return 3;
+		case GL_TRIANGLE_FAN:
+			if (i >= n - 2) return 0;
+			k[0] = 0; k[1] = i + 1; k[2] = *pk = i + 2;
+			return 3;
+		case GL_POLYGON:
+			if (i >= n - 2) return 0;
+			k[0] = *pk = 0; k[1] = i + 1; k[2] = i + 2;
+			return 3;
+		case GL_QUADS:
+			if (q >= n / 4) return 0;
+			*pk = 4 * q + 3;
+			k[0] = 4 * q; k[1] = 4 * q + ((i & 1) ? 2 : 1); k[2] = 4 * q + ((i & 1) ? 3 : 2);
+			return 3;
+		case GL_QUAD_STRIP:
+			if (q >= (n - 2) / 2) return 0;
+			*pk = 2 * q + 3;
+			k[0] = 2 * q; k[1] = (i & 1) ? 2 * q + 3 : 2 * q + 1; k[2] = (i & 1) ? 2 * q + 2 : 2 * q + 3;
+			return 3;
+	}
+	return 0;
+}
+
+/* The colour as RGBA bytes, truncated as backend.fixed_color is (dlist.c). */
+static void d_SkinColour(UBYTE *b, const MGLColor *c)
+{
+	const GLfloat f[4] = { c->r, c->g, c->b, c->a };
+	int i;
+
+	for (i = 0; i < 4; i++)
+		b[i] = (UBYTE)(f[i] <= 0.0f ? 0 : f[i] >= 1.0f ? 255 : (int)(f[i] * 255.0f));
+}
+
+/* GL_FLAT's colours are already per vertex, so the chunk draws smooth. */
+static int d_SkinEmit(GLcontext context, d_vbo_draw *d, UBYTE prim, int n)
+{
+	GLenum shade = context->ShadeModel;
+	int ok;
+
+	d->max_index = (ULONG)n - 1;
+	context->ShadeModel = GL_SMOOTH;
+	ok = d_DirectEmit(context, d, prim, n);
+	context->ShadeModel = shade;
+	return ok;
+}
+
+/*
+ * 1: drawn (or nothing to draw); 0: a shape the skinned shaders do not draw --
+ * lit, a unit above 0, texgen, a texture matrix, GL_REPLACE or GL_DECAL, a
+ * real w, a smooth point or wireframe -- which the caller draws unblended.
+ * fetch gathers source vertex k into VertexBuffer[slot] and returns its array
+ * element; NULL takes VertexBuffer[k] as it is. log: values not from an array
+ * come from the glBegin log.
+ */
+int d_SkinDraw(GLcontext context, GLenum mode, int n, int (*fetch)(GLcontext, int, int, void *), void *u, int log)
+{
+	V3DContext *backend = &context->backend;
+	volatile v_TexMatrix tm;
+	V3DTexture *t0, *t1;
+	d_skin_src s;
+	d_vbo_draw d;
+	UBYTE prim, pcol[4];
+	int textured, flat, per, cap, total, done = 0, o = 0, c = 0, i, j, nv, pk, k[3], drew = 0;
+	FLOAT *pos = NULL, *tex = NULL, *wgt = NULL;
+	UBYTE *col = NULL, *mix = NULL;
+
+	if (context->Lighting_State || WIREFRAME_WANTED(context) || context->ExtTexDraw ||
+	    v_TexGenActive(context) || v_TexMatrixActive(context, &tm) || s_seq == NULL)
+		return 0;
+	if (mode == GL_POINTS && context->PointSmooth_State)
+		return 0;
+	if (fetch ? (context->ArrayPointer.vertexsize == 4) : (context->VBRealW != GL_FALSE))
+		return 0;
+	if (fetch && context->VertexBufferSize < 2)
+		return 0;
+	t0 = (context->Texture2D_State[0] == GL_TRUE) ? context->textureObjects[context->CurrentBinding] : NULL;
+	if (t0 != NULL && t0->width == 0)
+		t0 = NULL;
+	t1 = (context->Texture2D_State[1] == GL_TRUE) ? context->textureObjects[context->VirtualBinding] : NULL;
+	if (t1 != NULL && t1->width != 0)
+		return 0;
+	textured = (t0 != NULL);
+	if (textured && (context->TexEnv[0] == GL_REPLACE || context->TexEnv[0] == GL_DECAL))
+		return 0;
+
+	memset(&s, 0, sizeof(s));
+	s.fetch = fetch;
+	s.u = u;
+	s.log = log;
+	if (fetch && context->WeightArray_State)
+		s.wbase = context->WeightBuffer ? vbo_DataAt(context, context->WeightBuffer, (GLintptr)context->WeightArrayPointer)
+		                                : (const GLubyte *)context->WeightArrayPointer;
+	if (fetch && context->MatrixPalette_State && context->MatrixIndexArray_State)
+		s.ibase = context->MatrixIndexBuffer ? vbo_DataAt(context, context->MatrixIndexBuffer, (GLintptr)context->MatrixIndexArrayPointer)
+		                                     : (const GLubyte *)context->MatrixIndexArrayPointer;
+
+	prim = (mode == GL_POINTS) ? V3D_PRIM_POINTS
+	     : (mode == GL_LINES || mode == GL_LINE_STRIP || mode == GL_LINE_LOOP) ? V3D_PRIM_LINES : V3D_PRIM_TRIANGLES;
+	per = (prim == V3D_PRIM_POINTS) ? 1 : (prim == V3D_PRIM_LINES) ? 2 : 3;
+	flat = (context->ShadeModel == GL_FLAT);
+	cap = (s_seq_size / 6) * 6;
+	for (total = 0; (nv = d_SkinPrim(mode, n, total, k, &pk)) > 0; total++)
+		;
+	total *= per;
+	if (cap < 6)
+		return 0;
+
+	memset(&d, 0, sizeof(d));
+	d.colour = 1;
+	d.col_stride = 4;
+	d.pos_stride = 12;
+	d.tex_stride = 8;
+	d.skin = 1;
+	d.wgt_stride = 16;
+	d.mix_stride = 4;
+	d.wsize = s.wbase ? context->WeightArraySize : MGL_MAX_VERTEX_UNITS;
+	d.isize = s.ibase ? context->MatrixIndexArraySize : MGL_MAX_VERTEX_UNITS;
+
+	d_FrameBegin(context);
+	for (i = 0; (nv = d_SkinPrim(mode, n, i, k, &pk)) > 0; i++)
+	{
+		if (o + nv > c)
+		{
+			UBYTE *blk;
+
+			if (o > 0)
+			{
+				if (!d_SkinEmit(context, &d, prim, o))
+					return drew;
+				drew = 1;
+				done += o;
+			}
+			c = (total - done < cap) ? total - done : cap;
+			blk = (UBYTE *)v3d_cl_claim_fast(&context->device, &backend->state_mem[backend->build_slot],
+			                                 &backend->state_buf[backend->build_slot], (ULONG)c * 44 + 16,
+			                                 &backend->frame);
+			if (blk == NULL)
+				return drew;
+			pos = (FLOAT *)(((ULONG)blk + 15) & ~15UL);
+			tex = pos + 3 * c;
+			wgt = tex + 2 * c;
+			col = (UBYTE *)(wgt + 4 * c);
+			mix = col + 4 * c;
+			d.pos = pos;
+			d.tex = textured ? tex : NULL;
+			d.col = col;
+			d.wgt = wgt;
+			d.mix = context->MatrixPalette_State ? mix : NULL;
+			o = 0;
+		}
+		if (flat)
+		{
+			GLfloat w[MGL_MAX_VERTEX_UNITS];
+			GLubyte m[MGL_MAX_VERTEX_UNITS];
+
+			d_SkinColour(pcol, &d_SkinVertex(context, &s, pk, 1, w, m)->color);
+		}
+		for (j = 0; j < nv; j++, o++)
+		{
+			GLfloat w[MGL_MAX_VERTEX_UNITS];
+			GLubyte m[MGL_MAX_VERTEX_UNITS];
+			const MGLVertex *v = d_SkinVertex(context, &s, k[j], 0, w, m);
+			int q;
+
+			swap_float32_into(&pos[3 * o + 0], v->v.x);
+			swap_float32_into(&pos[3 * o + 1], v->v.y);
+			swap_float32_into(&pos[3 * o + 2], v->v.z);
+			if (textured)
+			{
+				swap_float32_into(&tex[2 * o + 0], v->v.u0);
+				swap_float32_into(&tex[2 * o + 1], v->v.v0);
+			}
+			if (flat)
+				memcpy(&col[4 * o], pcol, 4);
+			else
+				d_SkinColour(&col[4 * o], &v->color);
+			for (q = 0; q < MGL_MAX_VERTEX_UNITS; q++)
+			{
+				swap_float32_into(&wgt[4 * o + q], w[q]);
+				mix[4 * o + q] = m[q];
+			}
+		}
+	}
+	if (o > 0)
+	{
+		if (!d_SkinEmit(context, &d, prim, o))
+			return drew;
+		drew = 1;
+	}
+	return (total == 0) ? 1 : drew;
+}
+
+/* GLEnd, under GL_VERTEX_BLEND_ARB: the primitive blended when its shape
+ * allows (1), else 0 and GLEnd draws it unblended; the log is done either way. */
+int d_SkinEnd(GLcontext context)
+{
+	int done = d_SkinDraw(context, context->CurrentPrimitive, (int)context->VertexBufferPointer, NULL, NULL, 1);
+
+	context->SkinLogN = 0;
+	return done;
+}
+
+/*
  * Points and lines under GL_FLAT with per-vertex colours (a vertex colour other
  * than the current colour, or lighting): a point takes its own colour, drawn
  * smooth -- one vertex, nothing to interpolate; a line segment its provoking

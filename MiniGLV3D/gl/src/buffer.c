@@ -271,6 +271,15 @@ static const GLubyte *vbo_GpuCopy(GLcontext context, MGLBufferObject *b)
  * GPU copy plus the slot's offset. NULL when the slot is a client array or
  * the copy cannot be made; the draw then takes the gathers.
  */
+/* A buffer's own store at an offset, for CPU readers of an array set while it was
+ * bound (draw.c, d_SkinDraw); NULL when it has none. */
+const GLubyte *vbo_DataAt(GLcontext context, GLuint name, GLintptr offset)
+{
+	MGLBufferObject *b = vbo_Get(context, name);
+
+	return (b && b->data) ? b->data + offset : NULL;
+}
+
 const GLubyte *vbo_GpuSlot(GLcontext context, int slot)
 {
 	MGLBufferObject *b = vbo_Get(context, context->ArrayBufferOf[slot]);

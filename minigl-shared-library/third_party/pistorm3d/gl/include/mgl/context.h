@@ -1461,6 +1461,14 @@ struct GLcontext_t
 	 * 1 to 3 (texture.c, tex_TexMatrixChanged): what sends their draws to the
 	 * extended path, tested without reading the matrix. */
 	GLuint                  TexMatNotIdentity;
+	/* GL_VERTEX_BLEND_ARB in immediate mode (draw.c, d_SkinLog): each glWeight or
+	 * glMatrixIndex call between glBegin and glEnd, with the vertex it starts at, and
+	 * the values glBegin began with. SkinLog holds SkinLogCap entries. */
+	void *                  SkinLog;
+	GLint                   SkinLogN;
+	GLint                   SkinLogCap;
+	GLfloat                 SkinStartWeight[MGL_MAX_VERTEX_UNITS];
+	GLubyte                 SkinStartIndex[MGL_MAX_VERTEX_UNITS];
 };
 
 /* Stencil bitplanes in the framebuffer: none (see StencilTest_State). */

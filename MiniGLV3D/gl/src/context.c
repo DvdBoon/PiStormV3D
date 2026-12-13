@@ -183,6 +183,7 @@
 #include "../../backend/hw/v3d_hw.h"
 #include "../../backend/hw/v3d_regs.h"
 #include "../../backend/hw/v3d_submit_timeout.h"
+extern void d_SkinFree(GLcontext context);   /* draw.c */
 /*
  * gl_FramePresent and MGLFlushPendingRender wait for the GPU only through
  * the bounded-timeout functions (v3d_wait_binning_timeout/
@@ -912,6 +913,7 @@ static void vid_CloseDisplay(GLcontext context, GLboolean keep_backend)
 	if (!keep_backend)
 	{
 		tex_FreeTextures(context);
+		d_SkinFree(context);
 		v3d_context_free(&context->device, &context->backend);
 	}
 
@@ -1432,6 +1434,7 @@ static void vid_CloseWindow(GLcontext context)
 
 
 	tex_FreeTextures(context);
+	d_SkinFree(context);
 	D(("vid_CloseWindow: after tex_FreeTextures\n"));
 
 

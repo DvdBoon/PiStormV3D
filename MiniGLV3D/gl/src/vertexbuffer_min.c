@@ -53,6 +53,8 @@
 #include <string.h>
 #include "../../backend/hw/v3d_debug.h"
 
+extern int d_SkinEnd(GLcontext context);   /* draw.c */
+
 extern void fog_Set(GLcontext context);
 extern void GLDrawElements(GLcontext context, GLenum mode, GLsizei count, GLenum type, const GLvoid *indices);
 extern GLboolean mgl_GrowVertexBuffer(GLcontext context);   /* context.c */
@@ -231,6 +233,7 @@ void GLEnd(GLcontext context)
 {
 	if(context->VertexBufferPointer == 0)
 	{
+		context->SkinLogN = 0;
 		context->CurrentPrimitive = GL_BASE;
 		return;
 	}
@@ -263,6 +266,7 @@ void GLEnd(GLcontext context)
 	 */
 	if (dl_CaptureBatch(context))
 	{
+		context->SkinLogN = 0;
 		context->CurrentPrimitive = GL_BASE;
 		return;
 	}
@@ -270,6 +274,7 @@ void GLEnd(GLcontext context)
 	if (context->UsedArrayElement)
 	{
 		GLDrawElements(context, context->CurrentPrimitive, context->VertexBufferPointer, GL_UNSIGNED_INT, context->ElementIndex);
+		context->SkinLogN = 0;
 		context->CurrentPrimitive = GL_BASE;
 		return;
 	}
@@ -298,7 +303,9 @@ void GLEnd(GLcontext context)
 		MGLLockDisplay(context);
 #endif
 
-	if (context->CurrentDraw)
+	if (context->VertexBlend_State && d_SkinEnd(context))
+		;   /* drawn blended (draw.c) */
+	else if (context->CurrentDraw)
 	{
 		context->CurrentDraw(context);
 	}
