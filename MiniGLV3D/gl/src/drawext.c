@@ -2102,8 +2102,9 @@ void mglv3d_ExtSkinNormal(GLcontext context, const MGLVertex* v, FLOAT* a, int c
  * A SKINNED draw for the generated program: a buffer-object one with a clip
  * plane, the logic op or a stippled polygon (draw.c's d_ExtDraw, for a
  * D_SR_SKIN draw), or a packed one (d->ext, draw.c's d_SkinDraw), which may
- * also sample any units, be lit and generate coordinates (texgen; the normal
- * in d->ext_nrm when lit or a mode reads it). Smooth -- a lit GL_FLAT one
+ * also sample any units, be lit, generate coordinates (texgen; the normal
+ * in d->ext_nrm when lit or a mode reads it) and carry a real w (d->realw,
+ * the position x,y,z,w). Smooth -- a lit GL_FLAT one
  * with its colour varyings flat while g_mglv3d_flat_hw is set -- with the
  * skinned vertex shader and the distances added. FALSE: a shape this does
  * not cover, nothing claimed, and the caller draws it unblended -- a smooth
@@ -2194,6 +2195,7 @@ GLboolean mglv3d_ExtEmitSkin(GLcontext context, const d_vbo_draw* d, UBYTE primT
 	key.lit        = (UBYTE)(lit ? (lit_n ? lit_n : 1) : 0);
 	key.local      = (UBYTE)lit_local;
 	key.clip       = (UBYTE)nclip;
+	key.real_w     = (UBYTE)(d->realw ? 1 : 0);
 	key.flags      = (UBYTE)(V3D_GEN_F_SKIN | (D_STIPPLED(context, primType) ? V3D_GEN_F_STIPPLE : 0) |
 	                         (colmat ? V3D_GEN_F_COLMAT : 0) | ((lit_spot && !lit_local) ? V3D_GEN_F_SPOT : 0) |
 	                         (sepspec ? V3D_GEN_F_SEPSPEC : 0));
@@ -2265,9 +2267,11 @@ GLboolean mglv3d_ExtEmitSkin(GLcontext context, const d_vbo_draw* d, UBYTE primT
 		shader->turn_off_early_z_test = prog->zwrite ? TRUE : FALSE;
 		shader->fragment_shader_does_z_writes = prog->zwrite ? TRUE : FALSE;
 		/* The skinned coordinate shader reads 3 + 4 + 1 = 8 words, one
-		 * sector; the vertex shader 12 and the coordinates, its output never
-		 * less; past sixteen input words, mglv3d_ExtEmit's 1. */
-		shader->coordinate_shader_output_vpm_segment_size = 1;
+		 * sector, or with a real w 9, two: its output never less, its input
+		 * MESA's 1 for a shared block. The vertex shader 12 and the
+		 * coordinates, its output never less; past sixteen input words,
+		 * mglv3d_ExtEmit's 1. */
+		shader->coordinate_shader_output_vpm_segment_size = d->realw ? 2 : 1;
 		shader->coordinate_shader_input_vpm_segment_size = 1;
 		shader->vertex_shader_output_vpm_segment_size = (ow > 16) ? (ow + 7) / 8 : 2;
 		shader->vertex_shader_input_vpm_segment_size = (prog->in_words > 16) ? 1 : (prog->in_words + 7) / 8;
@@ -2299,8 +2303,9 @@ GLboolean mglv3d_ExtEmitSkin(GLcontext context, const d_vbo_draw* d, UBYTE primT
 		attrs.overflowed = 0;
 		backend->current_buf = &attrs;
 		wn = d->wsize;
-		glShaderStateAttributeRecord(backend, d->pos, FALSE, FALSE, FALSE, v3d_VEC_3,
-		                              v3d_ATTRIBUTE_FLOAT, 3, 3, 0, d->pos_stride, d->max_index);
+		glShaderStateAttributeRecord(backend, d->pos, FALSE, FALSE, FALSE, d->realw ? v3d_VEC_4 : v3d_VEC_3,
+		                              v3d_ATTRIBUTE_FLOAT, d->realw ? 4 : 3, d->realw ? 4 : 3, 0,
+		                              d->pos_stride, d->max_index);
 		if (d->ext)
 		{
 			ULONG off = 0;

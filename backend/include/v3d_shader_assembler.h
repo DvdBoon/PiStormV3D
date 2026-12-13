@@ -611,9 +611,10 @@ typedef struct V3DGenKey {
  *         coordinate, its size a fragment uniform;
  * SKIN    a blended draw: the skinned vertex shader, any units, its 47 words
  *         then the planes in eye space; lit (with COLMAT, SPOT, SEPSPEC as
- *         above) or with a unit's gen, a skinned prologue that blends the
- *         normal too and generates the coordinates, then the lit shader after
- *         its loads or the skinned shader's projection;
+ *         above), with a unit's gen or with real_w, a skinned prologue that
+ *         blends the normal too and generates the coordinates, then the lit
+ *         shader after its loads or the skinned shader's projection; real_w
+ *         blends (x,y,z,w) in it and in the coordinate shader;
  * STIPPLE a polygon with GL_POLYGON_STIPPLE: the fragment shader opens by
  *         loading its window row's 32 bits from memory and discards where
  *         its pixel's bit is 0. Allowed with no unit, never with POINT. */

@@ -46,13 +46,15 @@ typedef struct
 	 * drawext.c mglv3d_ExtEmitSkin): every sampling unit's coordinates in
 	 * unit order, two words a 2D unit and three a cube map's, ext_stride
 	 * bytes a vertex. Lit, the normal (ext_nrm, NULL unlit) and, ext_cm,
-	 * colour material's colour after it, ext_nrm_stride bytes a vertex. */
+	 * colour material's colour after it, ext_nrm_stride bytes a vertex.
+	 * realw: pos holds x,y,z,w. */
 	int    ext;
 	FLOAT *ext_tex;
 	ULONG  ext_stride;
 	FLOAT *ext_nrm;
 	ULONG  ext_nrm_stride;
 	int    ext_cm;
+	int    realw;
 	int    rejected;
 } d_vbo_draw;
 

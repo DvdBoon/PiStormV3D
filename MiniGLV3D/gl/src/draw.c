@@ -7634,10 +7634,11 @@ static int d_SkinEmitExt(GLcontext context, d_vbo_draw *d, UBYTE prim, int n)
 
 /*
  * 1: drawn (or nothing to draw); 0: a shape the skinned shaders do not draw --
- * a real w, a smooth point or wireframe -- which the caller draws unblended.
- * Units, cube maps, texture matrices, the env modes the built-in skinned
- * shaders lack, lighting and texgen go to the generated program
- * (d_SkinEmitExt).
+ * a texture q other than 1, a smooth point or wireframe -- which the caller
+ * draws unblended. Units, cube maps, texture matrices, the env modes the
+ * built-in skinned shaders lack, lighting, texgen and a real w (a
+ * four-component position array, or VBRealW: the position packed as
+ * x,y,z,w) go to the generated program (d_SkinEmitExt).
  * fetch gathers source vertex k into VertexBuffer[slot] and returns its array
  * element; NULL takes VertexBuffer[k] as it is. log: values not from an array
  * come from the glBegin log.
@@ -7651,7 +7652,7 @@ int d_SkinDraw(GLcontext context, GLenum mode, int n, int (*fetch)(GLcontext, in
 	d_skin_units su;
 	UBYTE prim, pcol[4];
 	int textured, flat, per, cap, total, done = 0, o = 0, c = 0, i, j, nv, pk, k[3], drew = 0, ext, tw, lw, last;
-	int lit = context->Lighting_State ? 1 : 0;
+	int lit = context->Lighting_State ? 1 : 0, rw, pw;
 	FLOAT *pos = NULL, *tex = NULL, *nrm = NULL, *wgt = NULL;
 	UBYTE *col = NULL, *mix = NULL;
 
@@ -7659,8 +7660,12 @@ int d_SkinDraw(GLcontext context, GLenum mode, int n, int (*fetch)(GLcontext, in
 		return 0;
 	if (mode == GL_POINTS && context->PointSmooth_State)
 		return 0;
-	if (fetch ? (context->ArrayPointer.vertexsize == 4) : (context->VBRealW != GL_FALSE))
-		return 0;
+	/* VBRealW is w or q other than 1; the gathers store q = 1. */
+	rw = fetch ? (context->ArrayPointer.vertexsize == 4) : (context->VBRealW != GL_FALSE);
+	for (i = 0; rw && !fetch && i < n; i++)
+		if (d_Bits(&context->VertexBuffer[i].q) != 0x3F800000UL)
+			return 0;
+	pw = rw ? 4 : 3;
 	if (fetch && context->VertexBufferSize < 2)
 		return 0;
 	t0 = (context->Texture2D_State[0] == GL_TRUE) ? context->textureObjects[context->CurrentBinding] : NULL;
@@ -7669,7 +7674,7 @@ int d_SkinDraw(GLcontext context, GLenum mode, int n, int (*fetch)(GLcontext, in
 	t1 = (context->Texture2D_State[1] == GL_TRUE) ? context->textureObjects[context->VirtualBinding] : NULL;
 	textured = (t0 != NULL);
 	ext = mglv3d_ExtSkinUnits(context, &su, fetch == NULL && g_mglv3d_vb_gather == 0, n);
-	if (lit || context->ExtTexDraw || (t1 != NULL && t1->width != 0) ||
+	if (lit || rw || context->ExtTexDraw || (t1 != NULL && t1->width != 0) ||
 	    (textured && (context->TexEnv[0] == GL_REPLACE || context->TexEnv[0] == GL_DECAL)))
 		ext = 1;
 	tw = ext ? su.tcw : 2;
@@ -7703,7 +7708,8 @@ int d_SkinDraw(GLcontext context, GLenum mode, int n, int (*fetch)(GLcontext, in
 	memset(&d, 0, sizeof(d));
 	d.colour = 1;
 	d.col_stride = 4;
-	d.pos_stride = 12;
+	d.pos_stride = (ULONG)pw * 4;
+	d.realw = rw;
 	d.tex_stride = 8;
 	d.skin = 1;
 	d.wgt_stride = 16;
@@ -7731,12 +7737,12 @@ int d_SkinDraw(GLcontext context, GLenum mode, int n, int (*fetch)(GLcontext, in
 			}
 			c = (total - done < cap) ? total - done : cap;
 			blk = (UBYTE *)v3d_cl_claim_fast(&context->device, &backend->state_mem[backend->build_slot],
-			                                 &backend->state_buf[backend->build_slot], (ULONG)c * (ULONG)(36 + 4 * (tw + lw)) + 16,
+			                                 &backend->state_buf[backend->build_slot], (ULONG)c * (ULONG)(24 + 4 * (pw + tw + lw)) + 16,
 			                                 &backend->frame);
 			if (blk == NULL)
 				return drew;
 			pos = (FLOAT *)(((ULONG)blk + 15) & ~15UL);
-			tex = pos + 3 * c;
+			tex = pos + pw * c;
 			nrm = tex + tw * c;
 			wgt = nrm + lw * c;
 			col = (UBYTE *)(wgt + 4 * c);
@@ -7764,9 +7770,11 @@ int d_SkinDraw(GLcontext context, GLenum mode, int n, int (*fetch)(GLcontext, in
 			const MGLVertex *v = d_SkinVertex(context, &s, k[j], 0, w, m);
 			int q;
 
-			swap_float32_into(&pos[3 * o + 0], v->v.x);
-			swap_float32_into(&pos[3 * o + 1], v->v.y);
-			swap_float32_into(&pos[3 * o + 2], v->v.z);
+			swap_float32_into(&pos[pw * o + 0], v->v.x);
+			swap_float32_into(&pos[pw * o + 1], v->v.y);
+			swap_float32_into(&pos[pw * o + 2], v->v.z);
+			if (rw)
+				swap_float32_into(&pos[pw * o + 3], v->v.w);
 			if (ext)
 				mglv3d_ExtSkinCoords(context, &su, v, k[j], &tex[tw * o]);
 			else if (textured)
