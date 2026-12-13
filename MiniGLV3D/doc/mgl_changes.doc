@@ -22,7 +22,7 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
-	1.30 (20261213) - 6 AREAS, one revision for the day.
+	1.30 (20261213) - 7 AREAS, one revision for the day.
 
 	                  EVERY BLENDED DRAW BLENDS EXCEPT THOSE glVertexBlendARB LISTS: immediate mode,
 	                  display lists, client arrays, any weight or index type and every primitive go
@@ -47,6 +47,9 @@ mgl.lib/--changelog--
 	                  A REAL W ON BLENDED DRAWS BLENDS: a four-component position array or glVertex4f's w.
 	                  A glTexCoord4 q other than 1 in immediate mode or a display list is drawn
 	                  unblended.
+
+	                  BLENDED SMOOTH POINTS BLEND: a disc, or with fog, the alpha test or a second unit a
+	                  square, as an unblended draw makes them. A blended one under the alpha test is tested.
 
 	1.29 (20261212) - 10 AREAS, one revision for the day.
 	

@@ -2427,7 +2427,8 @@ mgl.lib/glAlphaFunc
 		cut-outs use, with GL_MODULATE on unit 1 and no fog, lit or not (unlit,
 		GL_MODULATE on unit 0 as well). Under any other function or combine
 		the test is not applied. A point with GL_POINT_SMOOTH enabled has no
-		alpha-test shader either: it is drawn square not round, untested.
+		alpha-test shader either: it is drawn square not round, untested -- a
+		blended one (see glVertexBlendARB) square and tested.
 
 		ref is NOT clamped to [0,1] here, although GL specifies clamping for
 		a GLclampf argument.
@@ -9670,14 +9671,15 @@ mgl.lib/glVertexBlendARB
 		every primitive, GL_FLAT, every texture unit, environment mode and
 		combine, cube maps, texture matrices, texture coordinate generation in
 		every mode, clip planes, the logic op, the stipple, a real w (a
-		four-component vertex array or a glVertex4 w other than 1) and
+		four-component vertex array or a glVertex4 w other than 1), a smooth
+		point (a disc where an unblended draw makes one, else a square) and
 		lighting: any number of lights, spot lights, the local viewer,
 		GL_COLOR_MATERIAL, the separate specular colour and
 		GL_LIGHT_MODEL_TWO_SIDE -- EXCEPT a glTexCoord4 q other than 1 in
-		immediate mode or a display list, a smooth point, a GL_LINE or
-		GL_POINT polygon mode, and a draw of five to eight lights whose vertex
-		shader would pass 1024 instructions, as clip planes or several texture
-		units can make it. Those are DRAWN UNBLENDED, by GL_MODELVIEW alone.
+		immediate mode or a display list, a GL_LINE or GL_POINT polygon mode,
+		and a draw of five to eight lights whose vertex shader would pass 1024
+		instructions, as clip planes or several texture units can make it.
+		Those are DRAWN UNBLENDED, by GL_MODELVIEW alone.
 
 		glDrawArrays, and glDrawElements with a GL_ELEMENT_ARRAY_BUFFER bound,
 		of points, lines, line strips, triangles, triangle strips, triangle
