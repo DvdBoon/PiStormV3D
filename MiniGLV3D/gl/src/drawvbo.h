@@ -42,7 +42,25 @@ typedef struct
 	ULONG  nidx;                    /* indexed: the index count, else 0 */
 	ULONG  idx_base, idx_size, idx_offset;
 	UBYTE  idx_type;                /* v3d_INDEX_TYPE_* */
+	/* A packed blended draw for the generated program (draw.c d_SkinDraw,
+	 * drawext.c mglv3d_ExtEmitSkin): every sampling unit's coordinates in
+	 * unit order, two words a 2D unit and three a cube map's, ext_stride
+	 * bytes a vertex. */
+	int    ext;
+	FLOAT *ext_tex;
+	ULONG  ext_stride;
 	int    rejected;
 } d_vbo_draw;
+
+/* The units a packed blended draw samples (drawext.c, mglv3d_ExtSkinUnits):
+ * each one's cube map and texture matrix, applied as d_SkinDraw packs, and
+ * whether units 2-3 and r come from an immediate block's side arrays. */
+#define D_SKIN_UNITS 4
+typedef struct
+{
+	int   on[D_SKIN_UNITS], cube[D_SKIN_UNITS], tmon[D_SKIN_UNITS];
+	float tm[D_SKIN_UNITS][12];
+	int   tcw, imm23, immr;
+} d_skin_units;
 
 #endif

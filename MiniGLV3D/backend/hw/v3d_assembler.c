@@ -14345,20 +14345,62 @@ static void gen_vertex_lit(v3d_gen* g, const V3DGenKey* k, int nunits)
             g->fail = 1;
 }
 
+/* One line of the skinned smooth-textured shader with n2 coordinate words
+ * in place of its s,t (gen_coord_words). The s,t reads at its top go; the
+ * n2 words are read into gen_skin_cr just before its first store -- every
+ * input is still unwritten there and the skinning's registers are free --
+ * and stored after the position. Later inputs and outputs move up by
+ * n2 - 2. found[] counts the s and t reads, the first and fourth stores and
+ * the s and t stores, each to be met once. */
+static const int gen_skin_cr[12] = { 19, 20, 21, 22, 23, 24, 25, 26, 27, 4, 5, 6 };
+
+static void gen_skin_line(v3d_gen* g, const char* s, int n2, int* found)
+{
+    const char* rest;
+    int load, reg = 0, i, n = gen_vpm_index(s, &load, &reg, &rest);
+
+    if (n < 0 || (load && n < 3) || (!load && (n == 1 || n == 2)))
+        gen_line(g, s);
+    else if (load && (n == 3 || n == 4))
+        found[n - 3]++;
+    else if (load)
+        gen_line(g, gen_fmt(g, "ldvpmv_in rf%d, %d%s", reg, n - 2 + n2, rest));
+    else if (n == 0)
+    {
+        for (i = 0; i < n2; i++)
+            gen_line(g, gen_fmt(g, "ldvpmv_in rf%d, %d ; nop", gen_skin_cr[i], 3 + i));
+        gen_line(g, s);
+        found[2]++;
+    }
+    else if (n == 3)
+    {
+        gen_line(g, s);
+        for (i = 0; i < n2; i++)
+            gen_line(g, gen_fmt(g, "stvpmv %d, rf%d ; nop", 4 + i, gen_skin_cr[i]));
+        found[3]++;
+    }
+    else if (n == 4 || n == 5)
+        found[n]++;
+    else
+        gen_line(g, gen_fmt(g, "stvpmv %d%s", n - 2 + n2, rest));
+}
+
 /* Skinned (a buffer-object draw under GL_VERTEX_BLEND_ARB with a clip
- * plane): the skinned smooth or smooth-textured shader whole, every input
- * read at its top, and before its VPM write each plane's distance from the
- * blended eye position -- rf28-rf30, with w = sum of the weights in rf3 --
- * the planes in eye space after the shader's own 47 words. */
+ * plane, or a packed one with any units): the skinned smooth shader, or the
+ * smooth-textured one through gen_skin_line, and before its VPM write each
+ * plane's distance from the blended eye position -- rf28-rf30, with w = sum
+ * of the weights in rf3 -- the planes in eye space after the shader's own
+ * 47 words. */
 static void gen_vertex_skin(v3d_gen* g, const V3DGenKey* k, int nunits)
 {
     const char** base = nunits ? g_vertex_shader_smooth_textured_skin_assembly : g_vertex_shader_smooth_skin_assembly;
     int nbase = nunits ? (int)V3D_ARRAY_SIZE(g_vertex_shader_smooth_textured_skin_assembly)
                        : (int)V3D_ARRAY_SIZE(g_vertex_shader_smooth_skin_assembly);
-    int at, i;
+    int n2 = gen_coord_words(k), at, i;
+    int found[6] = { 0, 0, 0, 0, 0, 0 };
 
-    if (k->lit || k->real_w || k->colour != V3D_GEN_COLOUR_VARYING || nunits > 1 ||
-        (nunits && (k->unit[0].env == V3D_GEN_ENV_OFF || gen_coord_words(k) != 2)))
+    if (k->lit || k->real_w || k->colour != V3D_GEN_COLOUR_VARYING ||
+        n2 > (int)V3D_ARRAY_SIZE(gen_skin_cr))
     {
         g->fail = 1;
         return;
@@ -14372,10 +14414,16 @@ static void gen_vertex_skin(v3d_gen* g, const V3DGenKey* k, int nunits)
         return;
     }
     for (i = 0; i < at; i++)
-        gen_line(g, base[i]);
+        if (nunits)
+            gen_skin_line(g, base[i], n2, found);
+        else
+            gen_line(g, base[i]);
     gen_clip_dots(g, k->clip, gen_clip_out(k), 28, 29, 30, 3);
     for (i = at; i < nbase; i++)
         gen_line(g, base[i]);
+    for (i = 0; nunits && i < 6; i++)
+        if (found[i] != 1)
+            g->fail = 1;
 }
 
 int v3d_gen_program(V3DDevice* device, const V3DGenKey* key, V3DGenProgram* out,
