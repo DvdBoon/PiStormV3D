@@ -597,9 +597,10 @@ typedef struct V3DGenKey {
  *         after the texture;
  * POINT   GL_POINT_SMOOTH, unit 0 at most: the disc, from the implicit point
  *         coordinate, its size a fragment uniform;
- * SKIN    unlit, a colour, unit 0 at most, with a clip plane, the logic op
- *         or the stipple: the skinned vertex shader, its 47 words then the
- *         planes in eye space;
+ * SKIN    a blended draw: the skinned vertex shader, any units, its 47 words
+ *         then the planes in eye space; lit (with COLMAT, SPOT, SEPSPEC as
+ *         above), a skinned prologue and the lit shader after its loads, the
+ *         planes then the lit tail after the 47 words;
  * STIPPLE a polygon with GL_POLYGON_STIPPLE: the fragment shader opens by
  *         loading its window row's 32 bits from memory and discards where
  *         its pixel's bit is 0. Allowed with no unit, never with POINT. */
@@ -616,7 +617,8 @@ typedef struct V3DGenKey {
  * in that order. The vertex stream is the built-in shaders': the clip planes,
  * v3d_my_uniforms, then for a lit draw the tail of its tier (45 words with
  * colour material, 26 + 20 a light for the spot and local-viewer blocks); a
- * skinned one is the skinned shaders' 47 words, then the planes.
+ * skinned one is the skinned shaders' 47 words, then the planes, then lit
+ * the tail, its modelview and normal matrix the identity.
  */
 #define V3D_GEN_U_TMU_P0     0x00   /* + unit: TMU config parameter 0 */
 #define V3D_GEN_U_TMU_P1     0x08   /* + unit: TMU config parameter 1 */

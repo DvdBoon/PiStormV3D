@@ -6242,6 +6242,7 @@ extern GLboolean mglv3d_ExtEmitSkin(GLcontext context, const d_vbo_draw *d, UBYT
 extern int  mglv3d_ExtSkinUnits(GLcontext context, d_skin_units *su, int imm, int n);
 extern void mglv3d_ExtSkinCoords(GLcontext context, const d_skin_units *su, const MGLVertex *v,
                                  int vi, FLOAT *a);
+extern void mglv3d_ExtSkinNormal(GLcontext context, const MGLVertex *v, FLOAT *a, int cm);
 
 /*
  * GL_LIGHT_MODEL_TWO_SIDE's two culled passes (see above), out of line: a lit
@@ -6249,19 +6250,21 @@ extern void mglv3d_ExtSkinCoords(GLcontext context, const d_skin_units *su, cons
  * to be inlined where it is. `ext`: each pass through the extended path
  * (mglv3d_ExtEmit, drawext.c), the variant path where it declines -- which
  * it does for both passes or neither, its reasons being the texture state's.
+ * `skin`: a packed blended draw's passes (mglv3d_ExtEmitSkin); 0 when one
+ * declined.
  */
-static __attribute__((noinline)) void d_EmitTwoSided(GLcontext context, int* indices, int count, UBYTE primType, GLboolean use_clip_space, int chunk_size, const mglv3d_indexed_draw *ix, int ext)
+static __attribute__((noinline)) int d_EmitTwoSided(GLcontext context, int* indices, int count, UBYTE primType, GLboolean use_clip_space, int chunk_size, const mglv3d_indexed_draw *ix, int ext, const d_vbo_draw *skin)
 {
 	extern void light_Fold(GLcontext context);
 	extern int  light_FaceMask(GLenum face);
 	GLboolean cull_on, cm_on;
 	GLenum    cull_face;
-	int       cm_mask, pass;
+	int       cm_mask, pass, ok = 1;
 
 	cull_on   = context->CullFace_State;
 	cull_face = context->CurrentCullFace;
 	if (cull_on && cull_face == GL_FRONT_AND_BACK)
-		return;
+		return 1;
 	cm_on   = context->ColorMaterial_State;
 	cm_mask = light_FaceMask(context->ColorMaterialFace);
 
@@ -6285,7 +6288,9 @@ static __attribute__((noinline)) void d_EmitTwoSided(GLcontext context, int* ind
 				context->LightSerial++;
 				light_Fold(context);
 			}
-			if (!ext || !mglv3d_ExtEmit(context, indices, count, primType, chunk_size, ix, indices == s_seq))
+			if (skin)
+				ok &= mglv3d_ExtEmitSkin(context, skin, primType, count, chunk_size) ? 1 : 0;
+			else if (!ext || !mglv3d_ExtEmit(context, indices, count, primType, chunk_size, ix, indices == s_seq))
 				gl_EmitPrimitiveV3DExOne(context, indices, count, primType, use_clip_space, chunk_size, ix);
 			if (cm_off)
 			{
@@ -6307,7 +6312,9 @@ static __attribute__((noinline)) void d_EmitTwoSided(GLcontext context, int* ind
 			context->LightSerial++;
 			light_Fold(context);
 
-			if (!ext || !mglv3d_ExtEmit(context, indices, count, primType, chunk_size, ix, indices == s_seq))
+			if (skin)
+				ok &= mglv3d_ExtEmitSkin(context, skin, primType, count, chunk_size) ? 1 : 0;
+			else if (!ext || !mglv3d_ExtEmit(context, indices, count, primType, chunk_size, ix, indices == s_seq))
 				gl_EmitPrimitiveV3DExOne(context, indices, count, primType, use_clip_space, chunk_size, ix);
 
 			context->LitBackPass         = GL_FALSE;
@@ -6320,6 +6327,7 @@ static __attribute__((noinline)) void d_EmitTwoSided(GLcontext context, int* ind
 
 	context->CullFace_State  = cull_on;
 	context->CurrentCullFace = cull_face;
+	return ok;
 }
 
 
@@ -6369,7 +6377,7 @@ static __attribute__((noinline)) GLboolean d_ExtDraw(GLcontext context, int* ind
 	if (context->LightModelTwoSide && context->Lighting_State
 	    && (primType == V3D_PRIM_TRIANGLES || primType == V3D_PRIM_TRIANGLEFAN
 	        || primType == V3D_PRIM_TRIANGLESTRIP))
-		d_EmitTwoSided(context, indices, count, primType, use_clip_space, chunk_size, ix, 1);
+		d_EmitTwoSided(context, indices, count, primType, use_clip_space, chunk_size, ix, 1, NULL);
 	else if (!mglv3d_ExtEmit(context, indices, count, primType, chunk_size, ix, indices == s_seq))
 	{
 		if (!masked)
@@ -6397,7 +6405,7 @@ static void gl_EmitPrimitiveV3DEx(GLcontext context, int* indices, int count, UB
 		gl_EmitPrimitiveV3DExOne(context, indices, count, primType, use_clip_space, chunk_size, ix);
 		return;
 	}
-	d_EmitTwoSided(context, indices, count, primType, use_clip_space, chunk_size, ix, 0);
+	d_EmitTwoSided(context, indices, count, primType, use_clip_space, chunk_size, ix, 0, NULL);
 }
 
 static void gl_EmitPrimitiveV3D(GLcontext context, int* indices, int count, UBYTE primType, GLboolean use_clip_space, int chunk_size)
@@ -7510,8 +7518,10 @@ static const MGLVertex *d_SkinVertex(GLcontext context, const d_skin_src *s, int
 
 /* Primitive i of `mode` over n vertices, as an independent one: its vertices
  * into k[], its provoking vertex into *pk (GL's flat-shading vertex); returns
- * its vertex count, 0 past the last. Quads split along 0-2, keeping GL's order. */
-static int d_SkinPrim(GLenum mode, int n, int i, int *k, int *pk)
+ * its vertex count, 0 past the last. Quads split along 0-2, keeping GL's order;
+ * `last`: every primitive ending in its provoking vertex, in the same winding
+ * (d_FlatLit's cuts), for a lit GL_FLAT draw's flat colour varyings. */
+static int d_SkinPrim(GLenum mode, int n, int i, int *k, int *pk, int last)
 {
 	int q = i >> 1;
 
@@ -7548,16 +7558,28 @@ static int d_SkinPrim(GLenum mode, int n, int i, int *k, int *pk)
 		case GL_POLYGON:
 			if (i >= n - 2) return 0;
 			k[0] = *pk = 0; k[1] = i + 1; k[2] = i + 2;
+			if (last)
+			{
+				k[0] = i + 1; k[1] = i + 2; k[2] = 0;
+			}
 			return 3;
 		case GL_QUADS:
 			if (q >= n / 4) return 0;
 			*pk = 4 * q + 3;
 			k[0] = 4 * q; k[1] = 4 * q + ((i & 1) ? 2 : 1); k[2] = 4 * q + ((i & 1) ? 3 : 2);
+			if (last)
+			{
+				k[0] = 4 * q + ((i & 1) ? 1 : 0); k[1] = 4 * q + ((i & 1) ? 2 : 1); k[2] = 4 * q + 3;
+			}
 			return 3;
 		case GL_QUAD_STRIP:
 			if (q >= (n - 2) / 2) return 0;
 			*pk = 2 * q + 3;
 			k[0] = 2 * q; k[1] = (i & 1) ? 2 * q + 3 : 2 * q + 1; k[2] = (i & 1) ? 2 * q + 2 : 2 * q + 3;
+			if (last && (i & 1))
+			{
+				k[0] = 2 * q + 2; k[1] = 2 * q; k[2] = 2 * q + 3;
+			}
 			return 3;
 	}
 	return 0;
@@ -7587,27 +7609,34 @@ static int d_SkinEmit(GLcontext context, d_vbo_draw *d, UBYTE prim, int n)
 }
 
 /* The same for the generated program (mglv3d_ExtEmitSkin), after
- * d_DirectEmit's preamble. */
+ * d_DirectEmit's preamble. Lit: GL_FLAT's colour varyings flat (its
+ * primitives end in their provoking vertices), and GL_LIGHT_MODEL_TWO_SIDE's
+ * culled passes for triangles (d_EmitTwoSided). */
 static int d_SkinEmitExt(GLcontext context, d_vbo_draw *d, UBYTE prim, int n)
 {
 	GLenum shade = context->ShadeModel;
-	GLboolean ok;
+	int ok;
 
 	if (context->CullFace_State == GL_TRUE && context->CurrentCullFace == GL_FRONT_AND_BACK)
 		return 1;
 	v_EnsureTransformState(context);
 	d->max_index = (ULONG)n - 1;
 	context->ShadeModel = GL_SMOOTH;
-	ok = mglv3d_ExtEmitSkin(context, d, prim, n, n);
+	g_mglv3d_flat_hw = (context->Lighting_State && shade == GL_FLAT) ? 1 : 0;
+	if (context->Lighting_State && context->LightModelTwoSide && prim == V3D_PRIM_TRIANGLES)
+		ok = d_EmitTwoSided(context, NULL, n, prim, GL_FALSE, n, NULL, 1, d);
+	else
+		ok = mglv3d_ExtEmitSkin(context, d, prim, n, n) ? 1 : 0;
+	g_mglv3d_flat_hw = 0;
 	context->ShadeModel = shade;
-	return ok ? 1 : 0;
+	return ok;
 }
 
 /*
  * 1: drawn (or nothing to draw); 0: a shape the skinned shaders do not draw --
- * lit, texgen, a real w, a smooth point or wireframe -- which the caller draws
- * unblended. Units, cube maps, texture matrices and the env modes the built-in
- * skinned shaders lack go to the generated program (d_SkinEmitExt).
+ * texgen, a real w, a smooth point or wireframe -- which the caller draws
+ * unblended. Units, cube maps, texture matrices, the env modes the built-in
+ * skinned shaders lack and lighting go to the generated program (d_SkinEmitExt).
  * fetch gathers source vertex k into VertexBuffer[slot] and returns its array
  * element; NULL takes VertexBuffer[k] as it is. log: values not from an array
  * come from the glBegin log.
@@ -7620,11 +7649,12 @@ int d_SkinDraw(GLcontext context, GLenum mode, int n, int (*fetch)(GLcontext, in
 	d_vbo_draw d;
 	d_skin_units su;
 	UBYTE prim, pcol[4];
-	int textured, flat, per, cap, total, done = 0, o = 0, c = 0, i, j, nv, pk, k[3], drew = 0, ext, tw;
-	FLOAT *pos = NULL, *tex = NULL, *wgt = NULL;
+	int textured, flat, per, cap, total, done = 0, o = 0, c = 0, i, j, nv, pk, k[3], drew = 0, ext, tw, lw, last;
+	int lit = context->Lighting_State ? 1 : 0;
+	FLOAT *pos = NULL, *tex = NULL, *nrm = NULL, *wgt = NULL;
 	UBYTE *col = NULL, *mix = NULL;
 
-	if (context->Lighting_State || WIREFRAME_WANTED(context) || v_TexGenActive(context) || s_seq == NULL)
+	if (WIREFRAME_WANTED(context) || v_TexGenActive(context) || s_seq == NULL)
 		return 0;
 	if (mode == GL_POINTS && context->PointSmooth_State)
 		return 0;
@@ -7640,10 +7670,12 @@ int d_SkinDraw(GLcontext context, GLenum mode, int n, int (*fetch)(GLcontext, in
 	ext = mglv3d_ExtSkinUnits(context, &su, fetch == NULL && g_mglv3d_vb_gather == 0, n);
 	if (ext < 0)
 		return 0;
-	if (context->ExtTexDraw || (t1 != NULL && t1->width != 0) ||
+	if (lit || context->ExtTexDraw || (t1 != NULL && t1->width != 0) ||
 	    (textured && (context->TexEnv[0] == GL_REPLACE || context->TexEnv[0] == GL_DECAL)))
 		ext = 1;
 	tw = ext ? su.tcw : 2;
+	/* Lit: the normal, and colour material's colour, a vertex. */
+	lw = lit ? 3 + (context->ColorMaterial_State ? 4 : 0) : 0;
 
 	memset(&s, 0, sizeof(s));
 	s.fetch = fetch;
@@ -7660,8 +7692,9 @@ int d_SkinDraw(GLcontext context, GLenum mode, int n, int (*fetch)(GLcontext, in
 	     : (mode == GL_LINES || mode == GL_LINE_STRIP || mode == GL_LINE_LOOP) ? V3D_PRIM_LINES : V3D_PRIM_TRIANGLES;
 	per = (prim == V3D_PRIM_POINTS) ? 1 : (prim == V3D_PRIM_LINES) ? 2 : 3;
 	flat = (context->ShadeModel == GL_FLAT);
+	last = flat && lit;
 	cap = (s_seq_size / 6) * 6;
-	for (total = 0; (nv = d_SkinPrim(mode, n, total, k, &pk)) > 0; total++)
+	for (total = 0; (nv = d_SkinPrim(mode, n, total, k, &pk, last)) > 0; total++)
 		;
 	total *= per;
 	if (cap < 6)
@@ -7679,9 +7712,11 @@ int d_SkinDraw(GLcontext context, GLenum mode, int n, int (*fetch)(GLcontext, in
 	d.isize = s.ibase ? context->MatrixIndexArraySize : MGL_MAX_VERTEX_UNITS;
 	d.ext = ext;
 	d.ext_stride = (ULONG)tw * 4;
+	d.ext_nrm_stride = (ULONG)lw * 4;
+	d.ext_cm = (lw > 3);
 
 	d_FrameBegin(context);
-	for (i = 0; (nv = d_SkinPrim(mode, n, i, k, &pk)) > 0; i++)
+	for (i = 0; (nv = d_SkinPrim(mode, n, i, k, &pk, last)) > 0; i++)
 	{
 		if (o + nv > c)
 		{
@@ -7696,24 +7731,26 @@ int d_SkinDraw(GLcontext context, GLenum mode, int n, int (*fetch)(GLcontext, in
 			}
 			c = (total - done < cap) ? total - done : cap;
 			blk = (UBYTE *)v3d_cl_claim_fast(&context->device, &backend->state_mem[backend->build_slot],
-			                                 &backend->state_buf[backend->build_slot], (ULONG)c * (ULONG)(36 + 4 * tw) + 16,
+			                                 &backend->state_buf[backend->build_slot], (ULONG)c * (ULONG)(36 + 4 * (tw + lw)) + 16,
 			                                 &backend->frame);
 			if (blk == NULL)
 				return drew;
 			pos = (FLOAT *)(((ULONG)blk + 15) & ~15UL);
 			tex = pos + 3 * c;
-			wgt = tex + tw * c;
+			nrm = tex + tw * c;
+			wgt = nrm + lw * c;
 			col = (UBYTE *)(wgt + 4 * c);
 			mix = col + 4 * c;
 			d.pos = pos;
 			d.tex = (textured && !ext) ? tex : NULL;
 			d.ext_tex = tex;
+			d.ext_nrm = lit ? nrm : NULL;
 			d.col = col;
 			d.wgt = wgt;
 			d.mix = context->MatrixPalette_State ? mix : NULL;
 			o = 0;
 		}
-		if (flat)
+		if (flat && !lit)
 		{
 			GLfloat w[MGL_MAX_VERTEX_UNITS];
 			GLubyte m[MGL_MAX_VERTEX_UNITS];
@@ -7737,7 +7774,9 @@ int d_SkinDraw(GLcontext context, GLenum mode, int n, int (*fetch)(GLcontext, in
 				swap_float32_into(&tex[2 * o + 0], v->v.u0);
 				swap_float32_into(&tex[2 * o + 1], v->v.v0);
 			}
-			if (flat)
+			if (lit)
+				mglv3d_ExtSkinNormal(context, v, &nrm[lw * o], lw > 3);
+			else if (flat)
 				memcpy(&col[4 * o], pcol, 4);
 			else
 				d_SkinColour(&col[4 * o], &v->color);

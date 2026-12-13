@@ -862,32 +862,18 @@ static void d_ExtLitTailLight(GLcontext context, FLOAT* t, const MGLLight* L, in
 }
 
 /*
- * The vertex uniform block and, lit, the tail of the built-in lit shaders the
- * generated vertex shader is made from (one light, or the multi-light tier
- * lit_n: 20 words a light for the spot and local-viewer blocks, lit_spot), at
- * vu. The same words as gl_EmitPrimitiveV3DExOne writes for those shapes,
- * colour material's K1 half (colmat) included.
+ * The tail of the built-in lit shaders the generated vertex shader is made
+ * from (one light, or the multi-light tier lit_n: 20 words a light for the
+ * spot and local-viewer blocks, lit_spot), at tail. The same words as
+ * gl_EmitPrimitiveV3DExOne writes for those shapes, colour material's K1 half
+ * (colmat) included. skin: a blended draw's, whose modelview and normal
+ * matrix are the identity -- its prologue has blended into eye space.
  */
-static void d_ExtVertexUniforms(GLcontext context, v3d_my_uniforms* vu, int lit, int lit_n, int lit_spot, int colmat)
+static void d_ExtLitTail(GLcontext context, FLOAT* tail, int lit_n, int lit_spot, int colmat, int skin)
 {
 	int k;
 
-	swap_float32_into(&vu->scale_p, context->sx * 2.0f);
-	swap_float32_into(&vu->scale_p_y, context->sy * context->DrawYScale);
-	swap_float32_into(&vu->M_00, context->CombinedMatrix.v[OF_11]); swap_float32_into(&vu->M_10, context->CombinedMatrix.v[OF_12]);
-	swap_float32_into(&vu->M_20, context->CombinedMatrix.v[OF_13]); swap_float32_into(&vu->M_30, context->CombinedMatrix.v[OF_14]);
-	swap_float32_into(&vu->M_01, context->CombinedMatrix.v[OF_21]); swap_float32_into(&vu->M_11, context->CombinedMatrix.v[OF_22]);
-	swap_float32_into(&vu->M_21, context->CombinedMatrix.v[OF_23]); swap_float32_into(&vu->M_31, context->CombinedMatrix.v[OF_24]);
-	swap_float32_into(&vu->M_02, context->CombinedMatrix.v[OF_31]); swap_float32_into(&vu->M_12, context->CombinedMatrix.v[OF_32]);
-	swap_float32_into(&vu->M_22, context->CombinedMatrix.v[OF_33]); swap_float32_into(&vu->M_32, context->CombinedMatrix.v[OF_34]);
-	swap_float32_into(&vu->M_03, context->CombinedMatrix.v[OF_41]); swap_float32_into(&vu->M_13, context->CombinedMatrix.v[OF_42]);
-	swap_float32_into(&vu->M_23, context->CombinedMatrix.v[OF_43]); swap_float32_into(&vu->M_33, context->CombinedMatrix.v[OF_44]);
-	swap_float32_into(&vu->z_scale, context->sz);
-	swap_float32_into(&vu->z_offset, context->az);
-
-	if (lit)
 	{
-		FLOAT*  tail = (FLOAT*)(vu + 1);
 		GLfloat inv[16];
 		GLfloat it[9];
 		GLfloat lx = 0.0f, ly = 0.0f, lz = 1.0f, lw = 0.0f;
@@ -895,7 +881,7 @@ static void d_ExtVertexUniforms(GLcontext context, v3d_my_uniforms* vu, int lit,
 
 		for (k = 0; k < MGL_MAX_LIGHTS; k++)
 			if (context->LightMask & (1U << k)) { li = k; break; }
-		if (m_Invert4(CurrentMV->v, inv))
+		if (skin || m_Invert4(CurrentMV->v, inv))
 		{
 			const MGLLight* L = &context->Light[li];
 
@@ -904,9 +890,15 @@ static void d_ExtVertexUniforms(GLcontext context, v3d_my_uniforms* vu, int lit,
 			lz = L->Position[2];
 			lw = L->Position[3];
 			#define b(x) (inv[OF_##x])
-			it[0] = b(11); it[1] = b(21); it[2] = b(31);
-			it[3] = b(12); it[4] = b(22); it[5] = b(32);
-			it[6] = b(13); it[7] = b(23); it[8] = b(33);
+			if (skin)
+				for (k = 0; k < 9; k++)
+					it[k] = (k % 4 == 0) ? 1.0f : 0.0f;
+			else
+			{
+				it[0] = b(11); it[1] = b(21); it[2] = b(31);
+				it[3] = b(12); it[4] = b(22); it[5] = b(32);
+				it[6] = b(13); it[7] = b(23); it[8] = b(33);
+			}
 			#undef b
 			if (lw == 0.0f)
 			{
@@ -925,12 +917,18 @@ static void d_ExtVertexUniforms(GLcontext context, v3d_my_uniforms* vu, int lit,
 				it[k] = (k % 4 == 0) ? 1.0f : 0.0f;
 		}
 		#define a(x) (CurrentMV->v[OF_##x])
-		swap_float32_into(&tail[0],  a(11)); swap_float32_into(&tail[1],  a(12));
-		swap_float32_into(&tail[2],  a(13)); swap_float32_into(&tail[3],  a(14));
-		swap_float32_into(&tail[4],  a(21)); swap_float32_into(&tail[5],  a(22));
-		swap_float32_into(&tail[6],  a(23)); swap_float32_into(&tail[7],  a(24));
-		swap_float32_into(&tail[8],  a(31)); swap_float32_into(&tail[9],  a(32));
-		swap_float32_into(&tail[10], a(33)); swap_float32_into(&tail[11], a(34));
+		if (skin)
+			for (k = 0; k < 12; k++)
+				swap_float32_into(&tail[k], (k % 5 == 0) ? 1.0f : 0.0f);
+		else
+		{
+			swap_float32_into(&tail[0],  a(11)); swap_float32_into(&tail[1],  a(12));
+			swap_float32_into(&tail[2],  a(13)); swap_float32_into(&tail[3],  a(14));
+			swap_float32_into(&tail[4],  a(21)); swap_float32_into(&tail[5],  a(22));
+			swap_float32_into(&tail[6],  a(23)); swap_float32_into(&tail[7],  a(24));
+			swap_float32_into(&tail[8],  a(31)); swap_float32_into(&tail[9],  a(32));
+			swap_float32_into(&tail[10], a(33)); swap_float32_into(&tail[11], a(34));
+		}
 		#undef a
 		if (context->LitBackPass)
 			for (k = 0; k < 9; k++)
@@ -982,6 +980,56 @@ static void d_ExtVertexUniforms(GLcontext context, v3d_my_uniforms* vu, int lit,
 				swap_float32_into(&tail[44], context->LitBaseC[3]);
 			}
 		}
+	}
+}
+
+/* The vertex uniform block at vu and, lit, the tail after it (d_ExtLitTail). */
+static void d_ExtVertexUniforms(GLcontext context, v3d_my_uniforms* vu, int lit, int lit_n, int lit_spot, int colmat)
+{
+	swap_float32_into(&vu->scale_p, context->sx * 2.0f);
+	swap_float32_into(&vu->scale_p_y, context->sy * context->DrawYScale);
+	swap_float32_into(&vu->M_00, context->CombinedMatrix.v[OF_11]); swap_float32_into(&vu->M_10, context->CombinedMatrix.v[OF_12]);
+	swap_float32_into(&vu->M_20, context->CombinedMatrix.v[OF_13]); swap_float32_into(&vu->M_30, context->CombinedMatrix.v[OF_14]);
+	swap_float32_into(&vu->M_01, context->CombinedMatrix.v[OF_21]); swap_float32_into(&vu->M_11, context->CombinedMatrix.v[OF_22]);
+	swap_float32_into(&vu->M_21, context->CombinedMatrix.v[OF_23]); swap_float32_into(&vu->M_31, context->CombinedMatrix.v[OF_24]);
+	swap_float32_into(&vu->M_02, context->CombinedMatrix.v[OF_31]); swap_float32_into(&vu->M_12, context->CombinedMatrix.v[OF_32]);
+	swap_float32_into(&vu->M_22, context->CombinedMatrix.v[OF_33]); swap_float32_into(&vu->M_32, context->CombinedMatrix.v[OF_34]);
+	swap_float32_into(&vu->M_03, context->CombinedMatrix.v[OF_41]); swap_float32_into(&vu->M_13, context->CombinedMatrix.v[OF_42]);
+	swap_float32_into(&vu->M_23, context->CombinedMatrix.v[OF_43]); swap_float32_into(&vu->M_33, context->CombinedMatrix.v[OF_44]);
+	swap_float32_into(&vu->z_scale, context->sz);
+	swap_float32_into(&vu->z_offset, context->az);
+	if (lit)
+		d_ExtLitTail(context, (FLOAT*)(vu + 1), lit_n, lit_spot, colmat, 0);
+}
+
+/* The multi-light tier of a lit draw without colour material (mglv3d_ExtEmit's
+ * choice, below): left 0 for the one-light shader. */
+static void d_ExtLitTier(GLcontext context, int real_w, int* lit_n, int* lit_local, int* lit_spot)
+{
+	const MGLLight* one = NULL;
+	int nl = 0, spot = 0, k;
+
+	for (k = 0; k < MGL_MAX_LIGHTS; k++)
+		if (context->LightMask & (1U << k))
+		{
+			if (context->Light[k].SpotCutoff != 180.0f)
+				spot = 1;
+			one = &context->Light[k];
+			nl++;
+		}
+	if (nl > 0 && context->LightModelLocalViewer)
+	{
+		*lit_local = 1;
+		*lit_spot = 1;
+		*lit_n = (nl <= 2) ? 2 : ((nl <= 4) ? 4 : 8);
+	}
+	else if (nl > 0 && !(nl == 1 && !spot &&
+	                      (one->Position[3] == 0.0f ||
+	                       (!real_w && one->ConstantAttenuation == 1.0f && one->LinearAttenuation == 0.0f &&
+	                        one->QuadraticAttenuation == 0.0f))))
+	{
+		*lit_spot = (spot || real_w) ? 1 : 0;
+		*lit_n = (nl <= 2) ? 2 : ((nl <= 4) ? 4 : 8);
 	}
 }
 
@@ -1235,7 +1283,7 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 	}
 
 	/* draw.c's lit choice (gl_EmitPrimitiveV3DExOne, d_LitTier), written out
-	 * here: colour material keeps the one-light shader; else a local viewer,
+	 * in d_ExtLitTier: colour material keeps the one-light shader; else a local viewer,
 	 * more than one light, a spot light or distance attenuation (with a real
 	 * w, any point light) takes the multi-light tier -- its local-viewer
 	 * blocks, or the spot twins' for a spot light or a real w, else the plain
@@ -1245,33 +1293,7 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 	lit_local = 0;
 	lit_spot = 0;
 	if (lit && !colmat)
-	{
-		const MGLLight* one = NULL;
-		int nl = 0, spot = 0, k;
-
-		for (k = 0; k < MGL_MAX_LIGHTS; k++)
-			if (context->LightMask & (1U << k))
-			{
-				if (context->Light[k].SpotCutoff != 180.0f)
-					spot = 1;
-				one = &context->Light[k];
-				nl++;
-			}
-		if (nl > 0 && context->LightModelLocalViewer)
-		{
-			lit_local = 1;
-			lit_spot = 1;
-			lit_n = (nl <= 2) ? 2 : ((nl <= 4) ? 4 : 8);
-		}
-		else if (nl > 0 && !(nl == 1 && !spot &&
-		                      (one->Position[3] == 0.0f ||
-		                       (!real_w && one->ConstantAttenuation == 1.0f && one->LinearAttenuation == 0.0f &&
-		                        one->QuadraticAttenuation == 0.0f))))
-		{
-			lit_spot = (spot || real_w) ? 1 : 0;
-			lit_n = (nl <= 2) ? 2 : ((nl <= 4) ? 4 : 8);
-		}
-	}
+		d_ExtLitTier(context, real_w, &lit_n, &lit_local, &lit_spot);
 
 	/* The variant path's two fragment twins (draw.c): a smooth point's disc,
 	 * not with fog, the alpha test or a second unit; the secondary colour
@@ -1739,28 +1761,57 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 	return GL_TRUE;
 }
 
+/* M's inverse-transpose rows for the skinned lit shader, three words and a
+ * zero each: the cofactors over the determinant, the cofactors alone for a
+ * singular M (the shader renormalises the blended normal). */
+static void d_ExtSkinNormalRows(const Matrix* M, ULONG* p)
+{
+	#define e(r, c) (M->v[(c) * 4 + (r)])
+	GLfloat f[9], det, s;
+	int i;
+
+	f[0] = e(1, 1) * e(2, 2) - e(1, 2) * e(2, 1);
+	f[1] = e(1, 2) * e(2, 0) - e(1, 0) * e(2, 2);
+	f[2] = e(1, 0) * e(2, 1) - e(1, 1) * e(2, 0);
+	f[3] = e(0, 2) * e(2, 1) - e(0, 1) * e(2, 2);
+	f[4] = e(0, 0) * e(2, 2) - e(0, 2) * e(2, 0);
+	f[5] = e(0, 1) * e(2, 0) - e(0, 0) * e(2, 1);
+	f[6] = e(0, 1) * e(1, 2) - e(0, 2) * e(1, 1);
+	f[7] = e(0, 2) * e(1, 0) - e(0, 0) * e(1, 2);
+	f[8] = e(0, 0) * e(1, 1) - e(0, 1) * e(1, 0);
+	det = e(0, 0) * f[0] + e(0, 1) * f[1] + e(0, 2) * f[2];
+	#undef e
+	s = (det != 0.0f) ? 1.0f / det : 1.0f;
+	for (i = 0; i < 12; i++)
+		swap_float32_into(&p[i], ((i & 3) == 3) ? 0.0f : f[(i >> 2) * 3 + (i & 3)] * s);
+}
+
 /*
  * A skinned draw's vertex uniforms and its palette, as draw.c's d_SkinUniforms
  * writes them for the skinned shaders (47 words: scale_p, scale_p_y, the
  * palette's address, the index mask and fill, c, a and b, twelve TMU configs,
  * the projection, z_scale, z_offset), then the enabled clip planes in eye
  * space, four words each, which the generated skinned shader reads last.
- * *mix: the constant indices 0,1,2,3 when the draw has no index array. ONE
- * claim for the words, so the planes follow the block. Returns its address.
+ * Lit, each matrix's inverse-transpose rows 3072 bytes past the palette, and
+ * the lit tail after the planes (d_ExtLitTail). *mix: the constant indices
+ * 0,1,2,3 when the draw has no index array. ONE claim for the words, so the
+ * planes follow the block. Returns its address.
  */
 static ULONG d_ExtSkinUniforms(GLcontext context, const d_vbo_draw* d, v3d_mem* sm, v3d_static_buffer* sb,
-                               int nclip, ULONG* mix)
+                               int nclip, ULONG* mix, int lit, int lit_n, int lit_spot, int colmat)
 {
 	V3DContext* backend = &context->backend;
 	const Matrix *P = CurrentP;
 	GLfloat a[4], b[4], c[4];
 	UBYTE *raw;
-	ULONG *pal, *u, fill;
+	ULONG *pal, *u, fill, tail;
 	int i, r, k, n = context->ActiveVertexUnits, ws = d->wsize;
 	int count = context->MatrixPalette_State ? MGL_MAX_PALETTE_MATRICES : MGL_MAX_VERTEX_UNITS;
 
+	tail = !lit ? 0 : (lit_n ? (lit_spot ? D_LIT_L_TAIL_BYTES(lit_n) : D_LIT_N_TAIL_BYTES(lit_n))
+	                         : (colmat ? D_LIT_CM_TAIL_BYTES : D_LIT_TAIL_BYTES));
 	raw = (UBYTE *)v3d_cl_claim_fast(&context->device, sm, sb,
-	                                 MGL_MAX_PALETTE_MATRICES * 48 + 16, &backend->frame);
+	                                 MGL_MAX_PALETTE_MATRICES * (lit ? 96 : 48) + 16, &backend->frame);
 	pal = (ULONG *)(((ULONG)raw + 15) & ~15UL);
 	for (i = 0; i < count; i++)
 	{
@@ -1769,6 +1820,8 @@ static ULONG d_ExtSkinUniforms(GLcontext context, const d_vbo_draw* d, v3d_mem* 
 		for (r = 0; r < 3; r++)
 			for (k = 0; k < 4; k++)
 				swap_float32_into(&pal[i * 12 + r * 4 + k], M->v[k * 4 + r]);
+		if (lit)
+			d_ExtSkinNormalRows(M, &pal[(MGL_MAX_PALETTE_MATRICES + i) * 12]);
 	}
 
 	for (k = 0; k < 4; k++)
@@ -1785,7 +1838,7 @@ static ULONG d_ExtSkinUniforms(GLcontext context, const d_vbo_draw* d, v3d_mem* 
 			b[ws] = 1.0f;
 	}
 
-	u = (ULONG *)v3d_cl_claim_fast(&context->device, sm, sb, (47 + 4 * nclip) * sizeof(ULONG), &backend->frame);
+	u = (ULONG *)v3d_cl_claim_fast(&context->device, sm, sb, (47 + 4 * nclip) * sizeof(ULONG) + tail, &backend->frame);
 	swap_float32_into(&u[0], context->sx * 2.0f);
 	swap_float32_into(&u[1], context->sy * context->DrawYScale);
 	u[2] = LE32((ULONG)pal);
@@ -1810,6 +1863,8 @@ static ULONG d_ExtSkinUniforms(GLcontext context, const d_vbo_draw* d, v3d_mem* 
 		if (context->ClipPlaneMask & (1U << i))
 			for (r = 0; r < 4; r++)
 				swap_float32_into(&u[k++], context->ClipPlane[i][r]);
+	if (lit)
+		d_ExtLitTail(context, (FLOAT *)&u[k], lit_n, lit_spot, colmat, 1);
 
 	*mix = 0;
 	if (!d->mix)
@@ -1933,15 +1988,31 @@ void mglv3d_ExtSkinCoords(GLcontext context, const d_skin_units* su, const MGLVe
 	}
 }
 
+/* Vertex v's normal and, cm, its colour for colour material, swapped, into
+ * a: a lit packed blended draw's (draw.c, d_SkinDraw), as mglv3d_ExtEmit packs. */
+void mglv3d_ExtSkinNormal(GLcontext context, const MGLVertex* v, FLOAT* a, int cm)
+{
+	d_ExtPackNormal(context, v, a);
+	if (cm)
+	{
+		swap_float32_into(&a[3], v->color.r);
+		swap_float32_into(&a[4], v->color.g);
+		swap_float32_into(&a[5], v->color.b);
+		swap_float32_into(&a[6], v->color.a);
+	}
+}
+
 /*
  * A SKINNED draw for the generated program: a buffer-object one with a clip
  * plane, the logic op or a stippled polygon (draw.c's d_ExtDraw, for a
  * D_SR_SKIN draw), or a packed one (d->ext, draw.c's d_SkinDraw), which may
- * also sample any units. Unlit and smooth, with the skinned vertex shader and
- * the distances added. FALSE: a shape this does not cover, nothing claimed,
- * and the caller draws it unblended -- lit, a smooth point, or for a
- * buffer-object draw a texture on another unit, a cube map, a texture
- * matrix, no plane, or units that make the draw an extended one by themselves
+ * also sample any units and be lit (d->ext_nrm). Smooth -- a lit GL_FLAT one
+ * with its colour varyings flat while g_mglv3d_flat_hw is set -- with the
+ * skinned vertex shader and the distances added. FALSE: a shape this does
+ * not cover, nothing claimed, and the caller draws it unblended -- a smooth
+ * point, a program the generator refuses, or for a buffer-object draw
+ * lighting, a texture on another unit, a cube map, a texture matrix, no
+ * plane, or units that make the draw an extended one by themselves
  * (tex_UnitsExtended).
  */
 GLboolean mglv3d_ExtEmitSkin(GLcontext context, const d_vbo_draw* d, UBYTE primType, int count, int chunk_size)
@@ -1959,6 +2030,7 @@ GLboolean mglv3d_ExtEmitSkin(GLcontext context, const d_vbo_draw* d, UBYTE primT
 	int unif_frag_pre_capacity;
 	int cube[V3D_GEN_UNITS];
 	int u, i, nunits = 0, nclip = 0, ow, wn;
+	int lit, colmat, lit_n = 0, lit_local = 0, lit_spot = 0, sepspec;
 	float tm[6];
 
 	if (backend->frame_corrupted)
@@ -1967,7 +2039,7 @@ GLboolean mglv3d_ExtEmitSkin(GLcontext context, const d_vbo_draw* d, UBYTE primT
 		if (context->ClipPlaneMask & (1U << i))
 			nclip++;
 	if ((!d->ext && nclip == 0 && !context->ColorLogicOp_State && !D_STIPPLED(context, primType)) ||
-	    context->Lighting_State || !d->colour ||
+	    (context->Lighting_State && d->ext_nrm == NULL) || !d->colour ||
 	    context->ShadeModel != GL_SMOOTH ||
 	    (primType == V3D_PRIM_POINTS && context->PointSmooth_State == GL_TRUE) ||
 	    (!d->ext && tex_UnitsExtended(context)))
@@ -1990,6 +2062,16 @@ GLboolean mglv3d_ExtEmitSkin(GLcontext context, const d_vbo_draw* d, UBYTE primT
 		backend->fog_start = (float)context->FogStart;
 		backend->fog_end = (float)context->FogEnd;
 	}
+	/* Lit: mglv3d_ExtEmit's tiers and secondary colour, no real w (the
+	 * shader divides the blended position by w itself); colour material
+	 * when d_SkinDraw packed its colour. */
+	lit    = context->Lighting_State ? 1 : 0;
+	colmat = (lit && context->ColorMaterial_State && d->ext_cm) ? 1 : 0;
+	if (lit && !colmat)
+		d_ExtLitTier(context, 0, &lit_n, &lit_local, &lit_spot);
+	sepspec = (lit && !colmat && lit_n == 0 && nunits == 1 && tex[0] != NULL && !cube[0] &&
+	           context->LightModelSeparateSpecular && *tex_UnitEnv(context, 0) == GL_MODULATE &&
+	           !backend->fog_enable && !(backend->alpha_test_enable && backend->alpha_func != V3D_ALPHAFUNC_ALWAYS)) ? 1 : 0;
 	memset(&key, 0, sizeof(key));
 	for (u = 0; u < V3D_GEN_UNITS; u++)
 		if (tex[u] != NULL)
@@ -1998,8 +2080,12 @@ GLboolean mglv3d_ExtEmitSkin(GLcontext context, const d_vbo_draw* d, UBYTE primT
 	key.fog        = (UBYTE)(backend->fog_enable ? 1 : 0);
 	key.alpha_func = (UBYTE)((backend->alpha_test_enable && backend->alpha_func != V3D_ALPHAFUNC_ALWAYS)
 	                         ? backend->alpha_func + 1 : 0);
+	key.lit        = (UBYTE)(lit ? (lit_n ? lit_n : 1) : 0);
+	key.local      = (UBYTE)lit_local;
 	key.clip       = (UBYTE)nclip;
-	key.flags      = (UBYTE)(V3D_GEN_F_SKIN | (D_STIPPLED(context, primType) ? V3D_GEN_F_STIPPLE : 0));
+	key.flags      = (UBYTE)(V3D_GEN_F_SKIN | (D_STIPPLED(context, primType) ? V3D_GEN_F_STIPPLE : 0) |
+	                         (colmat ? V3D_GEN_F_COLMAT : 0) | ((lit_spot && !lit_local) ? V3D_GEN_F_SPOT : 0) |
+	                         (sepspec ? V3D_GEN_F_SEPSPEC : 0));
 	key.logicop    = (UBYTE)(context->ColorLogicOp_State ? context->LogicOp - GL_CLEAR + 1 : 0);
 	e = d_ExtProgram(context, &key);
 	if (e == NULL)
@@ -2030,7 +2116,7 @@ GLboolean mglv3d_ExtEmitSkin(GLcontext context, const d_vbo_draw* d, UBYTE primT
 	/* The palette and vertex uniforms before the fragment-uniform window
 	 * below: their 3 KB can grow state_buf, and a growth inside it drops the
 	 * frame (draw.c's order). */
-	unif_vex_address = d_ExtSkinUniforms(context, d, sm, sb, nclip, &mix);
+	unif_vex_address = d_ExtSkinUniforms(context, d, sm, sb, nclip, &mix, lit, lit_n, lit_spot, colmat);
 	if (D_STIPPLED(context, primType))
 	{
 		stip = d_ExtStipple(context, sm, sb);
@@ -2044,9 +2130,9 @@ GLboolean mglv3d_ExtEmitSkin(GLcontext context, const d_vbo_draw* d, UBYTE primT
 	d_ExtFragUniforms(context, prog, fu, ts_addr, ss_addr, stip);
 
 	/* The records in the skinned shaders' input order: position, each unit's
-	 * coordinates, the colour bytes, the weights, the index word (draw.c,
-	 * D_SR_SKIN). */
-	nrec = 4 + (ULONG)nunits;
+	 * coordinates, the colour bytes -- lit, the normal and colour material's
+	 * colour -- the weights, the index word (draw.c, D_SR_SKIN). */
+	nrec = 4 + (ULONG)nunits + (ULONG)colmat;
 	ow = (prog->out_words > prog->in_words) ? prog->out_words : prog->in_words;
 	nwords = (sizeof(v3d_gl_shader_state_record) + nrec * sizeof(v3d_gl_shader_state_attribute_record)) / 4;
 	sb->used = (sb->used + 31) & ~31;
@@ -2121,8 +2207,17 @@ GLboolean mglv3d_ExtEmitSkin(GLcontext context, const d_vbo_draw* d, UBYTE primT
 		else if (tex[0] != NULL)
 			glShaderStateAttributeRecord(backend, d->tex, FALSE, FALSE, FALSE, v3d_VEC_2,
 			                              v3d_ATTRIBUTE_FLOAT, 2, 0, 0, d->tex_stride, d->max_index);
-		glShaderStateAttributeRecord(backend, d->col ? (APTR)d->col : (APTR)colk, FALSE, TRUE, FALSE, v3d_VEC_4,
-		                              v3d_ATTRIBUTE_BYTE, 4, 0, 0, d->col ? d->col_stride : 0, d->max_index);
+		if (lit)
+		{
+			glShaderStateAttributeRecord(backend, d->ext_nrm, FALSE, FALSE, FALSE, v3d_VEC_3,
+			                              v3d_ATTRIBUTE_FLOAT, 3, 0, 0, d->ext_nrm_stride, d->max_index);
+			if (colmat)
+				glShaderStateAttributeRecord(backend, d->ext_nrm + 3, FALSE, FALSE, FALSE, v3d_VEC_4,
+				                              v3d_ATTRIBUTE_FLOAT, 4, 0, 0, d->ext_nrm_stride, d->max_index);
+		}
+		else
+			glShaderStateAttributeRecord(backend, d->col ? (APTR)d->col : (APTR)colk, FALSE, TRUE, FALSE, v3d_VEC_4,
+			                              v3d_ATTRIBUTE_BYTE, 4, 0, 0, d->col ? d->col_stride : 0, d->max_index);
 		glShaderStateAttributeRecord(backend, d->wgt, FALSE, FALSE, FALSE,
 		                              (UBYTE)(wn == 4 ? v3d_VEC_4 : wn), v3d_ATTRIBUTE_FLOAT, 4, 4, 0,
 		                              d->wgt_stride, d->max_index);
@@ -2147,7 +2242,7 @@ GLboolean mglv3d_ExtEmitSkin(GLcontext context, const d_vbo_draw* d, UBYTE primT
 		return GL_TRUE;
 	}
 	d_ExtEnsureDrawState(backend);
-	d_ExtFlatShade(backend, 0UL);
+	d_ExtFlatShade(backend, (lit && g_mglv3d_flat_hw) ? ((sepspec ? 0x7FUL : 0xFUL) << prog->colour_vary) : 0UL);
 	TransformFeedbackSpecs(backend, FALSE, 0);
 	for (u = 0; u < V3D_GEN_UNITS; u++)
 		if (tex[u] != NULL)

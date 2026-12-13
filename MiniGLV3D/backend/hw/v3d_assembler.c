@@ -13344,9 +13344,11 @@ static int v3d_assemble_all(V3DDevice* device)
  * (real w, colour material, separate specular) -- or its multi-light splice
  * -- with its one s,t pair turned into one per unit, read into rf21-rf28 and
  * written out at once, the later inputs and outputs moved up to make room.
- * Skinned, the skinned shader whole. Lighting, skinning, matrices and the
- * uniform tail are the built-in shaders'. The clip distances are stored at
- * the start, past every input word, or last in the skinned shader.
+ * Skinned, the skinned shader whole; skinned and lit, a skinned prologue
+ * that blends the position and the normal, then the lit shader after its
+ * loads. Lighting, skinning, matrices and the uniform tail are the built-in
+ * shaders'. The clip distances are stored at the start, past every input
+ * word, or in the skinned shaders once the eye position is known.
  */
 #include "../include/v3d_context.h"   /* V3D_ALPHAFUNC_* */
 
@@ -13486,14 +13488,14 @@ static int gen_coord_words(const V3DGenKey* k)
 }
 
 /* The vertex shader's input words: position, the units' coordinates, then
- * the colour, or lit the normal (and colour material's colour), or skinned
- * the colour, four weights and the index word. */
+ * the colour, or lit the normal (and colour material's colour), then
+ * skinned four weights and the index word. */
 static int gen_in_words(const V3DGenKey* k)
 {
     int n2 = gen_coord_words(k);
 
     if (k->flags & V3D_GEN_F_SKIN)
-        return 3 + n2 + 4 + 5;
+        return 3 + n2 + (k->lit ? 3 + ((k->flags & V3D_GEN_F_COLMAT) ? 4 : 0) : 4) + 5;
     return (k->real_w ? 4 : 3) + n2
            + (k->lit ? 3 + ((k->flags & V3D_GEN_F_COLMAT) ? 4 : 0)
                      : ((k->colour == V3D_GEN_COLOUR_VARYING) ? 4 : 0));
@@ -13510,12 +13512,15 @@ static int gen_vary_colours(const V3DGenKey* k)
 /* Filler varyings before the distances, which the vertex shader stores at
  * its start: they keep those stores past every input word, as a
  * colour-material shader reads its colour after the lighting (the segments
- * are shared). The skinned shader stores them last and needs none. */
+ * are shared). The skinned shaders store them once every input but colour
+ * material's colour is read, so they pass that colour alone. */
 static int gen_clip_fill(const V3DGenKey* k)
 {
     int f = gen_in_words(k) - (4 + gen_vary_colours(k));
 
-    return (k->clip && !(k->flags & V3D_GEN_F_SKIN) && f > 0) ? f : 0;
+    if (k->flags & V3D_GEN_F_SKIN)
+        f = (k->lit && (k->flags & V3D_GEN_F_COLMAT)) ? 10 + gen_coord_words(k) - (4 + gen_vary_colours(k)) : 0;
+    return (k->clip && f > 0) ? f : 0;
 }
 
 /* A line "ldvpmv_in rfR, N ; ..." (*load 1, *reg R) or "stvpmv N, ..."
@@ -13860,7 +13865,7 @@ static void gen_fragment(v3d_gen* g, const V3DGenKey* k)
     for (u = 0; u < V3D_GEN_UNITS; u++)
         if (k->unit[u].env != V3D_GEN_ENV_OFF)
             units[nu++] = u;
-    if ((nu == 0 && !k->clip && !k->logicop && !(k->flags & V3D_GEN_F_STIPPLE)) ||
+    if ((nu == 0 && !k->clip && !k->logicop && !(k->flags & (V3D_GEN_F_STIPPLE | V3D_GEN_F_SKIN))) ||
         ((k->flags & V3D_GEN_F_POINT) && (nu > 1 || k->fog || k->alpha_func ||
                                           (k->flags & V3D_GEN_F_STIPPLE))) ||
         ((k->flags & V3D_GEN_F_SEPSPEC) && (nu != 1 || units[0] != 0 || !k->lit || k->fog || k->alpha_func)))
@@ -14385,12 +14390,174 @@ static void gen_skin_line(v3d_gen* g, const char* s, int n2, int* found)
         gen_line(g, gen_fmt(g, "stvpmv %d%s", n - 2 + n2, rest));
 }
 
+/*
+ * Skinned and lit: a prologue reads every input but colour material's
+ * colour (the coordinates out at once, through gen_skin_lit_cr), blends the
+ * eye position into rf0-rf2 with w = sum of the weights in rf3, as the
+ * skinned shaders do, and the normal into rf14-rf16 by each matrix's
+ * inverse-transpose rows: three words a row (TMUA, no config), 3072 bytes
+ * past the matrix's own (drawext.c). Then the lit base after its loads,
+ * through gen_lit_line, its modelview and normal matrix the identity: the
+ * planes from the homogeneous eye position after its position stores, and
+ * before the lighting the real-w tiers' divide by w, which sets rf3 to 1.0.
+ */
+static const int gen_skin_lit_cr[12] = { 4, 5, 6, 7, 8, 9, 11, 12, 13, 17, 28, 29 };
+
+static void gen_vertex_skin_lit(v3d_gen* g, const V3DGenKey* k)
+{
+    static const char* const nacc[3] = { "rf11", "rf12", "rf17" };
+    const char** skin = g_vertex_shader_smooth_skin_assembly;
+    int nskin = (int)V3D_ARRAY_SIZE(g_vertex_shader_smooth_skin_assembly);
+    int cm = (k->flags & V3D_GEN_F_COLMAT) != 0, sep = (k->flags & V3D_GEN_F_SEPSPEC) != 0;
+    int kind = k->local ? 2 : ((k->flags & V3D_GEN_F_SPOT) ? 1 : 0);
+    const char** tail = (kind == 2) ? g_lit_n_local_tail_assembly
+                                    : (kind ? g_lit_n_spot_tail_assembly : g_lit_n_tail_assembly);
+    const char** block = (kind == 2) ? g_lit_n_local_light_assembly
+                                     : (kind ? g_lit_n_spot_light_assembly : g_lit_n_light_assembly);
+    int ntail = (kind == 2) ? (int)V3D_ARRAY_SIZE(g_lit_n_local_tail_assembly)
+                            : (kind ? (int)V3D_ARRAY_SIZE(g_lit_n_spot_tail_assembly) : (int)V3D_ARRAY_SIZE(g_lit_n_tail_assembly));
+    int nblock = (kind == 2) ? (int)V3D_ARRAY_SIZE(g_lit_n_local_light_assembly)
+                             : (kind ? (int)V3D_ARRAY_SIZE(g_lit_n_spot_light_assembly) : (int)V3D_ARRAY_SIZE(g_lit_n_light_assembly));
+    const char** base = cm ? g_vertex_shader_lit_textured_colormaterial_assembly
+                      : (sep ? g_vertex_shader_lit_textured_sepspec_assembly : g_vertex_shader_lit_textured_assembly);
+    int nbase = cm ? (int)V3D_ARRAY_SIZE(g_vertex_shader_lit_textured_colormaterial_assembly)
+                   : (sep ? (int)V3D_ARRAY_SIZE(g_vertex_shader_lit_textured_sepspec_assembly)
+                          : (int)V3D_ARRAY_SIZE(g_vertex_shader_lit_textured_assembly));
+    int n2 = gen_coord_words(k), wi = 6 + n2 + (cm ? 4 : 0);
+    int found[5] = { 1, 1, 1, 0, 0 };
+    int from, to, s3 = -1, lz, end, i, u, r, l, load, reg;
+    const char* rest;
+
+    if ((k->lit != 1 && k->lit != 2 && k->lit != 4 && k->lit != 8) || (k->local && k->lit == 1) ||
+        ((cm || sep) && k->lit != 1) || (sep && cm) || k->real_w ||
+        k->colour != V3D_GEN_COLOUR_VARYING || n2 > (int)V3D_ARRAY_SIZE(gen_skin_lit_cr) ||
+        nbase < 11 || !v3d_same_line(base[0], "or rf3, 0x3f800000, 0x3f800000 ; nop") ||
+        !v3d_same_line(base[1], "nop ; nop ; ldunifrf.rf10") || !v3d_same_line(base[2], "nop ; nop ; ldunifrf.rf18"))
+    {
+        g->fail = 1;
+        return;
+    }
+    /* The base's top, which the prologue replaces: w = 1, its two uniforms,
+     * loads 0-7. Then its last position store and the lighting's first line;
+     * the skinned shader's lines from the palette address to its sums. */
+    for (i = 3; i < 11; i++)
+        if (gen_vpm_index(base[i], &load, &reg, &rest) != i - 3 || !load)
+            g->fail = 1;
+    for (lz = 11; lz < nbase && !v3d_same_line(base[lz], "fsub rf22, rf3, rf3 ; nop"); lz++)
+        if (gen_vpm_index(base[lz], &load, &reg, &rest) == 3 && !load)
+            s3 = lz;
+    for (from = 0; from < nskin && !v3d_same_line(skin[from], "nop ; nop ; ldunifrf.rf27"); from++)
+        ;
+    for (to = from; to < nskin && !v3d_same_line(skin[to], "sub rf30, rf30, rf30 ; nop"); to++)
+        ;
+    if (g->fail || lz >= nbase || s3 < 0 || to >= nskin)
+    {
+        g->fail = 1;
+        return;
+    }
+
+    gen_line(g, "nop ; nop ; ldunifrf.rf10");
+    gen_line(g, "nop ; nop ; ldunifrf.rf18");
+    for (i = 0; i < 3; i++)
+        gen_line(g, gen_fmt(g, "ldvpmv_in rf%d, %d ; nop", i, i));
+    for (i = 0; i < n2; i++)
+        gen_line(g, gen_fmt(g, "ldvpmv_in rf%d, %d ; nop", gen_skin_lit_cr[i], 3 + i));
+    for (i = 0; i < 3; i++)
+        gen_line(g, gen_fmt(g, "ldvpmv_in rf%d, %d ; nop", 14 + i, 3 + n2 + i));
+    for (i = 0; i < 5; i++)
+        gen_line(g, gen_fmt(g, "ldvpmv_in rf%d, %d ; nop", 19 + i, wi + i));
+    for (i = 0; i < n2; i++)
+        gen_line(g, gen_fmt(g, "stvpmv %d, rf%d ; nop", 4 + i, gen_skin_lit_cr[i]));
+    for (i = from; i <= to; i++)
+        gen_line(g, skin[i]);
+    gen_line(g, "sub rf11, rf11, rf11 ; nop");
+    gen_line(g, "sub rf12, rf12, rf12 ; nop");
+    gen_line(g, "sub rf17, rf17, rf17 ; nop");
+    gen_line(g, "or rf13, 3, 3 ; nop");
+    gen_line(g, "shl rf13, rf13, 10 ; nop");
+
+    /* Per matrix (address rf23 + u, weight rf19 + u): eye += w (row .
+     * (x,y,z,1)), the skinned shader's rows; normal += w (row . n), rf31
+     * stepping through the inverse-transpose rows. */
+    for (u = 0; u < 4; u++)
+    {
+        gen_line(g, gen_fmt(g, "add rf31, rf%d, rf13 ; nop", 23 + u));
+        for (r = 0; r < 3; r++)
+        {
+            gen_line(g, (r == 0) ? gen_fmt(g, "or tmuau, rf%d, rf%d ; nop", 23 + u, 23 + u)
+                                 : gen_fmt(g, "add tmuau, rf%d, rf%d ; nop", 23 + u, (r == 1) ? 9 : 8));
+            gen_line(g, "nop ; nop ; ldtmu.rf4");
+            gen_line(g, "nop ; nop ; ldtmu.rf5");
+            gen_line(g, "nop ; nop ; ldtmu.rf6");
+            gen_line(g, "nop ; nop ; ldtmu.rf7");
+            gen_line(g, "nop ; fmul r0, rf4, rf0");
+            gen_line(g, "nop ; fmul r1, rf5, rf1");
+            gen_line(g, "fadd r0, r0, r1 ; fmul r1, rf6, rf2");
+            gen_line(g, "fadd r0, r0, r1 ; nop");
+            gen_line(g, "fadd r0, r0, rf7 ; nop");
+            gen_line(g, gen_fmt(g, "nop ; fmul r0, r0, rf%d", 19 + u));
+            gen_line(g, gen_fmt(g, "fadd rf%d, rf%d, r0 ; nop", 28 + r, 28 + r));
+        }
+        for (r = 0; r < 3; r++)
+        {
+            gen_line(g, "or tmua, rf31, rf31 ; nop");
+            gen_line(g, "add tmua, rf31, 4 ; nop");
+            gen_line(g, "add tmua, rf31, 8 ; nop");
+            gen_line(g, "add rf31, rf31, rf9 ; nop");
+            gen_line(g, "nop ; nop ; ldtmu.rf4");
+            gen_line(g, "nop ; nop ; ldtmu.rf5");
+            gen_line(g, "nop ; nop ; ldtmu.rf6");
+            gen_line(g, "nop ; fmul r0, rf4, rf14");
+            gen_line(g, "nop ; fmul r1, rf5, rf15");
+            gen_line(g, "fadd r0, r0, r1 ; fmul r1, rf6, rf16");
+            gen_line(g, "fadd r0, r0, r1 ; nop");
+            gen_line(g, gen_fmt(g, "nop ; fmul r0, r0, rf%d", 19 + u));
+            gen_line(g, gen_fmt(g, "fadd %s, %s, r0 ; nop", nacc[r], nacc[r]));
+        }
+    }
+    gen_line(g, "fadd r0, rf19, rf20 ; nop");
+    gen_line(g, "fadd r0, r0, rf21 ; nop");
+    gen_line(g, "fadd rf3, r0, rf22 ; nop");
+    gen_line(g, "or rf0, rf28, rf28 ; nop");
+    gen_line(g, "or rf1, rf29, rf29 ; nop");
+    gen_line(g, "or rf2, rf30, rf30 ; nop");
+    gen_line(g, "or rf14, rf11, rf11 ; nop");
+    gen_line(g, "or rf15, rf12, rf12 ; nop");
+    gen_line(g, "or rf16, rf17, rf17 ; nop");
+
+    end = (k->lit > 1) ? lz : nbase;
+    for (i = 11; i < end; i++)
+    {
+        if (i == lz)
+            for (l = 0; l < (int)V3D_ARRAY_SIZE(g_lit_n_realw_pre_assembly); l++)
+                gen_line(g, g_lit_n_realw_pre_assembly[l]);
+        gen_lit_line(g, base[i], n2, 3, found);
+        if (i == s3)
+            gen_clip_dots(g, k->clip, gen_clip_out(k), 0, 1, 2, 3);
+    }
+    if (k->lit > 1)
+    {
+        for (i = 0; i < (int)V3D_ARRAY_SIZE(g_lit_n_realw_pre_assembly); i++)
+            gen_line(g, g_lit_n_realw_pre_assembly[i]);
+        for (i = 0; i < ntail; i++)
+            gen_line(g, tail[i]);
+        for (l = 0; l < k->lit; l++)
+            for (i = 0; i < nblock; i++)
+                gen_line(g, block[i]);
+        for (i = 0; i < (int)V3D_ARRAY_SIZE(g_lit_n_textured_epilogue_assembly); i++)
+            gen_lit_line(g, g_lit_n_textured_epilogue_assembly[i], n2, 3, found);
+    }
+    for (i = 0; i < 5; i++)
+        if (found[i] != 1)
+            g->fail = 1;
+}
+
 /* Skinned (a buffer-object draw under GL_VERTEX_BLEND_ARB with a clip
  * plane, or a packed one with any units): the skinned smooth shader, or the
  * smooth-textured one through gen_skin_line, and before its VPM write each
  * plane's distance from the blended eye position -- rf28-rf30, with w = sum
  * of the weights in rf3 -- the planes in eye space after the shader's own
- * 47 words. */
+ * 47 words. Lit, gen_vertex_skin_lit. */
 static void gen_vertex_skin(v3d_gen* g, const V3DGenKey* k, int nunits)
 {
     const char** base = nunits ? g_vertex_shader_smooth_textured_skin_assembly : g_vertex_shader_smooth_skin_assembly;
@@ -14399,7 +14566,12 @@ static void gen_vertex_skin(v3d_gen* g, const V3DGenKey* k, int nunits)
     int n2 = gen_coord_words(k), at, i;
     int found[6] = { 0, 0, 0, 0, 0, 0 };
 
-    if (k->lit || k->real_w || k->colour != V3D_GEN_COLOUR_VARYING ||
+    if (k->lit)
+    {
+        gen_vertex_skin_lit(g, k);
+        return;
+    }
+    if (k->real_w || k->colour != V3D_GEN_COLOUR_VARYING ||
         n2 > (int)V3D_ARRAY_SIZE(gen_skin_cr))
     {
         g->fail = 1;
@@ -14437,7 +14609,7 @@ int v3d_gen_program(V3DDevice* device, const V3DGenKey* key, V3DGenProgram* out,
     for (u = 0; u < V3D_GEN_UNITS; u++)
         if (key->unit[u].env != V3D_GEN_ENV_OFF)
             nu++;
-    if (nu == 0 && !key->clip && !key->logicop && !(key->flags & V3D_GEN_F_STIPPLE))
+    if (nu == 0 && !key->clip && !key->logicop && !(key->flags & (V3D_GEN_F_STIPPLE | V3D_GEN_F_SKIN)))
         return FALSE;
 
     memset(&g, 0, sizeof(g));
