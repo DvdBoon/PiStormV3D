@@ -9669,14 +9669,15 @@ mgl.lib/glVertexBlendARB
 		glDrawArrays and glDrawElements from client memory or buffer objects,
 		every primitive, GL_FLAT, every texture unit, environment mode and
 		combine, cube maps, texture matrices, texture coordinate generation in
-		every mode, clip planes, the logic op, the stipple and lighting: any
-		number of lights, spot lights, the local viewer, GL_COLOR_MATERIAL, the
-		separate specular colour and GL_LIGHT_MODEL_TWO_SIDE -- EXCEPT a
-		four-component vertex array or a glVertex4 w other than 1, a smooth
-		point, a GL_LINE or GL_POINT polygon mode, and a draw of five to eight
-		lights whose vertex shader would pass 1024 instructions, as clip planes
-		or several texture units can make it. Those are DRAWN UNBLENDED, by
-		GL_MODELVIEW alone.
+		every mode, clip planes, the logic op, the stipple, a real w (a
+		four-component vertex array or a glVertex4 w other than 1) and
+		lighting: any number of lights, spot lights, the local viewer,
+		GL_COLOR_MATERIAL, the separate specular colour and
+		GL_LIGHT_MODEL_TWO_SIDE -- EXCEPT a glTexCoord4 q other than 1 in
+		immediate mode or a display list, a smooth point, a GL_LINE or
+		GL_POINT polygon mode, and a draw of five to eight lights whose vertex
+		shader would pass 1024 instructions, as clip planes or several texture
+		units can make it. Those are DRAWN UNBLENDED, by GL_MODELVIEW alone.
 
 		glDrawArrays, and glDrawElements with a GL_ELEMENT_ARRAY_BUFFER bound,
 		of points, lines, line strips, triangles, triangle strips, triangle
