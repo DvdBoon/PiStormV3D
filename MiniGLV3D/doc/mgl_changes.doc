@@ -22,7 +22,7 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
-	1.30 (20261213) - 3 AREAS, one revision for the day.
+	1.30 (20261213) - 5 AREAS, one revision for the day.
 
 	                  EVERY BLENDED DRAW BLENDS EXCEPT THOSE glVertexBlendARB LISTS: immediate mode,
 	                  display lists, client arrays, any weight or index type and every primitive go
@@ -37,6 +37,12 @@ mgl.lib/--changelog--
 	                  colour material, the separate specular colour and two-sided lighting, the normal
 	                  blended by each matrix's inverse transpose. A draw of five to eight lights whose
 	                  vertex shader would pass 1024 instructions is drawn unblended.
+
+	                  TEXGEN ON BLENDED DRAWS BLENDS: object-linear, eye-linear, sphere, reflection and
+	                  normal maps, lit or unlit, each followed by the unit's texture matrix.
+
+	                  A DRAW OF MORE THAN 16 VERTEX INPUT WORDS READS THEM ALL, blended or not -- four
+	                  units' cube map coordinates and a colour, for example.
 
 	1.29 (20261212) - 10 AREAS, one revision for the day.
 	

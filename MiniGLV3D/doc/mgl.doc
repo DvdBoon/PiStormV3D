@@ -9668,14 +9668,15 @@ mgl.lib/glVertexBlendARB
 		EVERY DRAW BLENDS -- immediate mode, display lists, glArrayElement,
 		glDrawArrays and glDrawElements from client memory or buffer objects,
 		every primitive, GL_FLAT, every texture unit, environment mode and
-		combine, cube maps, texture matrices, clip planes, the logic op, the
-		stipple and lighting: any number of lights, spot lights, the local
-		viewer, GL_COLOR_MATERIAL, the separate specular colour and
-		GL_LIGHT_MODEL_TWO_SIDE -- EXCEPT texgen, a four-component vertex
-		array or a glVertex4 w other than 1, a smooth point, a GL_LINE or
-		GL_POINT polygon mode, and a draw of five to eight lights whose vertex
-		shader would pass 1024 instructions, as clip planes or several texture
-		units can make it. Those are DRAWN UNBLENDED, by GL_MODELVIEW alone.
+		combine, cube maps, texture matrices, texture coordinate generation in
+		every mode, clip planes, the logic op, the stipple and lighting: any
+		number of lights, spot lights, the local viewer, GL_COLOR_MATERIAL, the
+		separate specular colour and GL_LIGHT_MODEL_TWO_SIDE -- EXCEPT a
+		four-component vertex array or a glVertex4 w other than 1, a smooth
+		point, a GL_LINE or GL_POINT polygon mode, and a draw of five to eight
+		lights whose vertex shader would pass 1024 instructions, as clip planes
+		or several texture units can make it. Those are DRAWN UNBLENDED, by
+		GL_MODELVIEW alone.
 
 		glDrawArrays, and glDrawElements with a GL_ELEMENT_ARRAY_BUFFER bound,
 		of points, lines, line strips, triangles, triangle strips, triangle
@@ -9694,8 +9695,10 @@ mgl.lib/glVertexBlendARB
 
 		Each blended draw copies the matrices it can use into GPU memory, all
 		64 under the palette and four otherwise; the vertex shaders read three
-		rows of each unit's matrix per vertex. A lit one copies each matrix's
-		inverse transpose too, and blends the normal by it before renormalising.
+		rows of each unit's matrix per vertex. A lit one, or one whose texgen
+		reads the normal (a sphere, reflection or normal map), copies each
+		matrix's inverse transpose too and blends the normal by it. Lighting
+		renormalises it; texgen does under GL_NORMALIZE or GL_RESCALE_NORMAL.
 
 		SEEALSO
 		glWeightPointerARB(), glMatrixIndexPointerARB(),
