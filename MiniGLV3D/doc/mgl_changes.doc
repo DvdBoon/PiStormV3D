@@ -22,6 +22,13 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
+	1.30 (20261213) - 1 AREA, one revision for the day.
+
+	                  EVERY BLENDED DRAW BLENDS EXCEPT THOSE glVertexBlendARB LISTS: immediate mode,
+	                  display lists, client arrays, any weight or index type and every primitive go
+	                  through the skinned shaders, copied per primitive. A glWeight or glMatrixIndex
+	                  call between glBegin and glEnd applies from the next vertex on.
+
 	1.29 (20261212) - 10 AREAS, one revision for the day.
 	
 	                  GPU BLOCKS THAT ARE OVERWRITTEN WHOLE ARE ALLOCATED UNCLEARED: a texture

@@ -9476,10 +9476,11 @@ mgl.lib/glWeightfvARB
 		A size outside that range or a NULL pointer records GL_INVALID_VALUE
 		and changes nothing.
 
-		THE CURRENT WEIGHTS ARE STATE, NOT DRAWING INPUT.
-		glGetFloatv(GL_CURRENT_WEIGHT_ARB) reads all four back. A blended draw
-		takes its weights from the weight array; a draw with the weight array
-		disabled is drawn unblended (see glVertexBlendARB).
+		THE CURRENT WEIGHTS ARE EVERY VERTEX'S WEIGHTS WHILE THE WEIGHT
+		ARRAY IS DISABLED: a call between glBegin and glEnd applies from the
+		next vertex on, and a display list's vertices take the weights
+		current when it is called. glGetFloatv(GL_CURRENT_WEIGHT_ARB) reads
+		all four back.
 
 		The weights start as 1, 0, 0, 0.
 
@@ -9616,9 +9617,10 @@ mgl.lib/glWeightPointerARB
 		as glVertexPointer records them; GL_WEIGHT_ARRAY_BUFFER_BINDING_ARB
 		answers the buffer.
 
-		ONLY GL_FLOAT WEIGHTS IN A BUFFER OBJECT ARE BLENDED. Every type above
-		is accepted and read back by the getters, but a draw from any other
-		weight array is drawn unblended; see glVertexBlendARB.
+		EVERY TYPE ABOVE IS BLENDED, from a buffer object or client memory;
+		integer weights convert as glWeight*vARB's do. GL_FLOAT weights in a
+		buffer object are read by the GPU from the buffer; the others are
+		copied for each draw. See glVertexBlendARB.
 
 		The weights the array does not give are 0. With
 		GL_WEIGHT_SUM_UNITY_ARB enabled, weight size is 1 minus the sum of the
@@ -9663,24 +9665,24 @@ mgl.lib/glVertexBlendARB
 		A count outside 1 to 4 records GL_INVALID_VALUE and a call between
 		glBegin and glEnd GL_INVALID_OPERATION; neither changes the count.
 
-		THE DRAWS THAT BLEND: glDrawArrays, and glDrawElements with a
-		GL_ELEMENT_ARRAY_BUFFER bound, of points, lines, line strips,
-		triangles, triangle strips, triangle fans or polygons, unlit and
-		GL_SMOOTH, with every array they read in a buffer object: the
-		positions as three floats, the colours (when that array is enabled) as
-		RGBA bytes, unit 0's texture coordinates as two floats when the draw
-		is textured, the weights as floats, and under GL_MATRIX_PALETTE_ARB
-		the indices as unsigned bytes at an offset and stride that are
-		multiples of 4.
+		EVERY DRAW BLENDS -- immediate mode, display lists, glArrayElement,
+		glDrawArrays and glDrawElements from client memory or buffer objects,
+		every primitive, GL_FLAT -- EXCEPT a lit draw, a second texture unit,
+		an extended draw other than one a clip plane, the logic op or the
+		stipple alone makes (see glTexEnvi), texgen, a texture matrix,
+		GL_REPLACE or GL_DECAL, a four-component vertex array or a glVertex4
+		w other than 1, a smooth point, and a GL_LINE or GL_POINT polygon
+		mode. Those are DRAWN UNBLENDED, by GL_MODELVIEW alone.
 
-		ANY OTHER DRAW WITH GL_VERTEX_BLEND_ARB ENABLED IS DRAWN UNBLENDED, by
-		GL_MODELVIEW alone: a lit or GL_FLAT draw, quads and line loops,
-		immediate mode, display lists, client arrays, a disabled weight array
-		or (under the palette) index array, a second texture unit, an extended
-		draw other than one a clip plane, the logic op or the stipple alone
-		makes (see glTexEnvi), texgen, a
-		texture matrix, GL_REPLACE or GL_DECAL, and a GL_LINE or GL_POINT
-		polygon mode.
+		glDrawArrays, and glDrawElements with a GL_ELEMENT_ARRAY_BUFFER bound,
+		of points, lines, line strips, triangles, triangle strips, triangle
+		fans or polygons, unlit and GL_SMOOTH, with every array in a buffer
+		object -- positions as three floats, colours as RGBA bytes, unit 0's
+		texture coordinates as two floats, weights as floats, indices as
+		unsigned bytes at an offset and stride that are multiples of 4 -- are
+		read by the GPU from the buffers. Every other blended draw is copied
+		first, each primitive as independent points, lines or triangles in
+		GL's order; under GL_FLAT its vertices take the provoking colour.
 
 		GL_EXTENSIONS names neither GL_ARB_vertex_blend nor
 		GL_ARB_matrix_palette, because of the draws above.
@@ -9747,8 +9749,10 @@ mgl.lib/glMatrixIndexubvARB
 
 		glGetFloatv(GL_CURRENT_MATRIX_INDEX_ARB) reads all four back; they
 		start as 0. A blended draw takes its indices from the index array, and
-		these current indices for the units the array does not give; see
-		glMatrixIndexPointerARB.
+		these current indices for the units the array does not give, or for
+		all four while the array is disabled; see glMatrixIndexPointerARB. A
+		call between glBegin and glEnd applies from the next vertex on, and a
+		display list's vertices take the indices current when it is called.
 
 		SEEALSO
 		glMatrixIndexPointerARB(), glCurrentPaletteMatrixARB()
@@ -9828,11 +9832,10 @@ mgl.lib/glMatrixIndexPointerARB
 		With a GL_ARRAY_BUFFER bound the buffer and the offset are recorded,
 		as glVertexPointer records them.
 
-		ONLY GL_UNSIGNED_BYTE INDICES IN A BUFFER OBJECT, AT AN OFFSET AND
-		STRIDE THAT ARE MULTIPLES OF 4, ARE BLENDED: the GPU reads each
-		element as one 32-bit word. The other types are accepted and read back
-		by the getters, but a draw from them is drawn unblended; see
-		glVertexBlendARB.
+		EVERY TYPE ABOVE IS BLENDED, from a buffer object or client memory.
+		GL_UNSIGNED_BYTE indices in a buffer object at an offset and stride
+		that are multiples of 4 are read by the GPU, one 32-bit word an
+		element; the others are copied for each draw. See glVertexBlendARB.
 
 		The units the array does not give take the current matrix indices
 		(glMatrixIndexubvARB), as GL_ARB_matrix_palette 2.8 specifies. The
