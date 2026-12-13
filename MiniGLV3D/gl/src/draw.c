@@ -7634,11 +7634,11 @@ static int d_SkinEmitExt(GLcontext context, d_vbo_draw *d, UBYTE prim, int n)
 
 /*
  * 1: drawn (or nothing to draw); 0: a shape the skinned shaders do not draw --
- * a texture q other than 1, a smooth point or wireframe -- which the caller
- * draws unblended. Units, cube maps, texture matrices, the env modes the
- * built-in skinned shaders lack, lighting, texgen and a real w (a
- * four-component position array, or VBRealW: the position packed as
- * x,y,z,w) go to the generated program (d_SkinEmitExt).
+ * a texture q other than 1 or wireframe -- which the caller draws
+ * unblended. Units, cube maps, texture matrices, the env modes the built-in
+ * skinned shaders lack, lighting, texgen, a real w (a four-component
+ * position array, or VBRealW: the position packed as x,y,z,w) and a smooth
+ * point go to the generated program (d_SkinEmitExt).
  * fetch gathers source vertex k into VertexBuffer[slot] and returns its array
  * element; NULL takes VertexBuffer[k] as it is. log: values not from an array
  * come from the glBegin log.
@@ -7658,8 +7658,6 @@ int d_SkinDraw(GLcontext context, GLenum mode, int n, int (*fetch)(GLcontext, in
 
 	if (WIREFRAME_WANTED(context) || s_seq == NULL)
 		return 0;
-	if (mode == GL_POINTS && context->PointSmooth_State)
-		return 0;
 	/* VBRealW is w or q other than 1; the gathers store q = 1. */
 	rw = fetch ? (context->ArrayPointer.vertexsize == 4) : (context->VBRealW != GL_FALSE);
 	for (i = 0; rw && !fetch && i < n; i++)
@@ -7674,7 +7672,8 @@ int d_SkinDraw(GLcontext context, GLenum mode, int n, int (*fetch)(GLcontext, in
 	t1 = (context->Texture2D_State[1] == GL_TRUE) ? context->textureObjects[context->VirtualBinding] : NULL;
 	textured = (t0 != NULL);
 	ext = mglv3d_ExtSkinUnits(context, &su, fetch == NULL && g_mglv3d_vb_gather == 0, n);
-	if (lit || rw || context->ExtTexDraw || (t1 != NULL && t1->width != 0) ||
+	if (lit || rw || (mode == GL_POINTS && context->PointSmooth_State) || context->ExtTexDraw ||
+	    (t1 != NULL && t1->width != 0) ||
 	    (textured && (context->TexEnv[0] == GL_REPLACE || context->TexEnv[0] == GL_DECAL)))
 		ext = 1;
 	tw = ext ? su.tcw : 2;

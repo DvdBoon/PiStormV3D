@@ -2104,11 +2104,12 @@ void mglv3d_ExtSkinNormal(GLcontext context, const MGLVertex* v, FLOAT* a, int c
  * D_SR_SKIN draw), or a packed one (d->ext, draw.c's d_SkinDraw), which may
  * also sample any units, be lit, generate coordinates (texgen; the normal
  * in d->ext_nrm when lit or a mode reads it) and carry a real w (d->realw,
- * the position x,y,z,w). Smooth -- a lit GL_FLAT one
+ * the position x,y,z,w); a smooth point is a disc where mglv3d_ExtEmit
+ * makes one. Smooth -- a lit GL_FLAT one
  * with its colour varyings flat while g_mglv3d_flat_hw is set -- with the
  * skinned vertex shader and the distances added. FALSE: a shape this does
- * not cover, nothing claimed, and the caller draws it unblended -- a smooth
- * point, a program the generator refuses, or for a buffer-object draw
+ * not cover, nothing claimed, and the caller draws it unblended -- a
+ * program the generator refuses, or for a buffer-object draw
  * lighting, a texture on another unit, a cube map, a texture matrix, no
  * plane, or units that make the draw an extended one by themselves
  * (tex_UnitsExtended).
@@ -2128,7 +2129,7 @@ GLboolean mglv3d_ExtEmitSkin(GLcontext context, const d_vbo_draw* d, UBYTE primT
 	int unif_frag_pre_capacity;
 	int cube[V3D_GEN_UNITS];
 	int u, i, nunits = 0, nclip = 0, ow, wn;
-	int lit, colmat, lit_n = 0, lit_local = 0, lit_spot = 0, sepspec, nn = 0, obj, anytg = 0;
+	int lit, colmat, lit_n = 0, lit_local = 0, lit_spot = 0, sepspec, nn = 0, obj, anytg = 0, point;
 	UBYTE kg[V3D_GEN_UNITS];
 	ULONG csu;
 	float tm[6];
@@ -2141,7 +2142,6 @@ GLboolean mglv3d_ExtEmitSkin(GLcontext context, const d_vbo_draw* d, UBYTE primT
 	if ((!d->ext && nclip == 0 && !context->ColorLogicOp_State && !D_STIPPLED(context, primType)) ||
 	    (context->Lighting_State && d->ext_nrm == NULL) || !d->colour ||
 	    context->ShadeModel != GL_SMOOTH ||
-	    (primType == V3D_PRIM_POINTS && context->PointSmooth_State == GL_TRUE) ||
 	    (!d->ext && tex_UnitsExtended(context)))
 		return GL_FALSE;
 	/* A packed draw carries every sampling unit's coordinates, the matrix
@@ -2176,8 +2176,12 @@ GLboolean mglv3d_ExtEmitSkin(GLcontext context, const d_vbo_draw* d, UBYTE primT
 	colmat = (lit && context->ColorMaterial_State && d->ext_cm) ? 1 : 0;
 	if (lit && !colmat)
 		d_ExtLitTier(context, 0, &lit_n, &lit_local, &lit_spot);
+	/* A smooth point's disc as mglv3d_ExtEmit's: not with fog, the alpha
+	 * test or a second unit, which keep it square. */
+	point = (primType == V3D_PRIM_POINTS && context->PointSmooth_State == GL_TRUE && !backend->fog_enable &&
+	         !(backend->alpha_test_enable && backend->alpha_func != V3D_ALPHAFUNC_ALWAYS) && nunits <= 1) ? 1 : 0;
 	sepspec = (lit && !colmat && lit_n == 0 && nunits == 1 && tex[0] != NULL && !cube[0] &&
-	           context->LightModelSeparateSpecular && *tex_UnitEnv(context, 0) == GL_MODULATE &&
+	           context->LightModelSeparateSpecular && *tex_UnitEnv(context, 0) == GL_MODULATE && !point &&
 	           !backend->fog_enable && !(backend->alpha_test_enable && backend->alpha_func != V3D_ALPHAFUNC_ALWAYS)) ? 1 : 0;
 	memset(&key, 0, sizeof(key));
 	for (u = 0; u < V3D_GEN_UNITS; u++)
@@ -2197,6 +2201,7 @@ GLboolean mglv3d_ExtEmitSkin(GLcontext context, const d_vbo_draw* d, UBYTE primT
 	key.clip       = (UBYTE)nclip;
 	key.real_w     = (UBYTE)(d->realw ? 1 : 0);
 	key.flags      = (UBYTE)(V3D_GEN_F_SKIN | (D_STIPPLED(context, primType) ? V3D_GEN_F_STIPPLE : 0) |
+	                         (point ? V3D_GEN_F_POINT : 0) |
 	                         (colmat ? V3D_GEN_F_COLMAT : 0) | ((lit_spot && !lit_local) ? V3D_GEN_F_SPOT : 0) |
 	                         (sepspec ? V3D_GEN_F_SEPSPEC : 0));
 	key.logicop    = (UBYTE)(context->ColorLogicOp_State ? context->LogicOp - GL_CLEAR + 1 : 0);
@@ -2261,7 +2266,7 @@ GLboolean mglv3d_ExtEmitSkin(GLcontext context, const d_vbo_draw* d, UBYTE primT
 		memset(shader, 0, nwords * 4);
 		shader->enable_clipping = TRUE;
 		shader->fragment_shader_uses_real_pixel_centre_w_in_addition_to_centroid_w2 = TRUE;
-		shader->disable_implicit_point_line_varyings = TRUE;
+		shader->disable_implicit_point_line_varyings = point ? FALSE : TRUE;
 		shader->number_of_varyings_in_fragment_shader = prog->nvary;
 		shader->do_scoreboard_wait_on_first_thread_switch = 0;
 		shader->turn_off_early_z_test = prog->zwrite ? TRUE : FALSE;
