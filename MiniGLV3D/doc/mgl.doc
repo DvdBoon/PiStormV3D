@@ -9668,10 +9668,14 @@ mgl.lib/glVertexBlendARB
 		EVERY DRAW BLENDS -- immediate mode, display lists, glArrayElement,
 		glDrawArrays and glDrawElements from client memory or buffer objects,
 		every primitive, GL_FLAT, every texture unit, environment mode and
-		combine, cube maps, texture matrices, clip planes, the logic op and the
-		stipple -- EXCEPT a lit draw, texgen, a four-component vertex array or
-		a glVertex4 w other than 1, a smooth point, and a GL_LINE or GL_POINT
-		polygon mode. Those are DRAWN UNBLENDED, by GL_MODELVIEW alone.
+		combine, cube maps, texture matrices, clip planes, the logic op, the
+		stipple and lighting: any number of lights, spot lights, the local
+		viewer, GL_COLOR_MATERIAL, the separate specular colour and
+		GL_LIGHT_MODEL_TWO_SIDE -- EXCEPT texgen, a four-component vertex
+		array or a glVertex4 w other than 1, a smooth point, a GL_LINE or
+		GL_POINT polygon mode, and a draw of five to eight lights whose vertex
+		shader would pass 1024 instructions, as clip planes or several texture
+		units can make it. Those are DRAWN UNBLENDED, by GL_MODELVIEW alone.
 
 		glDrawArrays, and glDrawElements with a GL_ELEMENT_ARRAY_BUFFER bound,
 		of points, lines, line strips, triangles, triangle strips, triangle
@@ -9681,14 +9685,17 @@ mgl.lib/glVertexBlendARB
 		unsigned bytes at an offset and stride that are multiples of 4 -- are
 		read by the GPU from the buffers. Every other blended draw is copied
 		first, each primitive as independent points, lines or triangles in
-		GL's order; under GL_FLAT its vertices take the provoking colour.
+		GL's order; under GL_FLAT its vertices take the provoking colour, and
+		lit, each primitive is cut to end in its provoking vertex, whose lit
+		colour it takes whole.
 
 		GL_EXTENSIONS names neither GL_ARB_vertex_blend nor
 		GL_ARB_matrix_palette, because of the draws above.
 
 		Each blended draw copies the matrices it can use into GPU memory, all
 		64 under the palette and four otherwise; the vertex shaders read three
-		rows of each unit's matrix per vertex.
+		rows of each unit's matrix per vertex. A lit one copies each matrix's
+		inverse transpose too, and blends the normal by it before renormalising.
 
 		SEEALSO
 		glWeightPointerARB(), glMatrixIndexPointerARB(),
