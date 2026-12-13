@@ -128,7 +128,7 @@
  * On 4.2 the whole block moved. 0x670 and 0x674 are SRC_16_19 and SRC_20_23,
  * so writing an enable mask there sets event sources on counters nobody reads
  * and never enables anything. Use the V3D_V4_PCTR_* definitions after this
- * block; these are kept only because the stale init path still writes them.
+ * block; nothing writes these.
  */
 #define V3D_PCTRC	*(volatile uint32_t*)(V3D_BASE+0x00670)	// Performance Counter Clear
 #define V3D_PCTRE	*(volatile uint32_t*)(V3D_BASE+0x00674)	// Performance Counter Enables

@@ -4001,8 +4001,10 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	}
 	/* No colour array on a smooth draw: every vertex takes the CURRENT colour
 	 * (GL 1.1 2.7), which the colour record delivers from one constant read at
-	 * stride 0 rather than from an array that does not exist. */
-	const_color = direct_rec && smooth && !(context->ClientState & GLCS_COLOR);
+	 * stride 0 rather than from an array that does not exist. A d_vbo_draw
+	 * says so itself, by a NULL colour: d_SkinDraw packs each vertex's. */
+	const_color = direct_rec && smooth &&
+	              (s_vbo ? s_vbo->col == NULL : !(context->ClientState & GLCS_COLOR));
 
 	if (lit_alphatest)
 	switch (context->backend.alpha_func)

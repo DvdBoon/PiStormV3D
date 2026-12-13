@@ -223,9 +223,10 @@ int v3d_poll_render(v3d_u8 lastFrame)
     return 0;
 }
 
-/* Bounds a render may add past g_v3d_render_timeout_iterations: while CT1CA
- * keeps moving, and a few with it standing still, since a render can finish
- * after a bound with CT1CA unchanged. Only then is it called wedged. */
+/* Bounds a render may add past g_v3d_render_timeout_iterations: while CT1CA or
+ * the fragment-shading counter (slot 4 of v3d_init's map) keeps moving -- one
+ * heavy tile shades for many bounds with CT1CA unchanged -- and a few with both
+ * standing still. Only then is it called wedged. */
 #ifndef V3D_RENDER_WAIT_EXTENSIONS
 #define V3D_RENDER_WAIT_EXTENSIONS 64UL
 #endif
@@ -239,6 +240,7 @@ v3d_wait_result v3d_wait_render_timeout(v3d_u8 lastFrame)
     v3d_u32 status;
     v3d_u32 iterations = 0;
     v3d_u32 ca_mark = V3D_CT1CA;
+    v3d_u32 fs_mark = V3D_V4_PCTR(4);
     v3d_u32 extensions = 0;
     v3d_u32 still = 0;
 
@@ -265,17 +267,20 @@ v3d_wait_result v3d_wait_render_timeout(v3d_u8 lastFrame)
 
         if (++iterations > g_v3d_render_timeout_iterations)
         {
-            /* One register read per bound, none per poll. */
+            /* Two register reads per bound, none per poll. */
             v3d_u32 ca_now = V3D_CT1CA;
+            v3d_u32 fs_now = V3D_V4_PCTR(4);
+            int moved = (ca_now != ca_mark || fs_now != fs_mark);
 
-            if (ca_now != ca_mark && extensions < V3D_RENDER_WAIT_EXTENSIONS)
+            if (moved && extensions < V3D_RENDER_WAIT_EXTENSIONS)
             {
                 ca_mark = ca_now;
+                fs_mark = fs_now;
                 extensions++;
                 iterations = 0;
                 continue;
             }
-            if (ca_now == ca_mark && still < V3D_RENDER_WAIT_STILL)
+            if (!moved && still < V3D_RENDER_WAIT_STILL)
             {
                 still++;
                 iterations = 0;

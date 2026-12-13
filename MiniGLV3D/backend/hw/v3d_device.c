@@ -451,8 +451,10 @@ int v3d_init(V3DDevice* device)
 
                         D(("v3d_init: L2 Cache state: %08lx\n", LE32(V3D_L2CACTL)));
 
-                        /* Enable performance counters */
-#ifdef MGLV3D_PERFCOUNTERS
+                        /* Enable performance counters, in every build: the render
+                         * wait reads slot 4, fragment shading, to tell a long render
+                         * from a wedged one. -DMGLV3D_PERFCOUNTERS adds only the
+                         * per-frame report in context.c. */
                         /* AN EXPLICIT EVENT MAP, not the 16..29 run. That run
                          * misses the three events that say where GPU time
                          * actually goes -- 13 QPU idle, 14 vertex/coord active,
@@ -485,16 +487,6 @@ int v3d_init(V3DDevice* device)
                         V3D_V4_PCTR_CLR      = LE32(0xFFFFUL);
                         V3D_V4_PCTR_OVERFLOW = LE32(0xFFFFUL);
                         V3D_V4_PCTR_EN       = LE32(0xFFFFUL);
-#else
-                        {
-                            ULONG pc_i;
-                            for (pc_i = 0; pc_i <= 29-16; ++pc_i) {
-                                V3D_PCTRS(pc_i) = LE32(16 + pc_i);
-                            }
-                        }
-                        V3D_PCTRE = V3D_PCTRC = LE32((1U<<(30-16)) - 1); /* Clear and enable */
-                        V3D_PCTRE = LE32(LE32(V3D_PCTRE) | 0x80000000); /* Undocumented: MSB means enable */
-#endif
 
                         ret = 0;
                         if (!device->counted)

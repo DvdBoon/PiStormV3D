@@ -405,6 +405,7 @@ static void mglv3d_fp_close(void)
 
 extern void GLMatrixInit(GLcontext context);
 GLboolean MGLInitContext(GLcontext context);
+extern const GLubyte *GLGetString(GLcontext context, GLenum name);   /* others.c */
 
 extern struct IntuitionBase *IntuitionBase;
 extern struct ExecBase *SysBase;
@@ -5367,6 +5368,9 @@ GLboolean MGLInitContext(GLcontext context)
 	GLMatrixInit(context);
 
 	D(("MGLInitContext: exit OK\n"));
+
+	/* The build stamp, so a later line in the serial log can be told apart by library. */
+	E(("MGLInitContext: %s\n", (const char *)GLGetString(context, GL_RENDERER)));
 
 	context->LiveCounted = GL_TRUE;
 	s_live_contexts++;
