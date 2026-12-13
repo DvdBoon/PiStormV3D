@@ -568,8 +568,19 @@ typedef struct V3DGenUnit {
     v3d_u8 op_rgb[3];    /* V3D_GEN_OP_* */
     v3d_u8 src_alpha[3];
     v3d_u8 op_alpha[3];  /* V3D_GEN_OP_ALPHA or _ONE_MINUS_ALPHA */
-    v3d_u8 pad;
+    v3d_u8 gen;          /* SKIN only: coordinates generated on the GPU, V3D_GEN_TG_GEN */
 } V3DGenUnit;
+
+/* A skinned draw's eye-space texgen, from the blended eye position and
+ * normal: per coordinate EYE_LINEAR, SPHERE_MAP (s and t), REFLECTION_MAP or
+ * NORMAL_MAP. V3DGenUnit.gen holds s in bits 0-2, t in bits 3-5, r in bits
+ * 6-7 as 0 none, 1 EYE, 2 REFL, 3 NORMAL (GL has no sphere map for r); the
+ * unit's texture matrix then applies on the GPU. V3DGenKey.tg: the normal
+ * normalised first (GL_NORMALIZE or GL_RESCALE_NORMAL). */
+enum { V3D_GEN_TG_NONE = 0, V3D_GEN_TG_EYE, V3D_GEN_TG_SPHERE, V3D_GEN_TG_REFL, V3D_GEN_TG_NORMAL };
+#define V3D_GEN_TG_GEN(s, t, r) ((s) | ((t) << 3) | (((r) == V3D_GEN_TG_EYE) ? 0x40 : \
+                                 ((r) == V3D_GEN_TG_REFL) ? 0x80 : ((r) == V3D_GEN_TG_NORMAL) ? 0xC0 : 0))
+#define V3D_GEN_TG_NORMALIZE 0x01
 
 typedef struct V3DGenKey {
     V3DGenUnit unit[V3D_GEN_UNITS];
@@ -586,7 +597,8 @@ typedef struct V3DGenKey {
     v3d_u8 logicop;      /* 0 none; else GL's op less GL_CLEAR, plus 1 (1 CLEAR ... 4 COPY ...
                           * 16 SET): the fragment shader ends with it, the destination
                           * read from the tile buffer. Allowed with no unit. */
-    v3d_u8 pad[3];
+    v3d_u8 tg;           /* SKIN with a unit's gen: V3D_GEN_TG_NORMALIZE */
+    v3d_u8 pad[2];
 } V3DGenKey;
 
 /* The built-in shapes a key can take on (flags), each the variant path's own:
@@ -599,8 +611,9 @@ typedef struct V3DGenKey {
  *         coordinate, its size a fragment uniform;
  * SKIN    a blended draw: the skinned vertex shader, any units, its 47 words
  *         then the planes in eye space; lit (with COLMAT, SPOT, SEPSPEC as
- *         above), a skinned prologue and the lit shader after its loads, the
- *         planes then the lit tail after the 47 words;
+ *         above) or with a unit's gen, a skinned prologue that blends the
+ *         normal too and generates the coordinates, then the lit shader after
+ *         its loads or the skinned shader's projection;
  * STIPPLE a polygon with GL_POLYGON_STIPPLE: the fragment shader opens by
  *         loading its window row's 32 bits from memory and discards where
  *         its pixel's bit is 0. Allowed with no unit, never with POINT. */
@@ -618,7 +631,11 @@ typedef struct V3DGenKey {
  * v3d_my_uniforms, then for a lit draw the tail of its tier (45 words with
  * colour material, 26 + 20 a light for the spot and local-viewer blocks); a
  * skinned one is the skinned shaders' 47 words, then the planes, then lit
- * the tail, its modelview and normal matrix the identity.
+ * the tail, its modelview and normal matrix the identity. With a unit's gen,
+ * its words (each EYE coordinate's plane, then the texture matrix: rows s,t
+ * of 3 for a 2D unit, s,t,r of 4 for three coordinates) come after the 12
+ * TMU configs, before the projection, and the coordinate shader takes a
+ * copy of the 47 words without them.
  */
 #define V3D_GEN_U_TMU_P0     0x00   /* + unit: TMU config parameter 0 */
 #define V3D_GEN_U_TMU_P1     0x08   /* + unit: TMU config parameter 1 */

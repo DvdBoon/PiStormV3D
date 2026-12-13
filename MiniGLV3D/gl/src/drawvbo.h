@@ -58,13 +58,17 @@ typedef struct
 
 /* The units a packed blended draw samples (drawext.c, mglv3d_ExtSkinUnits):
  * each one's cube map and texture matrix, applied as d_SkinDraw packs, and
- * whether units 2-3 and r come from an immediate block's side arrays. */
+ * whether units 2-3 and r come from an immediate block's side arrays. Its
+ * texgen: the object-linear coordinates d_SkinDraw makes (obj, a bit each),
+ * the eye-space ones the GPU makes (gpu, V3DGenUnit.gen; its texture matrix
+ * then applies there), and nn when one of those reads the normal. */
 #define D_SKIN_UNITS 4
 typedef struct
 {
 	int   on[D_SKIN_UNITS], cube[D_SKIN_UNITS], tmon[D_SKIN_UNITS];
+	int   obj[D_SKIN_UNITS], gpu[D_SKIN_UNITS];
 	float tm[D_SKIN_UNITS][12];
-	int   tcw, imm23, immr;
+	int   tcw, imm23, immr, nn;
 } d_skin_units;
 
 #endif

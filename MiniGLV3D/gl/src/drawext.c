@@ -447,6 +447,9 @@ extern GLboolean   tex_UnitsExtended(GLcontext context);     /* texture.c */
 extern void        tex_ExtGenBegin(GLcontext context);
 extern void        tex_ExtGenVertex(GLcontext context, int u, int mask, const MGLVertex *v, GLfloat *str);
 extern int         tex_ExtTexMatrix3(GLcontext context, int u, GLfloat *m);
+extern GLboolean  *tex_GenOn(GLcontext context, int u, int c);
+extern GLenum     *tex_GenMode(GLcontext context, int u, int c);
+extern GLfloat    *tex_GenEyePlane(GLcontext context, int u, int c);
 extern void mglv3d_ShaderSem(struct ExecBase* SysBase, int obtain);   /* draw.c */
 extern void mglv3d_ExtForget(void);                                   /* draw.c */
 
@@ -1650,9 +1653,10 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 		 * sixteen words at most (4 + two a unit + four) a 2D draw writes;
 		 * the input by the formula, align(words, 8) / 8. The blocks are
 		 * shared, so the output is never smaller than the input (MESA's
-		 * MAX2). */
+		 * MAX2). Past sixteen input words, MESA's shared-block value: 1
+		 * (v3dx_draw.c, the output segment holding them). */
 		shader->vertex_shader_output_vpm_segment_size = (ow > 16) ? (ow + 7) / 8 : 2;
-		shader->vertex_shader_input_vpm_segment_size = (prog->in_words + 7) / 8;
+		shader->vertex_shader_input_vpm_segment_size = (prog->in_words > 16) ? 1 : (prog->in_words + 7) / 8;
 		shader->address_of_default_attribute_values = LE32(default_attr_values_address);
 		shader->fragment_shader_code_address_rshift_3 = code >> 3;
 		shader->fragment_shader_uniforms_address = LE32(unif_frag_address);
@@ -1792,26 +1796,32 @@ static void d_ExtSkinNormalRows(const Matrix* M, ULONG* p)
  * palette's address, the index mask and fill, c, a and b, twelve TMU configs,
  * the projection, z_scale, z_offset), then the enabled clip planes in eye
  * space, four words each, which the generated skinned shader reads last.
- * Lit, each matrix's inverse-transpose rows 3072 bytes past the palette, and
- * the lit tail after the planes (d_ExtLitTail). *mix: the constant indices
- * 0,1,2,3 when the draw has no index array. ONE claim for the words, so the
- * planes follow the block. Returns its address.
+ * With a blended normal (nn: lit, or texgen reading it), each matrix's
+ * inverse-transpose rows 3072 bytes past the palette; lit, the tail after
+ * the planes (d_ExtLitTail). Texgen's words (d_ExtSkinTgWords) go after the
+ * TMU configs, and then *csu is a copy of the 47 words without them, for the
+ * coordinate shader; else 0. *mix: the constant indices 0,1,2,3 when the
+ * draw has no index array. ONE claim for the words, so the planes follow the
+ * block. Returns its address.
  */
+static int d_ExtSkinTgWords(GLcontext context, const V3DGenKey* key, ULONG* w);
+
 static ULONG d_ExtSkinUniforms(GLcontext context, const d_vbo_draw* d, v3d_mem* sm, v3d_static_buffer* sb,
-                               int nclip, ULONG* mix, int lit, int lit_n, int lit_spot, int colmat)
+                               int nclip, ULONG* mix, int lit, int lit_n, int lit_spot, int colmat,
+                               int nn, const V3DGenKey* key, ULONG* csu)
 {
 	V3DContext* backend = &context->backend;
 	const Matrix *P = CurrentP;
 	GLfloat a[4], b[4], c[4];
 	UBYTE *raw;
 	ULONG *pal, *u, fill, tail;
-	int i, r, k, n = context->ActiveVertexUnits, ws = d->wsize;
+	int i, r, k, n = context->ActiveVertexUnits, ws = d->wsize, nt = d_ExtSkinTgWords(context, key, NULL), pb;
 	int count = context->MatrixPalette_State ? MGL_MAX_PALETTE_MATRICES : MGL_MAX_VERTEX_UNITS;
 
 	tail = !lit ? 0 : (lit_n ? (lit_spot ? D_LIT_L_TAIL_BYTES(lit_n) : D_LIT_N_TAIL_BYTES(lit_n))
 	                         : (colmat ? D_LIT_CM_TAIL_BYTES : D_LIT_TAIL_BYTES));
 	raw = (UBYTE *)v3d_cl_claim_fast(&context->device, sm, sb,
-	                                 MGL_MAX_PALETTE_MATRICES * (lit ? 96 : 48) + 16, &backend->frame);
+	                                 MGL_MAX_PALETTE_MATRICES * (nn ? 96 : 48) + 16, &backend->frame);
 	pal = (ULONG *)(((ULONG)raw + 15) & ~15UL);
 	for (i = 0; i < count; i++)
 	{
@@ -1820,7 +1830,7 @@ static ULONG d_ExtSkinUniforms(GLcontext context, const d_vbo_draw* d, v3d_mem* 
 		for (r = 0; r < 3; r++)
 			for (k = 0; k < 4; k++)
 				swap_float32_into(&pal[i * 12 + r * 4 + k], M->v[k * 4 + r]);
-		if (lit)
+		if (nn)
 			d_ExtSkinNormalRows(M, &pal[(MGL_MAX_PALETTE_MATRICES + i) * 12]);
 	}
 
@@ -1838,7 +1848,7 @@ static ULONG d_ExtSkinUniforms(GLcontext context, const d_vbo_draw* d, v3d_mem* 
 			b[ws] = 1.0f;
 	}
 
-	u = (ULONG *)v3d_cl_claim_fast(&context->device, sm, sb, (47 + 4 * nclip) * sizeof(ULONG) + tail, &backend->frame);
+	u = (ULONG *)v3d_cl_claim_fast(&context->device, sm, sb, (47 + nt + 4 * nclip) * sizeof(ULONG) + tail, &backend->frame);
 	swap_float32_into(&u[0], context->sx * 2.0f);
 	swap_float32_into(&u[1], context->sy * context->DrawYScale);
 	u[2] = LE32((ULONG)pal);
@@ -1854,17 +1864,30 @@ static ULONG d_ExtSkinUniforms(GLcontext context, const d_vbo_draw* d, v3d_mem* 
 	}
 	for (i = 0; i < 12; i++)
 		u[17 + i] = LE32(0xFFFFFFFCUL);
+	pb = 29 + d_ExtSkinTgWords(context, key, &u[29]);
 	for (r = 0; r < 4; r++)
 		for (k = 0; k < 4; k++)
-			swap_float32_into(&u[29 + r * 4 + k], P->v[k * 4 + r]);
-	swap_float32_into(&u[45], context->sz);
-	swap_float32_into(&u[46], context->az);
-	for (i = 0, k = 47; i < MGL_MAX_CLIP_PLANES; i++)
+			swap_float32_into(&u[pb + r * 4 + k], P->v[k * 4 + r]);
+	swap_float32_into(&u[pb + 16], context->sz);
+	swap_float32_into(&u[pb + 17], context->az);
+	for (i = 0, k = pb + 18; i < MGL_MAX_CLIP_PLANES; i++)
 		if (context->ClipPlaneMask & (1U << i))
 			for (r = 0; r < 4; r++)
 				swap_float32_into(&u[k++], context->ClipPlane[i][r]);
 	if (lit)
 		d_ExtLitTail(context, (FLOAT *)&u[k], lit_n, lit_spot, colmat, 1);
+
+	*csu = 0;
+	if (nt)
+	{
+		ULONG *cs = (ULONG *)v3d_cl_claim_fast(&context->device, sm, sb, 47 * sizeof(ULONG), &backend->frame);
+
+		for (i = 0; i < 29; i++)
+			cs[i] = u[i];
+		for (i = 0; i < 18; i++)
+			cs[29 + i] = u[pb + i];
+		*csu = (ULONG)cs;
+	}
 
 	*mix = 0;
 	if (!d->mix)
@@ -1879,13 +1902,84 @@ static ULONG d_ExtSkinUniforms(GLcontext context, const d_vbo_draw* d, v3d_mem* 
 
 typedef char d_skin_units_check[(D_SKIN_UNITS == V3D_GEN_UNITS) ? 1 : -1];
 
+/* Unit u's texgen in a blended draw: the key's gen byte for the coordinates
+ * the GPU makes from the blended eye position and normal (EYE_LINEAR,
+ * SPHERE_MAP, REFLECTION_MAP, NORMAL_MAP), *obj a bit for each OBJECT_LINEAR
+ * one, made from the object position here, and *nn when one reads the
+ * normal. r only with three coordinates (cube). */
+static UBYTE d_ExtSkinGen(GLcontext context, int u, int cube, int* obj, int* nn)
+{
+	int c, m[3] = { V3D_GEN_TG_NONE, V3D_GEN_TG_NONE, V3D_GEN_TG_NONE };
+
+	*obj = 0;
+	for (c = 0; c < (cube ? 3 : 2); c++)
+	{
+		GLenum mode = *tex_GenMode(context, u, c);
+
+		if (!*tex_GenOn(context, u, c))
+			continue;
+		if (mode == GL_OBJECT_LINEAR)
+			*obj |= 1 << c;
+		else if (mode == GL_EYE_LINEAR)
+			m[c] = V3D_GEN_TG_EYE;
+		else if (mode == GL_SPHERE_MAP && c < 2)
+			m[c] = V3D_GEN_TG_SPHERE;
+		else if (mode == GL_REFLECTION_MAP)
+			m[c] = V3D_GEN_TG_REFL;
+		else if (mode == GL_NORMAL_MAP)
+			m[c] = V3D_GEN_TG_NORMAL;
+		if (m[c] >= V3D_GEN_TG_SPHERE)
+			*nn = 1;
+	}
+	return (UBYTE)V3D_GEN_TG_GEN(m[0], m[1], m[2]);
+}
+
+/* The uniform words a skinned key's gen reads (v3d_assembler.c,
+ * gen_skin_texgen), at u when u is not NULL: per unit in order, each EYE
+ * coordinate's plane, then the texture matrix -- s,t rows of 3 (a b tx,
+ * c d ty) for two coordinates, s,t,r rows of 4 for three; the identity's when
+ * the unit has none. Returns their count. */
+static int d_ExtSkinTgWords(GLcontext context, const V3DGenKey* key, ULONG* w)
+{
+	static const float id2[6] = { 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f };
+	static const float id3[12] = { 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f };
+	float m[12];
+	int u, c, i, n = 0;
+
+	for (u = 0; u < V3D_GEN_UNITS; u++)
+	{
+		const V3DGenUnit* U = &key->unit[u];
+		int nc = (U->target != V3D_GEN_TARGET_2D) ? 3 : 2;
+		const float* mm;
+
+		if (!U->gen)
+			continue;
+		for (c = 0; c < nc; c++)
+		{
+			if (((c < 2) ? (U->gen >> (3 * c)) & 7 : (U->gen >> 6) & 3) != V3D_GEN_TG_EYE)
+				continue;
+			for (i = 0; i < 4; i++, n++)
+				if (w)
+					swap_float32_into(&w[n], tex_GenEyePlane(context, u, c)[i]);
+		}
+		if (nc == 2)
+			mm = d_ExtTexMatrix(m, context, u) ? m : id2;
+		else
+			mm = tex_ExtTexMatrix3(context, u, m) ? m : id3;
+		for (i = 0; i < nc * (nc + 1); i++, n++)
+			if (w)
+				swap_float32_into(&w[n], mm[i]);
+	}
+	return n;
+}
+
 /*
  * A packed blended draw (draw.c, d_SkinDraw): the units it samples, as
- * mglv3d_ExtEmit finds them. 1: the generated program draws it -- a unit
- * above 0, a cube map, a texture matrix, or units that make any draw an
- * extended one; 0: the built-in skinned shaders may; -1: a unit with
- * generated coordinates, drawn unblended. imm: an immediate block of n
- * vertices, whose units 2-3 and r come from its side arrays.
+ * mglv3d_ExtEmit finds them, and their texgen (d_ExtSkinGen). 1: the
+ * generated program draws it -- a unit above 0, a cube map, a texture
+ * matrix, texgen, or units that make any draw an extended one; 0: the
+ * built-in skinned shaders may. imm: an immediate block of n vertices, whose
+ * units 2-3 and r come from its side arrays.
  */
 int mglv3d_ExtSkinUnits(GLcontext context, d_skin_units* su, int imm, int n)
 {
@@ -1899,13 +1993,12 @@ int mglv3d_ExtSkinUnits(GLcontext context, d_skin_units* su, int imm, int n)
 			su->cube[u] = 0;
 			continue;
 		}
-		if (tex_ExtGenMask(context, u, su->cube[u]))
-			return -1;
+		su->gpu[u] = d_ExtSkinGen(context, u, su->cube[u], &su->obj[u], &su->nn);
 		su->on[u] = 1;
 		su->tcw += su->cube[u] ? 3 : 2;
 		su->tmon[u] = su->cube[u] ? tex_ExtTexMatrix3(context, u, su->tm[u])
 		                          : d_ExtTexMatrix(su->tm[u], context, u);
-		if (u > 0 || su->cube[u] || su->tmon[u])
+		if (u > 0 || su->cube[u] || su->tmon[u] || su->gpu[u] || su->obj[u])
 			ext = 1;
 		any23 |= (u >= 2);
 		anycube |= su->cube[u];
@@ -1927,7 +2020,8 @@ int mglv3d_ExtSkinUnits(GLcontext context, d_skin_units* su, int imm, int n)
 
 /* Vertex v's coordinates for every unit su samples, swapped, into a: its
  * own, or units 2-3 and r from the side arrays (vertex vi) or the current
- * values, then the unit's texture matrix -- mglv3d_ExtEmit's. */
+ * values, the object-linear ones generated, then the unit's texture matrix
+ * -- mglv3d_ExtEmit's; with eye-space texgen the GPU applies the matrix. */
 void mglv3d_ExtSkinCoords(GLcontext context, const d_skin_units* su, const MGLVertex* v, int vi, FLOAT* a)
 {
 	int u;
@@ -1959,7 +2053,9 @@ void mglv3d_ExtSkinCoords(GLcontext context, const d_skin_units* su, const MGLVe
 			str[1] = context->CurTexST23[u - 2][1];
 		}
 		str[2] = su->immr ? context->ExtTexR[vi * 4 + u] : context->CurTexR[u];
-		if (su->tmon[u])
+		if (su->obj[u])
+			tex_ExtGenVertex(context, u, su->obj[u], v, str);
+		if (su->tmon[u] && !su->gpu[u])
 		{
 			const float* m = su->tm[u];
 			GLfloat s0 = str[0], t0 = str[1], r0 = str[2];
@@ -2006,7 +2102,8 @@ void mglv3d_ExtSkinNormal(GLcontext context, const MGLVertex* v, FLOAT* a, int c
  * A SKINNED draw for the generated program: a buffer-object one with a clip
  * plane, the logic op or a stippled polygon (draw.c's d_ExtDraw, for a
  * D_SR_SKIN draw), or a packed one (d->ext, draw.c's d_SkinDraw), which may
- * also sample any units and be lit (d->ext_nrm). Smooth -- a lit GL_FLAT one
+ * also sample any units, be lit and generate coordinates (texgen; the normal
+ * in d->ext_nrm when lit or a mode reads it). Smooth -- a lit GL_FLAT one
  * with its colour varyings flat while g_mglv3d_flat_hw is set -- with the
  * skinned vertex shader and the distances added. FALSE: a shape this does
  * not cover, nothing claimed, and the caller draws it unblended -- a smooth
@@ -2030,7 +2127,9 @@ GLboolean mglv3d_ExtEmitSkin(GLcontext context, const d_vbo_draw* d, UBYTE primT
 	int unif_frag_pre_capacity;
 	int cube[V3D_GEN_UNITS];
 	int u, i, nunits = 0, nclip = 0, ow, wn;
-	int lit, colmat, lit_n = 0, lit_local = 0, lit_spot = 0, sepspec;
+	int lit, colmat, lit_n = 0, lit_local = 0, lit_spot = 0, sepspec, nn = 0, obj, anytg = 0;
+	UBYTE kg[V3D_GEN_UNITS];
+	ULONG csu;
 	float tm[6];
 
 	if (backend->frame_corrupted)
@@ -2045,16 +2144,23 @@ GLboolean mglv3d_ExtEmitSkin(GLcontext context, const d_vbo_draw* d, UBYTE primT
 	    (!d->ext && tex_UnitsExtended(context)))
 		return GL_FALSE;
 	/* A packed draw carries every sampling unit's coordinates, the matrix
-	 * applied; a buffer-object draw unit 0's 2D s,t alone. */
+	 * applied unless the GPU generates some (kg); a buffer-object draw unit
+	 * 0's 2D s,t alone. The normal with them (nn): lit, or texgen reading it. */
 	for (u = 0; u < V3D_GEN_UNITS; u++)
 	{
+		kg[u] = 0;
 		tex[u] = tex_ExtUnitTexture(context, u, &cube[u]);
 		if (tex[u] == NULL)
 			continue;
-		if (!d->ext && (u > 0 || cube[u] || !d->tex || d_ExtTexMatrix(tm, context, 0)))
+		kg[u] = d_ExtSkinGen(context, u, cube[u], &obj, &nn);
+		if (!d->ext && (u > 0 || cube[u] || !d->tex || d_ExtTexMatrix(tm, context, 0) || kg[u] || obj))
 			return GL_FALSE;
+		anytg |= kg[u];
 		nunits++;
 	}
+	nn |= context->Lighting_State ? 1 : 0;
+	if (nn && d->ext_nrm == NULL)
+		return GL_FALSE;
 
 	backend->fog_enable = context->Fog_State;
 	if (backend->fog_enable)
@@ -2075,7 +2181,12 @@ GLboolean mglv3d_ExtEmitSkin(GLcontext context, const d_vbo_draw* d, UBYTE primT
 	memset(&key, 0, sizeof(key));
 	for (u = 0; u < V3D_GEN_UNITS; u++)
 		if (tex[u] != NULL)
+		{
 			d_ExtUnitKey(context, u, tex[u], cube[u], &key.unit[u]);
+			key.unit[u].gen = kg[u];
+		}
+	key.tg         = (UBYTE)((anytg && (context->Normalize_State || context->RescaleNormal_State))
+	                         ? V3D_GEN_TG_NORMALIZE : 0);
 	key.colour     = V3D_GEN_COLOUR_VARYING;
 	key.fog        = (UBYTE)(backend->fog_enable ? 1 : 0);
 	key.alpha_func = (UBYTE)((backend->alpha_test_enable && backend->alpha_func != V3D_ALPHAFUNC_ALWAYS)
@@ -2116,7 +2227,8 @@ GLboolean mglv3d_ExtEmitSkin(GLcontext context, const d_vbo_draw* d, UBYTE primT
 	/* The palette and vertex uniforms before the fragment-uniform window
 	 * below: their 3 KB can grow state_buf, and a growth inside it drops the
 	 * frame (draw.c's order). */
-	unif_vex_address = d_ExtSkinUniforms(context, d, sm, sb, nclip, &mix, lit, lit_n, lit_spot, colmat);
+	unif_vex_address = d_ExtSkinUniforms(context, d, sm, sb, nclip, &mix, lit, lit_n, lit_spot, colmat,
+	                                     nn, &key, &csu);
 	if (D_STIPPLED(context, primType))
 	{
 		stip = d_ExtStipple(context, sm, sb);
@@ -2132,7 +2244,7 @@ GLboolean mglv3d_ExtEmitSkin(GLcontext context, const d_vbo_draw* d, UBYTE primT
 	/* The records in the skinned shaders' input order: position, each unit's
 	 * coordinates, the colour bytes -- lit, the normal and colour material's
 	 * colour -- the weights, the index word (draw.c, D_SR_SKIN). */
-	nrec = 4 + (ULONG)nunits + (ULONG)colmat;
+	nrec = 4 + (ULONG)nunits + (ULONG)(nn && !lit) + (ULONG)colmat;
 	ow = (prog->out_words > prog->in_words) ? prog->out_words : prog->in_words;
 	nwords = (sizeof(v3d_gl_shader_state_record) + nrec * sizeof(v3d_gl_shader_state_attribute_record)) / 4;
 	sb->used = (sb->used + 31) & ~31;
@@ -2154,11 +2266,11 @@ GLboolean mglv3d_ExtEmitSkin(GLcontext context, const d_vbo_draw* d, UBYTE primT
 		shader->fragment_shader_does_z_writes = prog->zwrite ? TRUE : FALSE;
 		/* The skinned coordinate shader reads 3 + 4 + 1 = 8 words, one
 		 * sector; the vertex shader 12 and the coordinates, its output never
-		 * less. */
+		 * less; past sixteen input words, mglv3d_ExtEmit's 1. */
 		shader->coordinate_shader_output_vpm_segment_size = 1;
 		shader->coordinate_shader_input_vpm_segment_size = 1;
 		shader->vertex_shader_output_vpm_segment_size = (ow > 16) ? (ow + 7) / 8 : 2;
-		shader->vertex_shader_input_vpm_segment_size = (prog->in_words + 7) / 8;
+		shader->vertex_shader_input_vpm_segment_size = (prog->in_words > 16) ? 1 : (prog->in_words + 7) / 8;
 		shader->address_of_default_attribute_values = LE32(default_attr_values_address);
 		shader->fragment_shader_code_address_rshift_3 = code >> 3;
 		shader->fragment_shader_uniforms_address = LE32(unif_frag_address);
@@ -2172,7 +2284,7 @@ GLboolean mglv3d_ExtEmitSkin(GLcontext context, const d_vbo_draw* d, UBYTE primT
 		shader->vertex_shader_propagate_nans = TRUE;
 		shader->coordinate_shader_code_address_rshift_3 =
 			(code + (ULONG)(prog->frag_count + prog->vert_count) * 8) >> 3;
-		shader->coordinate_shader_uniforms_address = LE32(unif_vex_address);
+		shader->coordinate_shader_uniforms_address = LE32(csu ? csu : unif_vex_address);
 		shader->coordinate_shader_4_way_threadable = TRUE;
 		shader->coordinate_shader_start_in_final_thread_section = TRUE;
 		shader->coordinate_shader_propagate_nans = TRUE;
@@ -2207,10 +2319,11 @@ GLboolean mglv3d_ExtEmitSkin(GLcontext context, const d_vbo_draw* d, UBYTE primT
 		else if (tex[0] != NULL)
 			glShaderStateAttributeRecord(backend, d->tex, FALSE, FALSE, FALSE, v3d_VEC_2,
 			                              v3d_ATTRIBUTE_FLOAT, 2, 0, 0, d->tex_stride, d->max_index);
-		if (lit)
-		{
+		if (nn)
 			glShaderStateAttributeRecord(backend, d->ext_nrm, FALSE, FALSE, FALSE, v3d_VEC_3,
 			                              v3d_ATTRIBUTE_FLOAT, 3, 0, 0, d->ext_nrm_stride, d->max_index);
+		if (lit)
+		{
 			if (colmat)
 				glShaderStateAttributeRecord(backend, d->ext_nrm + 3, FALSE, FALSE, FALSE, v3d_VEC_4,
 				                              v3d_ATTRIBUTE_FLOAT, 4, 0, 0, d->ext_nrm_stride, d->max_index);

@@ -7634,9 +7634,10 @@ static int d_SkinEmitExt(GLcontext context, d_vbo_draw *d, UBYTE prim, int n)
 
 /*
  * 1: drawn (or nothing to draw); 0: a shape the skinned shaders do not draw --
- * texgen, a real w, a smooth point or wireframe -- which the caller draws
- * unblended. Units, cube maps, texture matrices, the env modes the built-in
- * skinned shaders lack and lighting go to the generated program (d_SkinEmitExt).
+ * a real w, a smooth point or wireframe -- which the caller draws unblended.
+ * Units, cube maps, texture matrices, the env modes the built-in skinned
+ * shaders lack, lighting and texgen go to the generated program
+ * (d_SkinEmitExt).
  * fetch gathers source vertex k into VertexBuffer[slot] and returns its array
  * element; NULL takes VertexBuffer[k] as it is. log: values not from an array
  * come from the glBegin log.
@@ -7654,7 +7655,7 @@ int d_SkinDraw(GLcontext context, GLenum mode, int n, int (*fetch)(GLcontext, in
 	FLOAT *pos = NULL, *tex = NULL, *nrm = NULL, *wgt = NULL;
 	UBYTE *col = NULL, *mix = NULL;
 
-	if (WIREFRAME_WANTED(context) || v_TexGenActive(context) || s_seq == NULL)
+	if (WIREFRAME_WANTED(context) || s_seq == NULL)
 		return 0;
 	if (mode == GL_POINTS && context->PointSmooth_State)
 		return 0;
@@ -7668,14 +7669,13 @@ int d_SkinDraw(GLcontext context, GLenum mode, int n, int (*fetch)(GLcontext, in
 	t1 = (context->Texture2D_State[1] == GL_TRUE) ? context->textureObjects[context->VirtualBinding] : NULL;
 	textured = (t0 != NULL);
 	ext = mglv3d_ExtSkinUnits(context, &su, fetch == NULL && g_mglv3d_vb_gather == 0, n);
-	if (ext < 0)
-		return 0;
 	if (lit || context->ExtTexDraw || (t1 != NULL && t1->width != 0) ||
 	    (textured && (context->TexEnv[0] == GL_REPLACE || context->TexEnv[0] == GL_DECAL)))
 		ext = 1;
 	tw = ext ? su.tcw : 2;
-	/* Lit: the normal, and colour material's colour, a vertex. */
-	lw = lit ? 3 + (context->ColorMaterial_State ? 4 : 0) : 0;
+	/* Lit, or texgen reading it: the normal a vertex, and lit colour
+	 * material's colour. */
+	lw = (lit || su.nn) ? 3 + ((lit && context->ColorMaterial_State) ? 4 : 0) : 0;
 
 	memset(&s, 0, sizeof(s));
 	s.fetch = fetch;
@@ -7744,7 +7744,7 @@ int d_SkinDraw(GLcontext context, GLenum mode, int n, int (*fetch)(GLcontext, in
 			d.pos = pos;
 			d.tex = (textured && !ext) ? tex : NULL;
 			d.ext_tex = tex;
-			d.ext_nrm = lit ? nrm : NULL;
+			d.ext_nrm = lw ? nrm : NULL;
 			d.col = col;
 			d.wgt = wgt;
 			d.mix = context->MatrixPalette_State ? mix : NULL;
@@ -7774,11 +7774,11 @@ int d_SkinDraw(GLcontext context, GLenum mode, int n, int (*fetch)(GLcontext, in
 				swap_float32_into(&tex[2 * o + 0], v->v.u0);
 				swap_float32_into(&tex[2 * o + 1], v->v.v0);
 			}
-			if (lit)
+			if (lw)
 				mglv3d_ExtSkinNormal(context, v, &nrm[lw * o], lw > 3);
-			else if (flat)
+			if (!lit && flat)
 				memcpy(&col[4 * o], pcol, 4);
-			else
+			else if (!lit)
 				d_SkinColour(&col[4 * o], &v->color);
 			for (q = 0; q < MGL_MAX_VERTEX_UNITS; q++)
 			{
