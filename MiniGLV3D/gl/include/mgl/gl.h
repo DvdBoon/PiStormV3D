@@ -271,10 +271,10 @@ typedef unsigned int    GLenum;
 #define GL_TEXTURE_2D                    0x0DE1
 #define GL_TEXTURE_2D_BINDING            0x8069
 #define GL_TEXTURE_COORD_ARRAY           0x8078
+#define GL_TEXTURE_COORD_ARRAY_POINTER   0x8092
 #define GL_TEXTURE_COORD_ARRAY_SIZE      0x8088
 #define GL_TEXTURE_COORD_ARRAY_STRIDE    0x808A
 #define GL_TEXTURE_COORD_ARRAY_TYPE      0x8089
-#define GL_TEXTURE_DOOR_ARRAY_POINTER    0x8092
 #define GL_TEXTURE_ENV                   0x2300
 #define GL_TEXTURE_ENV_COLOR             0x2201
 #define GL_TEXTURE_ENV_MODE              0x2200
@@ -515,11 +515,6 @@ typedef unsigned int    GLenum;
 	/* GL_POINT_SIZE: the size glPointSize sets, read back the same way --
 	 * the sibling of GL_LINE_WIDTH above. Real GL value. */
 #define GL_POINT_SIZE                    0x0B11
-
-/* The correct spelling of GL_TEXTURE_DOOR_ARRAY_POINTER above, so
- * glGetPointerv's texcoord query can be named by its GL name. Both spellings
- * compile. */
-#define GL_TEXTURE_COORD_ARRAY_POINTER GL_TEXTURE_DOOR_ARRAY_POINTER
 
 /* ==========================================================================
  * MORE LEGAL GL 1.1 CAPABILITIES, AND THE COLOUR MATERIAL QUERIES.
@@ -1903,8 +1898,6 @@ void        GLGetPolygonStipple(GLcontext context, GLubyte *mask);
 #define glNormal3f(x,y,z) GLNormal3f(mini_CurrentContext, x,y,z)
 
 #define glNormal3fv(v)    GLNormal3fv(mini_CurrentContext, v)
-
-#define glcopTexEnvi(target, pname, param) GLTexEnvi(mini_CurrentContext, target, pname, param)
 
 #define glTexEnvf(target, pname, param)  GLTexEnvf(mini_CurrentContext, target, pname, (GLfloat)(param))
 

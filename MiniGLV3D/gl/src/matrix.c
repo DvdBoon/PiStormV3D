@@ -1521,7 +1521,9 @@ INLINE void m_LoadMatrixf(Matrix *pA, const float *v)
    a(13); a(23); a(33); a(43);
    a(14); a(24); a(34); a(44);
 
-   if (*(v-4) == 0.f && *(v-3) == 0.f && *(v-2) == 0.f && *(v-1) == 1.f)
+   /* MGLMAT_0001 is a 4th ROW of 0 0 0 1, which the A0001/B0001 multiplies
+    * assume; column-major input puts that row in elements 3, 7, 11 and 15. */
+   if (pA->v[OF_41] == 0.f && pA->v[OF_42] == 0.f && pA->v[OF_43] == 0.f && pA->v[OF_44] == 1.f)
       pA->flags = MGLMAT_0001;
    else
       pA->flags = MGLMAT_UNKNOWN;
@@ -1537,7 +1539,8 @@ INLINE void m_LoadMatrixd(Matrix *pA, const double *v)
    a(13); a(23); a(33); a(43);
    a(14); a(24); a(34); a(44);
 
-   if (*(v-4) == 0.0 && *(v-3) == 0.0 && *(v-2) == 0.0 && *(v-1) == 1.0)
+   /* The 4th row as stored, in floats -- see m_LoadMatrixf. */
+   if (pA->v[OF_41] == 0.f && pA->v[OF_42] == 0.f && pA->v[OF_43] == 0.f && pA->v[OF_44] == 1.f)
       pA->flags = MGLMAT_0001;
    else
       pA->flags = MGLMAT_UNKNOWN;

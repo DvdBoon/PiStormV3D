@@ -682,6 +682,8 @@ void GLUTInit(int *argcp, char **argv)
 
 	g_initWidth   = 640;
 	g_initHeight  = 480;
+	g_initX       = -1;
+	g_initY       = -1;
 	g_displayMode = GLUT_RGB;
 
 	g_gmWidth   = -1;
@@ -926,8 +928,10 @@ static void mglglut_IdleTrampoline(void)
 	if (g_initWorkPending)
 	{
 		g_initWorkPending = 0;
+		/* The drawable as it is, as GLUT_WINDOW_WIDTH/HEIGHT answer: a
+		 * glutInitWindowSize after creation sizes only a later window. */
 		if (g_reshapeFunc)
-			g_reshapeFunc(g_initWidth, g_initHeight);
+			g_reshapeFunc(GLUTGet(GLUT_WINDOW_WIDTH), GLUTGet(GLUT_WINDOW_HEIGHT));
 		g_redisplayPosted = 1;
 	}
 
