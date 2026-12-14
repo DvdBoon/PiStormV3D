@@ -5299,10 +5299,9 @@ GLboolean MGLInitContext(GLcontext context)
 	context->CurTexU1 = context->CurTexV1 = 0.f;
 
 	/* GL's defaults for the state behind the index, edge-flag and read-buffer
-	 * entry points. The read buffer starts at GL_FRONT, GL's default for a
-	 * single-buffered context:
-	 * GL_DOUBLEBUFFER answers FALSE (others.c), and the front is where
-	 * GLReadPixels reads. */
+	 * entry points. The read and draw buffers start at GL_FRONT, GL's default
+	 * for a single-buffered context, whatever the buffer count; GLReadPixels
+	 * reads the frame drawn so far either way (others.c). */
 	context->CurrentIndex         = 1.f;
 	context->CurrentEdgeFlag      = GL_TRUE;
 	context->ReadBufferMode       = GL_FRONT;

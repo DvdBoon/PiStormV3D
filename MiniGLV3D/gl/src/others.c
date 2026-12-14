@@ -110,10 +110,10 @@ void GLColorMask(GLcontext context, GLboolean red, GLboolean green, GLboolean bl
  * glDrawBuffer. Validated exactly as GLReadBuffer beside it is; the two must
  * not disagree about what they accept.
  *
- * The accepted set is the same as GLReadBuffer's and for the same reason: this
- * context is single-buffered, everything is drawn into the FRONT, and
- * GL_DOUBLEBUFFER answers FALSE. So GL_FRONT, GL_LEFT and GL_FRONT_LEFT all name
- * the one buffer that exists.
+ * Drawing goes to the frame being rendered whatever this says -- the back
+ * buffer of a fullscreen context of 2 or 3 buffers, otherwise the one buffer.
+ * GL_FRONT, GL_LEFT and GL_FRONT_LEFT are always accepted, the BACK names when
+ * the application requested 2 or more buffers (below).
  *
  * GL's two error classes are kept distinct, as GLReadBuffer keeps them: a buffer
  * this context does not have is GL_INVALID_OPERATION, and a value naming no buffer
@@ -149,12 +149,11 @@ void GLDrawBuffer(GLcontext context, GLenum mode)
 
 		/*
 		 * A BACK name is judged against what the application REQUESTED, not
-		 * against what it got. mglChooseNumberOfBuffers accepts a request for 2
-		 * or 3 and silently delivers 1 (context.c), so a program that asked for
-		 * double buffering is entitled to name the second buffer -- H2 asks for 2
-		 * in its context setup, then draws to GL_BACK and asserts glGetError() ==
-		 * GL_NO_ERROR, so refusing it blanks the screen. A program
-		 * that never asked still gets GL 1.1's GL_INVALID_OPERATION.
+		 * against what it got: a window, or a card without a vertical blank
+		 * interrupt, gets 1 buffer for a request of 2 or 3 (context.c), and a
+		 * program that asked is entitled to name the second buffer -- H2 asks for
+		 * 2, draws to GL_BACK and asserts glGetError() == GL_NO_ERROR. A program
+		 * that never asked gets GL 1.1's GL_INVALID_OPERATION.
 		 */
 		case GL_BACK:
 		case GL_BACK_LEFT:
@@ -181,17 +180,10 @@ void GLDrawBuffer(GLcontext context, GLenum mode)
 }
 
 /*
- * glReadBuffer. This context has exactly one colour buffer a program can
- * read, and it is the FRONT: single-buffered, so everything is drawn into
- * it, and GLReadPixels below returns everything drawn so far, the
- * unfinished frame included. GL_DOUBLEBUFFER answers FALSE. So the
- * accepted names are the three GL defines as front-left for reading:
- * GL_FRONT, GL_LEFT and GL_FRONT_LEFT.
- *
- * GL_BACK is REFUSED: a single-buffered context has no back buffer, and GL
- * makes naming a buffer the context does not have an error. GLReadPixels
- * reads the one buffer either way -- only GL_READ_BUFFER tells the two
- * apart, and it tells the truth.
+ * glReadBuffer. GLReadPixels below returns everything drawn so far, the
+ * unfinished frame included, whatever this says; only GL_READ_BUFFER tells
+ * the names apart. GL_FRONT, GL_LEFT and GL_FRONT_LEFT are always accepted,
+ * the BACK names as GLDrawBuffer accepts them.
  *
  * GL's two error classes: a buffer this context does not have (back, right)
  * is GL_INVALID_OPERATION; a value that names no buffer at all, GL_NONE and
@@ -837,7 +829,8 @@ static int mgl_QueryState(GLcontext context, GLenum pname, GLfloat *v)
 			return 1;
 		case GL_RGBA_MODE:   v[0] = 1.0f; return 1;
 		case GL_INDEX_MODE:  v[0] = 0.0f; return 1;   /* RGBA only */
-		case GL_DOUBLEBUFFER: v[0] = 0.0f; return 1;  /* disabled project-wide */
+		/* The drawable: a fullscreen context of 2 or 3 buffers. */
+		case GL_DOUBLEBUFFER: v[0] = (context->NumBuffers >= 2) ? 1.0f : 0.0f; return 1;
 
 		/* ---- the index, edge-flag and read-buffer state. None of it
 		 * affects rendering -- context.h says why for each -- so answering
@@ -1367,19 +1360,17 @@ void GLPolygonOffset(GLcontext context, GLfloat factor, GLfloat units)
 }
 
 /* The fullscreen RastPort to read the presented frame from. Single buffer:
- * the screen's own. Double buffering: a private RastPort on the buffer on
- * display (the one that isn't BufNr, the back buffer) -- this doesn't rely on
- * ChangeScreenBuffer retargeting the screen's RastPort bitmap, which is not
- * documented behaviour. Nothing
- * renders into either buffer after a swap: MGLSwitchDisplay waits for the
- * render in this mode. */
+ * the screen's own. Two or three buffers: a private RastPort on the buffer on
+ * display, ShownNr -- the same buffer MGLReadbackBegin's fallback reads -- so
+ * it does not rely on ChangeScreenBuffer retargeting the screen's RastPort
+ * bitmap, which is not documented behaviour. */
 static struct RastPort *mgl_FrontRastPort(GLcontext context, struct RastPort *frontrp)
 {
 	if (context->NumBuffers < 2)
 		return &context->v3dScreen->RastPort;
 
 	InitRastPort(frontrp);
-	frontrp->BitMap = context->Buffers[1 - context->BufNr]->sb_BitMap;
+	frontrp->BitMap = context->Buffers[context->ShownNr]->sb_BitMap;
 	return frontrp;
 }
 
