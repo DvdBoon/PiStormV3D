@@ -118,6 +118,7 @@ typedef struct mglv3d_indexed_draw
 extern int     g_mglv3d_vb_gather;      /* draw.c */
 extern int     g_mglv3d_vb_normals;
 extern int     g_mglv3d_flat_hw;
+extern int     g_mglv3d_wire_hw;
 extern int     g_mglv3d_frame_number;
 extern int     g_mgl_mtex_flush_pending; /* texture.c */
 extern v3d_u32 g_v3d_cl_generation;
@@ -231,11 +232,11 @@ static void d_ExtFlatShade(V3DContext *backend, v3d_u32 mask)
  * everything on the next variant draw. A change to the state they emit
  * belongs in both; the comments are the originals'.
  */
-static void d_ExtCullBlendState(GLcontext context, UWORD vp_sx, UWORD vp_sy, UWORD vp_ax, UWORD vp_ay)
+static void d_ExtCullBlendState(GLcontext context, UWORD vp_sx, UWORD vp_sy, UWORD vp_ax, UWORD vp_ay, UBYTE primType)
 {
 	V3DContext* backend = &context->backend;
 	GLboolean effp, erfp, cp, be;
-	UBYTE dtf, zue;
+	UBYTE dtf, zue, wf;
 	UBYTE bsrc, bdst;
 
 	if (context->CullFace_State == GL_TRUE)
@@ -248,6 +249,12 @@ static void d_ExtCullBlendState(GLcontext context, UWORD vp_sx, UWORD vp_sy, UWO
 		effp = GL_TRUE;
 		erfp = GL_TRUE;
 	}
+	/* gl_EmitCullBlendState's: points and lines need forward-facing
+	 * primitives enabled; a triangle draw takes the hardware's polygon mode
+	 * while g_mglv3d_wire_hw is set. */
+	if ((primType & 15) < V3D_PRIM_TRIANGLES)
+		effp = GL_TRUE;
+	wf = ((primType & 15) >= V3D_PRIM_TRIANGLES) ? (UBYTE)g_mglv3d_wire_hw : 0;
 
 	cp = (context->CurrentFrontFace == context->DrawCPFace) ? GL_TRUE : GL_FALSE;
 
@@ -330,8 +337,8 @@ static void d_ExtCullBlendState(GLcontext context, UWORD vp_sx, UWORD vp_sy, UWO
 				ezue = (context->backend.ez_state != V3D_EZ_DISABLED) ? TRUE : FALSE;
 			}
 
-			CfgBits(backend, effp, erfp, cp, edo, V3D_LINE_RASTERIZATION_DIAMOND_EXIT, 0, FALSE,
-			        dtf, zue, eze_ezue, ezue, FALSE, be, FALSE, FALSE);
+			CfgBits(backend, effp, erfp, cp, edo, V3D_LINE_RASTERIZATION_DIAMOND_EXIT, 0, wf != 0,
+			        dtf, zue, eze_ezue, ezue, FALSE, be, wf == 2, FALSE);
 			if (edo)
 				DepthOffset(backend, edo_f, edo_u);
 			ClipperXYScaling(backend, vp_sx, vp_sy, context->DrawFBO == NULL);
@@ -1708,7 +1715,7 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 
 		d_ExtClipRect(context, r);
 		ClipWindow(backend, r[0], r[1], r[2], r[3]);
-		d_ExtCullBlendState(context, r[4], r[5], r[6], r[7]);
+		d_ExtCullBlendState(context, r[4], r[5], r[6], r[7], primType);
 	}
 
 	if (sb->capacity != unif_frag_pre_capacity)
@@ -2355,7 +2362,7 @@ GLboolean mglv3d_ExtEmitSkin(GLcontext context, const d_vbo_draw* d, UBYTE primT
 
 		d_ExtClipRect(context, r);
 		ClipWindow(backend, r[0], r[1], r[2], r[3]);
-		d_ExtCullBlendState(context, r[4], r[5], r[6], r[7]);
+		d_ExtCullBlendState(context, r[4], r[5], r[6], r[7], primType);
 	}
 	if (sb->capacity != unif_frag_pre_capacity)
 	{

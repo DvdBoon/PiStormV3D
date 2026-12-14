@@ -1064,7 +1064,7 @@ typedef struct
 	v3d_u32 fs_mask;
 	UWORD vp_sx, vp_sy, vp_ax, vp_ay;
 	UWORD cw_l, cw_b, cw_w, cw_h;
-	UBYTE cfg_effp, cfg_erfp, cfg_cp, cfg_edo, cfg_dtf, cfg_zue, cfg_eze, cfg_ezue, cfg_be;
+	UBYTE cfg_effp, cfg_erfp, cfg_cp, cfg_edo, cfg_dtf, cfg_zue, cfg_eze, cfg_ezue, cfg_be, cfg_wf;
 	UBYTE bl_on, bl_src, bl_dst, bl_eq, bl_asrc, bl_adst, bl_aeq;
 } mglv3d_dedup_cache;
 
@@ -1147,6 +1147,13 @@ static void dd_sync(void)
  */
 int g_mglv3d_flat_hw = 0;
 
+/* A triangle draw in the hardware's polygon mode (d_SkinDraw): 1 drawn as
+ * its wireframe, 2 as its point fill -- CFG_BITS' Direct3D wireframe
+ * triangles and point-fill bits, which MESA sets for a GL_LINE or GL_POINT
+ * polygon mode (v3dx_emit.c). The triangles are culled by their facing
+ * first. 0 for every other draw. */
+int g_mglv3d_wire_hw = 0;
+
 /* Set by d_FlatHw: the flags may differ from what the next draw needs, so the
  * emitter syncs them (d_SyncFlatShade), until a draw has put them back to
  * zero. Every other draw tests this one word: the sync as a call per draw
@@ -1217,11 +1224,11 @@ static __attribute__((noinline)) UBYTE gl_BlendNoDstAlpha(UBYTE f, int colour_sr
 /* vp_sx..vp_ay: the viewport packets' UWORDs, (UWORD)(sx/sy/ax/ay * 2.0f),
  * computed by gl_EmitPrimitiveV3DEx together with the ClipWindow rectangle. */
 static void gl_EmitCullBlendState(GLcontext context, GLboolean smooth, GLboolean multitextured, GLboolean textured, int multitex_env,
-                                  UWORD vp_sx, UWORD vp_sy, UWORD vp_ax, UWORD vp_ay)
+                                  UWORD vp_sx, UWORD vp_sy, UWORD vp_ax, UWORD vp_ay, UBYTE primType)
 {
 	V3DContext* backend = &context->backend;
 	GLboolean effp, erfp, cp, be;
-	UBYTE dtf, zue;
+	UBYTE dtf, zue, wf;
 	UBYTE bsrc, bdst;
 
 	if (context->CullFace_State == GL_TRUE)
@@ -1234,6 +1241,11 @@ static void gl_EmitCullBlendState(GLcontext context, GLboolean smooth, GLboolean
 		effp = GL_TRUE;
 		erfp = GL_TRUE;
 	}
+	/* MESA (v3dx_emit.c): points and lines are discarded unless
+	 * forward-facing primitives are enabled, and GL culls polygons alone. */
+	if ((primType & 15) < V3D_PRIM_TRIANGLES)
+		effp = GL_TRUE;
+	wf = ((primType & 15) >= V3D_PRIM_TRIANGLES) ? (UBYTE)g_mglv3d_wire_hw : 0;
 	/* DrawCPFace is GL_CCW for the window and GL_CW for a framebuffer object,
 	 * whose unflipped Y reverses every triangle's winding on screen. */
 	cp = (context->CurrentFrontFace == context->DrawCPFace) ? GL_TRUE : GL_FALSE;
@@ -1409,14 +1421,15 @@ static void gl_EmitCullBlendState(GLcontext context, GLboolean smooth, GLboolean
 			    s_dd.cfg_cp   != (UBYTE)cp   || s_dd.cfg_edo  != edo ||
 			    s_dd.cfg_dtf  != dtf         || s_dd.cfg_zue  != zue ||
 			    s_dd.cfg_eze  != eze_ezue    || s_dd.cfg_ezue != ezue ||
-			    s_dd.cfg_be   != (UBYTE)be)
+			    s_dd.cfg_be   != (UBYTE)be   || s_dd.cfg_wf   != wf)
 			{
-				CfgBits(backend, effp, erfp, cp, edo, V3D_LINE_RASTERIZATION_DIAMOND_EXIT, 0, FALSE,
-				        dtf, zue, eze_ezue, ezue, FALSE, be, FALSE, FALSE);
+				CfgBits(backend, effp, erfp, cp, edo, V3D_LINE_RASTERIZATION_DIAMOND_EXIT, 0, wf != 0,
+				        dtf, zue, eze_ezue, ezue, FALSE, be, wf == 2, FALSE);
 				s_dd.cfg_valid = 1;
 				s_dd.cfg_effp = (UBYTE)effp; s_dd.cfg_erfp = (UBYTE)erfp; s_dd.cfg_cp = (UBYTE)cp;
 				s_dd.cfg_edo  = edo;         s_dd.cfg_dtf  = dtf;         s_dd.cfg_zue = zue;
 				s_dd.cfg_eze  = eze_ezue;    s_dd.cfg_ezue = ezue;        s_dd.cfg_be  = (UBYTE)be;
+				s_dd.cfg_wf   = wf;
 			}
 
 			/* MESA's RASTERIZER group, in MESA's order and adjacency: CFG_BITS
@@ -6058,7 +6071,7 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 			s_dd.cw_l = dl; s_dd.cw_b = db; s_dd.cw_w = dw; s_dd.cw_h = dh;
 		}
 
-		gl_EmitCullBlendState(context, smooth, multitextured, textured, multitex_env, vp_sx, vp_sy, vp_ax, vp_ay);
+		gl_EmitCullBlendState(context, smooth, multitextured, textured, multitex_env, vp_sx, vp_sy, vp_ax, vp_ay, primType);
 	}
 	/* `combined`, `smooth_alphatest` and a lit TEXTURED draw write THREE
 	 * attribute records (posbuf, texbuf, texbuf2 -- texbuf2 being the normal in
@@ -7632,13 +7645,48 @@ static int d_SkinEmitExt(GLcontext context, d_vbo_draw *d, UBYTE prim, int n)
 	return ok;
 }
 
+static int d_SkinWire(GLcontext context, const d_skin_src *s, int ws, int is, GLenum mode, int n,
+                      const int **we);
+
+/* One packed chunk out, the hardware's polygon mode (g_mglv3d_wire_hw)
+ * set for it alone. */
+static int d_SkinFlush(GLcontext context, d_vbo_draw *d, UBYTE prim, int o, int ext, int hwm)
+{
+	int ok;
+
+	g_mglv3d_wire_hw = hwm;
+	ok = ext ? d_SkinEmitExt(context, d, prim, o) : d_SkinEmit(context, d, prim, o);
+	g_mglv3d_wire_hw = 0;
+	return ok;
+}
+
+/* Primitive i of a blended draw: d_SkinPrim's, or for a wireframe (we, wn
+ * indices, wper a primitive) its edge or point i, provoking its last vertex
+ * as a line's does. */
+static int d_SkinNext(GLenum mode, int n, int i, int *k, int *pk, int last, const int *we, int wn, int wper)
+{
+	int j;
+
+	if (we == NULL)
+		return d_SkinPrim(mode, n, i, k, pk, last);
+	if ((i + 1) * wper > wn)
+		return 0;
+	for (j = 0; j < wper; j++)
+		k[j] = we[i * wper + j];
+	*pk = k[wper - 1];
+	return wper;
+}
+
 /*
  * 1: drawn (or nothing to draw); 0: a shape the skinned shaders do not draw --
- * a texture q other than 1 or wireframe -- which the caller draws
- * unblended. Units, cube maps, texture matrices, the env modes the built-in
- * skinned shaders lack, lighting, texgen, a real w (a four-component
- * position array, or VBRealW: the position packed as x,y,z,w) and a smooth
- * point go to the generated program (d_SkinEmitExt).
+ * a texture q other than 1 -- which the caller draws unblended. Units, cube
+ * maps, texture matrices, the env modes the built-in skinned shaders lack,
+ * lighting, texgen, a real w (a four-component position array, or VBRealW:
+ * the position packed as x,y,z,w) and a smooth point go to the generated
+ * program (d_SkinEmitExt). A polygon in GL_LINE or GL_POINT mode is drawn as
+ * d_DrawWireframe's edges or points, culled by its blended positions
+ * (d_SkinWire); independent triangles in the hardware's polygon mode,
+ * culled by the GPU (g_mglv3d_wire_hw).
  * fetch gathers source vertex k into VertexBuffer[slot] and returns its array
  * element; NULL takes VertexBuffer[k] as it is. log: values not from an array
  * come from the glBegin log.
@@ -7652,12 +7700,26 @@ int d_SkinDraw(GLcontext context, GLenum mode, int n, int (*fetch)(GLcontext, in
 	d_skin_units su;
 	UBYTE prim, pcol[4];
 	int textured, flat, per, cap, total, done = 0, o = 0, c = 0, i, j, nv, pk, k[3], drew = 0, ext, tw, lw, last;
-	int lit = context->Lighting_State ? 1 : 0, rw, pw;
+	int lit = context->Lighting_State ? 1 : 0, rw, pw, wire, wn = 0, wper = 0, hwm;
 	FLOAT *pos = NULL, *tex = NULL, *nrm = NULL, *wgt = NULL;
 	UBYTE *col = NULL, *mix = NULL;
+	const int *we = NULL;
+	GLenum em;
 
-	if (WIREFRAME_WANTED(context) || s_seq == NULL)
+	if (s_seq == NULL)
 		return 0;
+	/* A polygon in GL_LINE or GL_POINT mode: its edges as lines, or their
+	 * first vertices as points (em, the primitive drawn). Independent
+	 * triangles, every edge a boundary edge (d_BuildWireIndices), instead
+	 * take the hardware's polygon mode (hwm), culled on the GPU -- but
+	 * smooth points, whose disc needs real points. */
+	wire = WIREFRAME_WANTED(context) && mode != GL_POINTS && mode != GL_LINES &&
+	       mode != GL_LINE_STRIP && mode != GL_LINE_LOOP;
+	hwm = (wire && mode == GL_TRIANGLES && !(context->CurPolygonMode == GL_POINT && context->PointSmooth_State))
+	      ? ((context->CurPolygonMode == GL_POINT) ? 2 : 1) : 0;
+	if (hwm)
+		wire = 0;
+	em = wire ? ((context->CurPolygonMode == GL_POINT) ? GL_POINTS : GL_LINES) : mode;
 	/* VBRealW is w or q other than 1; the gathers store q = 1. */
 	rw = fetch ? (context->ArrayPointer.vertexsize == 4) : (context->VBRealW != GL_FALSE);
 	for (i = 0; rw && !fetch && i < n; i++)
@@ -7672,7 +7734,7 @@ int d_SkinDraw(GLcontext context, GLenum mode, int n, int (*fetch)(GLcontext, in
 	t1 = (context->Texture2D_State[1] == GL_TRUE) ? context->textureObjects[context->VirtualBinding] : NULL;
 	textured = (t0 != NULL);
 	ext = mglv3d_ExtSkinUnits(context, &su, fetch == NULL && g_mglv3d_vb_gather == 0, n);
-	if (lit || rw || (mode == GL_POINTS && context->PointSmooth_State) || context->ExtTexDraw ||
+	if (lit || rw || (em == GL_POINTS && context->PointSmooth_State) || context->ExtTexDraw ||
 	    (t1 != NULL && t1->width != 0) ||
 	    (textured && (context->TexEnv[0] == GL_REPLACE || context->TexEnv[0] == GL_DECAL)))
 		ext = 1;
@@ -7691,14 +7753,24 @@ int d_SkinDraw(GLcontext context, GLenum mode, int n, int (*fetch)(GLcontext, in
 	if (fetch && context->MatrixPalette_State && context->MatrixIndexArray_State)
 		s.ibase = context->MatrixIndexBuffer ? vbo_DataAt(context, context->MatrixIndexBuffer, (GLintptr)context->MatrixIndexArrayPointer)
 		                                     : (const GLubyte *)context->MatrixIndexArrayPointer;
+	if (wire)
+	{
+		if (context->CullFace_State == GL_TRUE && context->CurrentCullFace == GL_FRONT_AND_BACK)
+			return 1;
+		wn = d_SkinWire(context, &s, s.wbase ? context->WeightArraySize : MGL_MAX_VERTEX_UNITS,
+		                s.ibase ? context->MatrixIndexArraySize : MGL_MAX_VERTEX_UNITS, mode, n, &we);
+		if (we == NULL)
+			return 0;
+		wper = (em == GL_POINTS) ? 1 : 2;
+	}
 
-	prim = (mode == GL_POINTS) ? V3D_PRIM_POINTS
-	     : (mode == GL_LINES || mode == GL_LINE_STRIP || mode == GL_LINE_LOOP) ? V3D_PRIM_LINES : V3D_PRIM_TRIANGLES;
+	prim = (em == GL_POINTS) ? V3D_PRIM_POINTS
+	     : (em == GL_LINES || em == GL_LINE_STRIP || em == GL_LINE_LOOP) ? V3D_PRIM_LINES : V3D_PRIM_TRIANGLES;
 	per = (prim == V3D_PRIM_POINTS) ? 1 : (prim == V3D_PRIM_LINES) ? 2 : 3;
 	flat = (context->ShadeModel == GL_FLAT);
 	last = flat && lit;
 	cap = (s_seq_size / 6) * 6;
-	for (total = 0; (nv = d_SkinPrim(mode, n, total, k, &pk, last)) > 0; total++)
+	for (total = 0; (nv = d_SkinNext(mode, n, total, k, &pk, last, we, wn, wper)) > 0; total++)
 		;
 	total *= per;
 	if (cap < 6)
@@ -7721,7 +7793,7 @@ int d_SkinDraw(GLcontext context, GLenum mode, int n, int (*fetch)(GLcontext, in
 	d.ext_cm = (lw > 3);
 
 	d_FrameBegin(context);
-	for (i = 0; (nv = d_SkinPrim(mode, n, i, k, &pk, last)) > 0; i++)
+	for (i = 0; (nv = d_SkinNext(mode, n, i, k, &pk, last, we, wn, wper)) > 0; i++)
 	{
 		if (o + nv > c)
 		{
@@ -7729,7 +7801,7 @@ int d_SkinDraw(GLcontext context, GLenum mode, int n, int (*fetch)(GLcontext, in
 
 			if (o > 0)
 			{
-				if (!(ext ? d_SkinEmitExt(context, &d, prim, o) : d_SkinEmit(context, &d, prim, o)))
+				if (!d_SkinFlush(context, &d, prim, o, ext, hwm))
 					return drew;
 				drew = 1;
 				done += o;
@@ -7796,7 +7868,7 @@ int d_SkinDraw(GLcontext context, GLenum mode, int n, int (*fetch)(GLcontext, in
 	}
 	if (o > 0)
 	{
-		if (!(ext ? d_SkinEmitExt(context, &d, prim, o) : d_SkinEmit(context, &d, prim, o)))
+		if (!d_SkinFlush(context, &d, prim, o, ext, hwm))
 			return drew;
 		drew = 1;
 	}
@@ -7940,6 +8012,12 @@ void d_DrawLines(GLcontext context)
 static int *s_wire = NULL;
 static int  s_wire_pairs = 0;
 
+/* A blended draw's wireframe (d_SkinWire): while set, the facing test reads
+ * each vertex from this source, blended as the skinned shaders blend it,
+ * the weight array s_wire_ws wide and the index array s_wire_is. */
+static const d_skin_src *s_wire_skin = NULL;
+static int s_wire_ws, s_wire_is;
+
 void d_FreeWire(void)
 {
 	if (s_wire)
@@ -8067,6 +8145,37 @@ static int d_WireEdgesToPoints(int count)
 	return n;
 }
 
+/* Source vertex k of a blended wireframe in clip space, as the skinned
+ * shaders make it (d_SkinUniforms): w_k = a_k w_in_k + b_k (1 - c . w_in),
+ * three rows of each matrix times (x,y,z,w), the eye w the weights' sum
+ * times w, then the projection. */
+static void d_SkinClip(GLcontext context, int k, float *c)
+{
+	const Matrix *P = CurrentP;
+	GLfloat w[MGL_MAX_VERTEX_UNITS], wk[MGL_MAX_VERTEX_UNITS], s = 0.0f, e[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+	GLubyte m[MGL_MAX_VERTEX_UNITS];
+	const MGLVertex *v = d_SkinVertex(context, s_wire_skin, k, 0, w, m);
+	int n = context->ActiveVertexUnits, ws = s_wire_ws, j, r;
+	int su = (context->WeightSumUnity_State && ws < MGL_MAX_VERTEX_UNITS);
+
+	for (j = 0; su && j < ws; j++)
+		s += w[j];
+	for (j = 0; j < MGL_MAX_VERTEX_UNITS; j++)
+		wk[j] = ((j < n && j < ws) ? w[j] : 0.0f) + ((su && j == ws && ws < n) ? 1.0f - s : 0.0f);
+	for (j = 0; j < MGL_MAX_VERTEX_UNITS; j++)
+	{
+		int i = context->MatrixPalette_State
+		      ? ((j < s_wire_is ? m[j] : context->CurrentMatrixIndex[j]) & 63) : j;
+		const Matrix *M = p_UnitMatrix(context, i, i);
+
+		for (r = 0; r < 3; r++)
+			e[r] += wk[j] * (M->v[r] * v->v.x + M->v[4 + r] * v->v.y + M->v[8 + r] * v->v.z + M->v[12 + r] * v->v.w);
+		e[3] += wk[j] * v->v.w;
+	}
+	for (r = 0; r < 4; r++)
+		c[r] = P->v[r] * e[0] + P->v[4 + r] * e[1] + P->v[8 + r] * e[2] + P->v[12 + r] * e[3];
+}
+
 /*
  * Is this triangle culled? The hardware normally answers this from the winding
  * of a TRIANGLE primitive, which the line batch below is not, so it is
@@ -8076,6 +8185,7 @@ static int d_WireEdgesToPoints(int count)
  *
  * Conservative: a vertex at or behind the eye plane makes the projected winding
  * meaningless, so the triangle is KEPT rather than culled on a bad sign.
+ * A blended draw's vertex (s_wire_skin) is blended first, d_SkinClip.
  */
 static GLboolean d_WireCulled(GLcontext context, int ia, int ib, int ic)
 {
@@ -8093,11 +8203,23 @@ static GLboolean d_WireCulled(GLcontext context, int ia, int ib, int ic)
 	idx[0] = ia; idx[1] = ib; idx[2] = ic;
 	for (k = 0; k < 3; k++)
 	{
-		const MGLVertex *v = &vb[idx[k]];
+		if (s_wire_skin)
+		{
+			float c[4];
 
-		px[k] = v->v.x*m[OF_11] + v->v.y*m[OF_12] + v->v.z*m[OF_13] + v->v.w*m[OF_14];
-		py[k] = v->v.x*m[OF_21] + v->v.y*m[OF_22] + v->v.z*m[OF_23] + v->v.w*m[OF_24];
-		pw[k] = v->v.x*m[OF_41] + v->v.y*m[OF_42] + v->v.z*m[OF_43] + v->v.w*m[OF_44];
+			d_SkinClip(context, idx[k], c);
+			px[k] = c[0];
+			py[k] = c[1];
+			pw[k] = c[3];
+		}
+		else
+		{
+			const MGLVertex *v = &vb[idx[k]];
+
+			px[k] = v->v.x*m[OF_11] + v->v.y*m[OF_12] + v->v.z*m[OF_13] + v->v.w*m[OF_14];
+			py[k] = v->v.x*m[OF_21] + v->v.y*m[OF_22] + v->v.z*m[OF_23] + v->v.w*m[OF_24];
+			pw[k] = v->v.x*m[OF_41] + v->v.y*m[OF_42] + v->v.z*m[OF_43] + v->v.w*m[OF_44];
+		}
 
 		if (pw[k] <= 0.0f)
 			return GL_FALSE;
@@ -8204,6 +8326,26 @@ static int d_BuildWireIndices(GLcontext context, int prim, int n)
 	}
 
 	return w * 2;
+}
+
+/* A blended draw's wireframe (d_SkinDraw): d_DrawWireframe's decomposition
+ * of `mode` over n source vertices, each triangle culled by its blended
+ * positions; its edges in pairs, or GL_POINT mode's points, in *we.
+ * Returns the index count. */
+static int d_SkinWire(GLcontext context, const d_skin_src *s, int ws, int is, GLenum mode, int n,
+                      const int **we)
+{
+	int count;
+
+	s_wire_skin = s;
+	s_wire_ws = ws;
+	s_wire_is = is;
+	count = d_BuildWireIndices(context, (int)mode, n);
+	s_wire_skin = NULL;
+	if (count > 0 && context->CurPolygonMode == GL_POINT)
+		count = d_WireEdgesToPoints(count);
+	*we = s_wire;
+	return count;
 }
 
 /*
