@@ -3938,8 +3938,9 @@ mgl.lib/glGetString
 		GL_ARB_texture_env_dot3 and GL_ARB_texture_env_crossbar (see
 		glTexEnvi), GL_ARB_texture_cube_map and GL_EXT_texture_cube_map (see
 		glBindTexture), GL_ARB_texture_compression and
-		GL_EXT_texture_compression_s3tc (see glCompressedTexImage2D), and
-		GL_EXT_texture3D (see glTexImage3D).
+		GL_EXT_texture_compression_s3tc (see glCompressedTexImage2D),
+		GL_EXT_texture3D (see glTexImage3D), and GL_ARB_vertex_blend and
+		GL_ARB_matrix_palette (see glVertexBlendARB).
 		THE MGL_ PREFIXES ARE DELIBERATE and
 		must stay: "GL_MGL_ARB_multitexture" contains
 		"GL_ARB_multitexture" as a substring, so strstr-based detection still
@@ -3950,10 +3951,6 @@ mgl.lib/glGetString
 		resident recolours its level 0; higher mip levels keep the palette
 		they were uploaded with. What the advertisement overstates is
 		GL_TEXTURE_INDEX_SIZE_EXT, which does not exist.
-
-		GL_EXTENSIONS does not list GL_ARB_vertex_blend or
-		GL_ARB_matrix_palette, whose entry points are there: only some draws
-		blend; see glVertexBlendARB.
 
 		An unknown name returns NULL and records GL_INVALID_ENUM, as GL
 		requires.
@@ -9699,8 +9696,8 @@ mgl.lib/glVertexBlendARB
 		lit, each primitive is cut to end in its provoking vertex, whose lit
 		colour it takes whole.
 
-		GL_EXTENSIONS names neither GL_ARB_vertex_blend nor
-		GL_ARB_matrix_palette, because of the draws above.
+		GL_EXTENSIONS names GL_ARB_vertex_blend and GL_ARB_matrix_palette;
+		the draws above are the exceptions.
 
 		Each blended draw copies the matrices it can use into GPU memory, all
 		64 under the palette and four otherwise; the vertex shaders read three

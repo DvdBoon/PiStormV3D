@@ -22,7 +22,7 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
-	1.30 (20261213) - 9 AREAS, one revision for the day.
+	1.30 (20261213) - 10 AREAS, one revision for the day.
 
 	                  EVERY BLENDED DRAW BLENDS EXCEPT THOSE glVertexBlendARB LISTS: immediate mode,
 	                  display lists, client arrays, any weight or index type and every primitive go
@@ -57,6 +57,8 @@ mgl.lib/--changelog--
 
 	                  POINTS AND LINES ARE NOT CULLED: under glCullFace(GL_FRONT) they are drawn, blended
 	                  or not.
+
+	                  GL_EXTENSIONS NAMES GL_ARB_vertex_blend AND GL_ARB_matrix_palette.
 
 	1.29 (20261212) - 10 AREAS, one revision for the day.
 	
