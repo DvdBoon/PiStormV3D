@@ -386,8 +386,9 @@ mgl.lib/--info--
 	    simply does not exist. glTexCoord and glVertex are the exception:
 	    every GL 1.1 spelling of those two is reachable.
 	  - glCopyTexSubImage3D, and the imaging subset beyond glBlendEquation
-	    and the colour tables: glBlendColor, glCopyColorTable,
-	    convolution, the colour matrix, histogram and minmax.
+	    and the colour tables' upload and read-back: glBlendColor,
+	    glCopyColorTable, glCopyColorSubTable, glColorTableParameterfv
+	    and iv, convolution, the colour matrix, histogram and minmax.
 
 	glGetString(GL_VERSION) reports 1.1, and that is a claim about the API shape
 	rather than a conformance claim. Read the NOTES fields before believing it.
@@ -816,10 +817,10 @@ mgl.lib/MGLDeleteContext
 
 		A program that exits WITHOUT deleting its context never reaches this,
 		and the requests belong to the library rather than to that program. So
-		minigl.library restores the same defaults when a new client opens it,
-		calling each published setter in turn. MGLResizeContext keeps the
-		context, and the screen it reopens reads two requests again: the buffer
-		count and the close-desktop proposal.
+		minigl.library restores the same defaults when it is opened with no
+		other program holding it, calling each published setter in turn.
+		MGLResizeContext keeps the context, and the screen it reopens reads two
+		requests again: the buffer count and the close-desktop proposal.
 		
 		mini_CurrentContext is cleared, so gl.h's gl* macros have no
 		dangling pointer to dereference afterwards. It is a library-side
@@ -1430,7 +1431,8 @@ mgl.lib/MGLPrintMatrix
 		minigl.library this function is empty and prints nothing. Build
 		gl/src/matrix.c with -DDEBUG to get the output.
 		
-		Output goes to the serial port with kprintf.
+		Output goes to the serial port with kprintf, as integers in thousandths:
+		kprintf has no float conversion.
 		
 		SEEALSO
 		MGLPrintMatrixStack()
@@ -1875,9 +1877,11 @@ mgl.lib/MGLWriteShotPPM
 		glReadPixels it does not render the frame still being built: it waits
 		for any render already submitted, releases the bitmap lock and then
 		reads the presented surface with ReadPixelArray. Call it after
-		MGLSwitchDisplay, or the newest frame will be missing. With 3 buffers
+		MGLSwitchDisplay, or the newest frame will be missing. With 3 buffers,
+		sync off and the display's plane found (see mglChooseNumberOfBuffers),
 		the screen runs one frame behind, so the shot after a switch is the
-		frame before the one just finished.
+		frame before the one just finished; otherwise it is the frame just
+		finished.
 		
 		The shot is exactly the GL drawable wherever the driver renders into an
 		offscreen bitmap -- windowed, adopted window and bitmap context alike --
@@ -1993,9 +1997,11 @@ mgl.lib/mglChooseNumberOfBuffers
 		
 		WHETHER A FLIP WAITS FOR THE BLANK is MGLEnableSync's to decide. Off,
 		the default, the flip writes the display's plane pointer and does not
-		wait, and three buffers show the previous frame at one frame of latency.
-		On, the flip is a ChangeScreenBuffer, which is synced to the display's
-		refresh and caps the frame rate at it. See MGLSwitchDisplay.
+		wait, and three buffers show the previous frame at one frame of latency;
+		where that plane pointer is not found, the flip is a ChangeScreenBuffer
+		and synced whatever was asked for. On, the flip is a ChangeScreenBuffer,
+		which is synced to the display's refresh and caps the frame rate at it.
+		See MGLSwitchDisplay.
 		
 		Windowed mode always renders single-buffered, whatever is asked
 		for, and so does a context created from a bitmap.
@@ -2368,7 +2374,8 @@ mgl.lib/mglProposeCloseDesktop
 		every caller reaches: MGLInit is not in the dispatch table, so a LIBRARY
 		client cannot call it. For a program that sets the flag and never
 		creates a context, MGLInit resets it in a static build, and
-		minigl.library resets it when a new client opens the library.
+		minigl.library resets it when it is opened with no other program holding
+		it.
 		
 		On this target closing the Workbench is rarely worth it. The
 		PiStorm is not memory constrained, and V3D renders into its own
@@ -3575,9 +3582,11 @@ mgl.lib/glGetBooleanv
 		glGetBooleanv, glGetIntegerv, glGetFloatv, glGetDoublev and glIsEnabled
 		all share ONE table, so every name reads the same through all of them
 		and a multi-element name fills every element. The exceptions are
-		GL_MATRIX_PALETTE_ARB and the stencil integers, which glGetIntegerv
-		reads exactly (see below), and GL_DEPTH_RANGE and GL_DEPTH_CLEAR_VALUE,
-		which glGetDoublev answers from their stored doubles.
+		GL_MATRIX_PALETTE_ARB, which glIsEnabled answers with its enable and the
+		getters with the current palette matrix; the stencil integers, which
+		glGetIntegerv reads exactly (see below); and GL_DEPTH_RANGE and
+		GL_DEPTH_CLEAR_VALUE, which glGetDoublev answers from their stored
+		doubles.
 
 		A name the table does not know writes GL_FALSE into the first element
 		and records GL_INVALID_ENUM. GL leaves the buffer untouched; here a
@@ -6635,8 +6644,8 @@ mgl.lib/glEnd
 		If glBegin was given a mode it does not know, it flagged GL_INVALID_ENUM
 		and selected no draw function, and the whole block is discarded.
 		
-		There is no check that a glBegin is open. Calling glEnd without one
-		simply finds an empty buffer and returns, where GL requires
+		With no glBegin open -- a second glEnd, or one after an array draw --
+		glEnd returns without drawing and records no error, where GL requires
 		GL_INVALID_OPERATION.
 		
 		A block longer than MGL_VB_GROW_MAX vertices was already truncated
@@ -8033,10 +8042,6 @@ mgl.lib/glVertex4f
 		The colour is stamped into every vertex regardless of the shade model,
 		so that a GL_FLAT primitive whose colour changed part-way through one
 		block can still find the provoking vertex's colour at draw time.
-		
-		The clip-space fields are NOT written: their only readers are the
-		CPU clipper and the conservative front-face test, which have no
-		callers in this driver.
 		
 		The normal is stored as an INDEX into the normal buffer, not as three
 		floats, which is why a display list capture has to copy the whole
@@ -11320,10 +11325,10 @@ mgl.lib/glutInit
 		glutInit( int *, char ** )
 		
 		FUNCTION
-		Initialises the GLUT layer: resets all of its state, registers its
-		cleanup handler with atexit, sizes the vertex buffer, starts the
-		clock behind glutGet(GLUT_ELAPSED_TIME) and calls MGLInit. Must be
-		the first GLUT call.
+		Initialises the GLUT layer: resets its state but for the two things
+		NOTES names, registers its cleanup handler with atexit, sizes the vertex
+		buffer, opens the clock behind glutGet(GLUT_ELAPSED_TIME) unless one is
+		open already, and calls MGLInit. Must be the first GLUT call.
 		
 		INPUTS
 		argcp - pointer to the argument count; read never, modified never

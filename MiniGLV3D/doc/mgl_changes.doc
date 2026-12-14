@@ -22,7 +22,7 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
-	1.30 (20261213) - 20 AREAS, one revision for the day.
+	1.30 (20261213) - 24 AREAS, one revision for the day.
 
 	                  EVERY BLENDED DRAW BLENDS EXCEPT THOSE glVertexBlendARB LISTS: immediate mode,
 	                  display lists, client arrays, any weight or index type and every primitive go
@@ -75,9 +75,10 @@ mgl.lib/--changelog--
 	                  GL_DOUBLEBUFFER ANSWERS TRUE FOR A FULLSCREEN CONTEXT OF 2 OR 3 BUFFERS, as
 	                  glutGet(GLUT_WINDOW_DOUBLEBUFFER) does, instead of FALSE for every context.
 
-	                  mglWriteShotPPM READS THE BUFFER ON DISPLAY WITH 3 BUFFERS TOO, the frame before
-	                  the last switch's, instead of buffer 1 minus the one being drawn, which with three
-	                  can be -1.
+	                  mglWriteShotPPM READS THE BUFFER ON DISPLAY WITH 3 BUFFERS TOO -- the frame before
+	                  the last switch's with sync off and the display's plane found, the last switch's
+	                  otherwise -- instead of buffer 1 minus the one being drawn, which with three can
+	                  be -1.
 
 	                  glLoadMatrixf AND glLoadMatrixd TAG A MATRIX BY ITS 4TH ROW: one whose 4th row is
 	                  0 0 0 1 takes the cheaper concatenation paths, and one whose 4th column is 0 0 0 1
@@ -93,11 +94,28 @@ mgl.lib/--changelog--
 	                  <mgl/gl.h> DEFINES GL_TEXTURE_COORD_ARRAY_POINTER AS 0x8092 ITSELF; glcopTexEnvi
 	                  and GL_TEXTURE_DOOR_ARRAY_POINTER are gone.
 
+	                  A glEnd WITH NO glBegin OPEN DRAWS NOTHING: a second glEnd, or one after an array
+	                  draw, drew the last block's leftover vertices again.
+
+	                  LIT DRAWS ON TWO TEXTURE UNITS READ THEIR NORMAL: the vertex shader wrote unit 1's
+	                  coordinates over the normal's x before reading it, so the lighting depended on the
+	                  draw before.
+
+	                  <mgl/clip.h> IS GONE, and <mgl/gl.h> no longer includes it: it declared only a CPU
+	                  clipper nothing in the library called and no program could reach through
+	                  minigl.library.
+
+	                  MGLPrintMatrix PRINTS IN THOUSANDTHS in a DEBUG build: kprintf has no float
+	                  conversion.
+
 	                  mgl.doc AND THE SDK HEADERS DESCRIBE THE LIBRARY AS IT IS: the passages that no
 	                  longer matched it are corrected -- among them debug messages the shipped library
 	                  does not print, a token enum <mgl/gl.h> does not have, GLUT_DOUBLE in game mode,
-	                  three buffers and the lighting of multitextured draws -- and the history,
-	                  comparisons and maintainer notes are gone from both.
+	                  three buffers, the lighting of multitextured draws, what glutInit resets,
+	                  glGetBooleanv's exceptions, the unsynced flip without the display's plane, the
+	                  library's defaults restored only on its first open and the colour-table calls
+	                  missing from the gaps -- and the history, comparisons and maintainer notes are
+	                  gone from both.
 
 	1.29 (20261212) - 10 AREAS, one revision for the day.
 	
