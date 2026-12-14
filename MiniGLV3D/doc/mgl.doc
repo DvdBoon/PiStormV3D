@@ -2966,7 +2966,9 @@ mgl.lib/glCullFace
 		drive the rasteriser's forward/reverse-facing enables in the
 		per-draw configuration packet. GL_FRONT_AND_BACK really does discard
 		every triangle, which some of the draw paths short-circuit by
-		dropping the whole call.
+		dropping the whole call. Points and lines are never culled: their
+		draws keep forward-facing primitives enabled, without which the
+		hardware discards them.
 
 		The call also maintains a cull SIGN derived from mode and the current
 		front face, used by the clipper. glCullFace and glFrontFace each
@@ -4501,6 +4503,10 @@ mgl.lib/glPolygonMode
 		difficulty: a strip's shared diagonal and a fan's spokes are interior,
 		not boundary, and do not appear. GL_POLYGON and the two MGL_FLAT*
 		modes share the fan decomposition, so their boundary is the perimeter.
+		A blended draw (see glVertexBlendARB) of independent triangles takes
+		the hardware's polygon mode instead, culled on the GPU; its other
+		polygons draw the same boundary edges, culled by their blended
+		positions.
 		Quads keep their four edges from glDrawArrays and glDrawElements too:
 		the array paths hand them over whole, as immediate mode does.
 
@@ -9672,13 +9678,13 @@ mgl.lib/glVertexBlendARB
 		combine, cube maps, texture matrices, texture coordinate generation in
 		every mode, clip planes, the logic op, the stipple, a real w (a
 		four-component vertex array or a glVertex4 w other than 1), a smooth
-		point (a disc where an unblended draw makes one, else a square) and
-		lighting: any number of lights, spot lights, the local viewer,
-		GL_COLOR_MATERIAL, the separate specular colour and
-		GL_LIGHT_MODEL_TWO_SIDE -- EXCEPT a glTexCoord4 q other than 1 in
-		immediate mode or a display list, a GL_LINE or GL_POINT polygon mode,
-		and a draw of five to eight lights whose vertex shader would pass 1024
-		instructions, as clip planes or several texture units can make it.
+		point (a disc where an unblended draw makes one, else a square), the
+		GL_LINE and GL_POINT polygon modes and lighting: any number of lights,
+		spot lights, the local viewer, GL_COLOR_MATERIAL, the separate
+		specular colour and GL_LIGHT_MODEL_TWO_SIDE -- EXCEPT a glTexCoord4 q
+		other than 1 in immediate mode or a display list, and a draw of five
+		to eight lights whose vertex shader would pass 1024 instructions, as
+		clip planes or several texture units can make it.
 		Those are DRAWN UNBLENDED, by GL_MODELVIEW alone.
 
 		glDrawArrays, and glDrawElements with a GL_ELEMENT_ARRAY_BUFFER bound,
