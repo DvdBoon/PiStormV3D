@@ -22,7 +22,7 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
-	1.30 (20261213) - 14 AREAS, one revision for the day.
+	1.30 (20261213) - 16 AREAS, one revision for the day.
 
 	                  EVERY BLENDED DRAW BLENDS EXCEPT THOSE glVertexBlendARB LISTS: immediate mode,
 	                  display lists, client arrays, any weight or index type and every primitive go
@@ -71,6 +71,13 @@ mgl.lib/--changelog--
 
 	                  MGLSwitchBuffer AND mglSwitchBuffer ARE GONE FROM <mgl/gl.h>. Nothing defined
 	                  them, so a call could only fail to link.
+
+	                  GL_DOUBLEBUFFER ANSWERS TRUE FOR A FULLSCREEN CONTEXT OF 2 OR 3 BUFFERS, as
+	                  glutGet(GLUT_WINDOW_DOUBLEBUFFER) does, instead of FALSE for every context.
+
+	                  mglWriteShotPPM READS THE BUFFER ON DISPLAY WITH 3 BUFFERS TOO, the frame before
+	                  the last switch's, instead of buffer 1 minus the one being drawn, which with three
+	                  can be -1.
 
 	                  mgl.doc AND THE SDK HEADERS DESCRIBE THE LIBRARY AS IT IS: the passages that no
 	                  longer matched it are corrected -- among them debug messages the shipped library

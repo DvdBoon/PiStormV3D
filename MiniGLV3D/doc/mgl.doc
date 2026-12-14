@@ -1872,16 +1872,17 @@ mgl.lib/MGLWriteShotPPM
 		
 		NOTES
 		It captures WHAT IS ON SCREEN, not the GL front buffer. Unlike
-		glReadPixels it does not render the frame still being built: it
-		waits for any render already submitted, releases the bitmap lock
-		and then reads the presented surface with ReadPixelArray. Call it
-		after MGLSwitchDisplay, or the newest frame will be missing.
+		glReadPixels it does not render the frame still being built: it waits
+		for any render already submitted, releases the bitmap lock and then
+		reads the presented surface with ReadPixelArray. Call it after
+		MGLSwitchDisplay, or the newest frame will be missing. With 3 buffers
+		the screen runs one frame behind, so the shot after a switch is the
+		frame before the one just finished.
 		
-		The shot is exactly the GL drawable wherever the driver renders
-		into an offscreen bitmap -- windowed, adopted window and bitmap
-		context alike -- so a windowed shot carries no title bar or
-		frame. In fullscreen it reads the screen, or the buffer on
-		display when double buffered.
+		The shot is exactly the GL drawable wherever the driver renders into an
+		offscreen bitmap -- windowed, adopted window and bitmap context alike --
+		so a windowed shot carries no title bar or frame. In fullscreen it reads
+		the screen with 1 buffer and the buffer on display with 2 or 3.
 
 		An adopted window is captured at the size the context was
 		created with, which is what the drawable still is: resizing the
@@ -3164,9 +3165,9 @@ mgl.lib/glDrawBuffer
 		       GL_FRONT_AND_BACK
 
 		NOTES
-		VALIDATED AND STORED, but it cannot change where drawing goes. This
-		context has exactly one colour buffer, so every accepted name reaches
-		that buffer.
+		VALIDATED AND STORED, but it cannot change where drawing goes. Drawing
+		goes to the frame being rendered whatever this says: the back buffer of
+		a fullscreen context of 2 or 3 buffers, otherwise the one buffer.
 
 		THE BACK NAMES ARE JUDGED AGAINST THE REQUEST, NOT THE RESULT.
 		mglChooseNumberOfBuffers delivers a request for 2 or 3 only to a
@@ -3179,8 +3180,7 @@ mgl.lib/glDrawBuffer
 		inside glBegin the call records GL_INVALID_OPERATION.
 
 		The stored mode is answered by glGetIntegerv(GL_DRAW_BUFFER) and
-		defaults to GL_FRONT. Nothing else reads it -- drawing goes to the
-		one buffer whatever the mode says.
+		defaults to GL_FRONT. Nothing else reads it.
 
 		WITH A FRAMEBUFFER OBJECT BOUND, GL_COLOR_ATTACHMENT0_EXT is accepted:
 		it is the object's one colour attachment, which it always draws into,
@@ -3601,6 +3601,11 @@ mgl.lib/glGetBooleanv
 
 		GL_DEPTH_WRITEMASK answers glDepthMask's field, which is also the
 		field glEnable(GL_DEPTH_WRITEMASK) writes -- see glEnable().
+
+		GL_DOUBLEBUFFER answers TRUE for a fullscreen context of 2 or 3 buffers
+		and FALSE otherwise: what the drawable is, as
+		glutGet(GLUT_WINDOW_DOUBLEBUFFER) answers, not what
+		mglChooseNumberOfBuffers asked for.
 
 		DISPLAY LISTS: GL_LIST_INDEX and GL_LIST_MODE answer the list being
 		compiled and its mode, 0 outside glNewList/glEndList; GL_LIST_BASE
@@ -4654,8 +4659,8 @@ mgl.lib/glReadBuffer
 		       default is GL_FRONT
 
 		NOTES
-		This context has exactly one colour buffer a program can read, so
-		every accepted name reaches that buffer.
+		glReadPixels returns everything drawn so far, the unfinished frame
+		included, whatever this says -- see its entry.
 
 		THE BACK NAMES ARE JUDGED AGAINST THE REQUEST, NOT THE RESULT, exactly
 		as glDrawBuffer judges them -- see its entry. A program that asked
@@ -4667,9 +4672,8 @@ mgl.lib/glReadBuffer
 		GL_FRONT_AND_BACK included -- is GL_INVALID_ENUM. None of the refusals
 		change the state.
 
-		glReadPixels reads the one buffer whatever this is set to; only
-		glGetIntegerv(GL_READ_BUFFER) tells the accepted values apart, and it
-		tells the truth.
+		Only glGetIntegerv(GL_READ_BUFFER) tells the accepted values apart, and
+		it tells the truth.
 
 		With a framebuffer object bound, GL_COLOR_ATTACHMENT0_EXT is accepted
 		and answered the same way as for glDrawBuffer().
