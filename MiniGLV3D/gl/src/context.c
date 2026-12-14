@@ -5715,6 +5715,8 @@ void MGLDeleteContext(GLcontext context)
 		 * buffer are shared by every context: only the last one takes them
 		 * along. */
 		dl_FreeAll();
+		free(context->DlSkinPend);
+		context->DlSkinPend = NULL;
 		if (s_live_contexts == 0)
 		{
 			d_FreeSeq();

@@ -85,16 +85,30 @@ extern void fog_Set(GLcontext context);
 
 /*
  * A list entry is a recorded glBegin/glEnd block (DL_OP_BLOCK) or a state call
- * the list recorded, replayed in order: a glColor or glNormal outside a block,
+ * the list recorded, replayed in order: a glColor, glNormal, glWeight or
+ * glMatrixIndex outside a block,
  * a glBindTexture, a glCallList (by name: GL binds it at execution, so a list
  * redefined later is the one called), and the pixel rectangle calls
  * glRasterPos, glPixelZoom, glBitmap and glDrawPixels, and glPolygonStipple.
  */
 enum { DL_OP_BLOCK = 0, DL_OP_COLOUR, DL_OP_NORMAL, DL_OP_BINDTEXTURE, DL_OP_CALLLIST,
-       DL_OP_RASTERPOS, DL_OP_PIXELZOOM, DL_OP_BITMAP, DL_OP_DRAWPIXELS, DL_OP_STIPPLE };
+       DL_OP_RASTERPOS, DL_OP_PIXELZOOM, DL_OP_BITMAP, DL_OP_DRAWPIXELS, DL_OP_STIPPLE,
+       DL_OP_WEIGHT, DL_OP_INDEX, DL_OP_SKINLOG, DL_OP_SKINEND };
 
 /* GL_MAX_LIST_NESTING: GL's minimum, and a guard against a list calling itself. */
 #define DL_MAX_NESTING 64
+
+/* A glWeight (index 0) or glMatrixIndex (1) inside a block a list compiled,
+ * with the vertex it preceded. The block is recorded between a DL_OP_SKINLOG
+ * holding these and a DL_OP_SKINEND (dl_WrapSkin), so it replays as any other. */
+typedef struct
+{
+    GLuint  at;
+    GLint   size;
+    GLubyte index;
+    GLfloat w[MGL_MAX_VERTEX_UNITS];
+    GLuint  m[MGL_MAX_VERTEX_UNITS];
+} dl_skin_call;
 
 /* One recorded glBegin/glEnd block, or a recorded state call (op). */
 typedef struct
@@ -133,9 +147,12 @@ typedef struct
     /* A state call (op != DL_OP_BLOCK): its values. */
     GLubyte     op;
     GLfloat     v[4];           /* DL_OP_COLOUR r,g,b,a; DL_OP_NORMAL x,y,z; DL_OP_RASTERPOS
-                                 * x,y,z,w; DL_OP_PIXELZOOM x,y; DL_OP_BITMAP xorig,yorig,xmove,ymove */
-    GLuint      name;           /* DL_OP_BINDTEXTURE texture, DL_OP_CALLLIST list */
-    GLenum      target;         /* DL_OP_BINDTEXTURE */
+                                 * x,y,z,w; DL_OP_PIXELZOOM x,y; DL_OP_BITMAP xorig,yorig,xmove,ymove;
+                                 * DL_OP_WEIGHT the weights */
+    GLuint      name;           /* DL_OP_BINDTEXTURE texture, DL_OP_CALLLIST list;
+                                 * DL_OP_WEIGHT, DL_OP_INDEX the size; DL_OP_SKINLOG its calls */
+    GLenum      target;         /* DL_OP_BINDTEXTURE; DL_OP_INDEX the indices, a byte each;
+                                 * DL_OP_SKINLOG the block's primitive */
     GLubyte     unit;           /* DL_OP_BINDTEXTURE: the unit active when it was compiled */
     /* DL_OP_BITMAP, DL_OP_DRAWPIXELS, DL_OP_STIPPLE: the call's size, format
      * and type, and its image read with the unpack state of compile time,
@@ -144,7 +161,7 @@ typedef struct
     GLsizei     px_w, px_h;
     GLenum      px_format, px_type;
     GLboolean   px_swap;        /* GL_UNPACK_SWAP_BYTES at compile time */
-    GLubyte    *pixels;
+    GLubyte    *pixels;         /* DL_OP_SKINLOG: the block's dl_skin_call records */
     /* The normal the GPU copy baked into the prefix vertices (dl_GpuCopy):
      * a lit replay stays direct while the current normal is that one. */
     MGLNormal   gpu_n0;
@@ -476,6 +493,9 @@ GLboolean GLIsList(GLcontext context, GLuint list)
 
 /* -------------------------------------------------------------- compile ---- */
 
+static void dl_DropSkin(GLcontext context);
+static void dl_FlushSkin(GLcontext context);
+
 void GLNewList(GLcontext context, GLuint list, GLenum mode)
 {
     int u;
@@ -507,6 +527,7 @@ void GLNewList(GLcontext context, GLuint list, GLenum mode)
         dl_FreeBatches(&s_list[list]);       /* redefining replaces */
     s_list[list].inuse = GL_TRUE;
 
+    dl_DropSkin(context);
     s_compiling = list;
     s_mode      = mode;
     /* A block compiled under GL_COMPILE still sets the current colour as it is
@@ -534,6 +555,8 @@ void GLEndList(GLcontext context)
         GLFlagError(context, 1, GL_INVALID_OPERATION);
         return;
     }
+    if (context->DlSkinPendN)
+        dl_FlushSkin(context);
     s_compiling = 0;
     dl_SetRecord();
     if (s_mode == GL_COMPILE)
@@ -618,7 +641,11 @@ static dl_batch *dl_NewEntry(GLcontext context)
  */
 static GLboolean dl_RecordOp(GLcontext context, GLubyte op, const GLfloat *v, GLuint name, GLenum target)
 {
-    dl_batch *e = dl_NewEntry(context);
+    dl_batch *e;
+
+    if (context->DlSkinPendN)
+        dl_FlushSkin(context);
+    e = dl_NewEntry(context);
 
     if (e != NULL)
     {
@@ -646,6 +673,116 @@ GLboolean dl_RecordNormal(GLcontext context, GLfloat x, GLfloat y, GLfloat z)
 
     v[0] = x; v[1] = y; v[2] = z; v[3] = 0.0f;
     return dl_RecordOp(context, DL_OP_NORMAL, v, 0, 0);
+}
+
+/* A glWeight (index 0) or glMatrixIndex (1) as a list entry like glColor's:
+ * the size in name, the weights in v, the indices a byte each in target (each
+ * held to MGL_MAX_PALETTE_MATRICES, which glMatrixIndex takes as 0). */
+static GLboolean dl_RecordSkinOp(GLcontext context, int index, GLint size, const GLfloat *w, const GLuint *m)
+{
+    GLfloat v[4];
+    GLuint  pk = 0;
+    int     i;
+
+    memset(v, 0, sizeof(v));
+    if (index)
+        for (i = 0; i < size; i++)
+            pk |= (m[i] < MGL_MAX_PALETTE_MATRICES ? m[i] : MGL_MAX_PALETTE_MATRICES) << (8 * i);
+    else
+        memcpy(v, w, (size_t)size * sizeof(GLfloat));
+    return dl_RecordOp(context, index ? DL_OP_INDEX : DL_OP_WEIGHT, v, (GLuint)size, pk);
+}
+
+/* glWeight and glMatrixIndex (palette.c) while a list is compiled, after their
+ * checks: outside a block a list entry; inside one kept, with the vertex it
+ * precedes, in the context until dl_CaptureBatch takes the block's. */
+GLboolean dl_RecordSkin(GLcontext context, int index, GLint size, const GLfloat *w, const GLuint *m)
+{
+    dl_skin_call *c;
+
+    if (context->CurrentPrimitive == GL_BASE)
+        return dl_RecordSkinOp(context, index, size, w, m);
+    if (context->DlSkinPendN == context->DlSkinPendCap)
+    {
+        GLuint        cap = context->DlSkinPendCap ? context->DlSkinPendCap * 2 : 8;
+        dl_skin_call *p   = (dl_skin_call *)realloc(context->DlSkinPend, (size_t)cap * sizeof(dl_skin_call));
+
+        if (p == NULL)
+        {
+            GLFlagError(context, 1, GL_OUT_OF_MEMORY);
+            return (s_mode == GL_COMPILE) ? GL_TRUE : GL_FALSE;
+        }
+        context->DlSkinPend    = p;
+        context->DlSkinPendCap = cap;
+    }
+    c = (dl_skin_call *)context->DlSkinPend + context->DlSkinPendN++;
+    memset(c, 0, sizeof(*c));
+    c->at    = context->VertexBufferPointer;
+    c->size  = size;
+    c->index = (GLubyte)index;
+    if (index)
+        memcpy(c->m, m, (size_t)size * sizeof(GLuint));
+    else
+        memcpy(c->w, w, (size_t)size * sizeof(GLfloat));
+    return (s_mode == GL_COMPILE) ? GL_TRUE : GL_FALSE;
+}
+
+static void dl_DropSkin(GLcontext context)
+{
+    free(context->DlSkinPend);
+    context->DlSkinPend = NULL;
+    context->DlSkinPendN = context->DlSkinPendCap = 0;
+}
+
+/* Calls still pending outside a block -- an empty glBegin/glEnd's, which
+ * never reaches dl_CaptureBatch -- become list entries, in order, before the
+ * next entry or at glEndList. */
+static void dl_FlushSkin(GLcontext context)
+{
+    dl_skin_call *p = (dl_skin_call *)context->DlSkinPend;
+    GLuint        n = context->DlSkinPendN, i;
+
+    context->DlSkinPend = NULL;
+    context->DlSkinPendN = context->DlSkinPendCap = 0;
+    for (i = 0; i < n; i++)
+        (void)dl_RecordSkinOp(context, p[i].index, p[i].size, p[i].w, p[i].m);
+    free(p);
+}
+
+/* The block just captured (the last entry) made glWeight or glMatrixIndex
+ * calls: a DL_OP_SKINLOG in front of it holds them and a DL_OP_SKINEND
+ * follows it, so the block replays as any other. Out of memory the calls
+ * are dropped and the block takes the current values. */
+static void dl_WrapSkin(GLcontext context, dl_list *L)
+{
+    GLuint    k = L->count - 1;
+    dl_batch *e, t;
+
+    e = dl_NewEntry(context);
+    if (e == NULL)
+    {
+        dl_DropSkin(context);
+        return;
+    }
+    e->op     = DL_OP_SKINLOG;
+    e->pixels = (GLubyte *)context->DlSkinPend;
+    e->name   = context->DlSkinPendN;
+    e->target = L->batch[k].primitive;
+    context->DlSkinPend = NULL;
+    context->DlSkinPendN = context->DlSkinPendCap = 0;
+    L->count++;
+    e = dl_NewEntry(context);
+    if (e == NULL)
+    {
+        L->count--;
+        free(L->batch[L->count].pixels);
+        return;
+    }
+    e->op = DL_OP_SKINEND;
+    L->count++;
+    t = L->batch[k];
+    L->batch[k] = L->batch[k + 1];
+    L->batch[k + 1] = t;
 }
 
 /* Recorded with the unit active now, and done now as well, under GL_COMPILE
@@ -811,7 +948,7 @@ GLboolean dl_RecordPolygonStipple(GLcontext context, const GLubyte *mask)
  * GL_COMPILE. Under GL_COMPILE_AND_EXECUTE it captures and returns GL_FALSE so the
  * block also draws now, which is what that mode means.
  */
-GLboolean dl_CaptureBatch(GLcontext context)
+static GLboolean dl_CaptureBlock(GLcontext context)
 {
     dl_list  *L;
     dl_batch *b;
@@ -958,6 +1095,9 @@ GLboolean dl_CaptureBatch(GLcontext context)
         last_norm[2] = b->norms[nn - 1].z; last_norm[3] = 0.0f;
     }
 
+    if (context->DlSkinPendN)
+        dl_WrapSkin(context, L);
+
     /* A block that set colours leaves the last one current: recorded after
      * it, so the current colour after the list is GL's. */
     if (context->UpdateCurrentColor)
@@ -971,6 +1111,16 @@ GLboolean dl_CaptureBatch(GLcontext context)
     if (rec_norm)
         (void)dl_RecordOp(context, DL_OP_NORMAL, last_norm, 0, 0);
     return (s_mode == GL_COMPILE) ? GL_TRUE : GL_FALSE;
+}
+
+GLboolean dl_CaptureBatch(GLcontext context)
+{
+    GLboolean r = dl_CaptureBlock(context);
+
+    /* A block not captured (out of memory) leaves its calls behind. */
+    if (context->DlSkinPendN && s_compiling != 0)
+        dl_DropSkin(context);
+    return r;
 }
 
 /* --------------------------------------------------------------- replay ---- */
@@ -1280,6 +1430,60 @@ static void dl_ReplayBatch(GLcontext context, dl_batch *b)
     context->UpdateCurrentColor  = save_ucc;
 }
 
+/* The weight entries, out of GLCallList's own loop. A DL_OP_SKINLOG runs its
+ * block's calls at the vertices they preceded: with no glBegin open they fill
+ * the weight log the block's blended draw reads (draw.c, d_SkinLog), from the
+ * values current now; inside one, the values only. Either way they leave the
+ * block's last values current, as GL does. DL_OP_SKINEND clears the log. */
+static __attribute__((noinline)) void dl_ReplaySkinOp(GLcontext context, const dl_batch *e)
+{
+    GLuint m[MGL_MAX_VERTEX_UNITS];
+    int    i;
+
+    switch (e->op)
+    {
+        case DL_OP_WEIGHT:
+            GLWeightfvARB(context, (GLint)e->name, e->v);
+            break;
+        case DL_OP_INDEX:
+            for (i = 0; i < MGL_MAX_VERTEX_UNITS; i++)
+                m[i] = (e->target >> (8 * i)) & 0xFF;
+            GLMatrixIndexuivARB(context, (GLint)e->name, m);
+            break;
+        case DL_OP_SKINLOG:
+        {
+            const dl_skin_call *c   = (const dl_skin_call *)e->pixels;
+            GLenum              pr  = context->CurrentPrimitive;
+            GLuint              vbp = context->VertexBufferPointer, k;
+
+            context->CurrentPrimitive = (pr == GL_BASE) ? e->target : GL_BASE;
+            for (k = 0; k < e->name; k++, c++)
+            {
+                context->VertexBufferPointer = c->at;
+                if (c->index)
+                    GLMatrixIndexuivARB(context, c->size, c->m);
+                else
+                    GLWeightfvARB(context, c->size, c->w);
+            }
+            context->CurrentPrimitive    = pr;
+            context->VertexBufferPointer = vbp;
+            break;
+        }
+        case DL_OP_SKINEND:
+            if (context->CurrentPrimitive == GL_BASE)
+                context->SkinLogN = 0;
+            break;
+        default:
+            break;
+    }
+}
+
+/* Called through this pointer, which GCC has to load at the call: a direct
+ * call lets it keep the function's address in a register across
+ * GLCallList's whole replay loop, which moves that loop's other values to
+ * the stack. */
+static void (* volatile s_skinop)(GLcontext, const dl_batch *) = dl_ReplaySkinOp;
+
 /* A recorded state call, executed. Not recorded again: while a list
  * executes, g_mglv3d_dl_record is clear. */
 static void dl_ReplayOp(GLcontext context, const dl_batch *e)
@@ -1332,7 +1536,7 @@ static void dl_ReplayOp(GLcontext context, const dl_batch *e)
             context->UnpackSwapBytes = swap;
             break;
         }
-        default:                break;
+        default:                s_skinop(context, e); break;
     }
 }
 

@@ -1402,6 +1402,12 @@ struct GLcontext_t
 	GLint                   SkinLogCap;
 	GLfloat                 SkinStartWeight[MGL_MAX_VERTEX_UNITS];
 	GLubyte                 SkinStartIndex[MGL_MAX_VERTEX_UNITS];
+	/* A display list being compiled (dlist.c, dl_RecordSkin): the open block's
+	 * glWeight and glMatrixIndex calls until dl_CaptureBatch takes them. Last
+	 * in the context, so no field before them moves. */
+	void *                  DlSkinPend;
+	GLuint                  DlSkinPendN;
+	GLuint                  DlSkinPendCap;
 };
 
 /* Stencil bitplanes in the framebuffer: none (see StencilTest_State). */

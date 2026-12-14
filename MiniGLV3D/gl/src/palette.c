@@ -26,6 +26,9 @@
 #include <string.h>
 
 extern void d_SkinLog(GLcontext context, int after);   /* draw.c */
+extern int       g_mglv3d_dl_record;                                      /* dlist.c */
+extern GLboolean dl_RecordSkin(GLcontext context, int index, GLint size,  /* dlist.c */
+                               const GLfloat *w, const GLuint *m);
 
 static void p_Identity(Matrix *m)
 {
@@ -233,14 +236,19 @@ static void p_SetWeights(GLcontext context, GLint size, const GLfloat *w)
 	GLfloat sum = 0.0f;
 	int i;
 
-	if (context->CurrentPrimitive != GL_BASE && context->VertexBlend_State)
-		d_SkinLog(context, 0);
 	if (size < 1 || size > MGL_MAX_VERTEX_UNITS || w == NULL ||
 	    (context->WeightSumUnity_State && size == MGL_MAX_VERTEX_UNITS))
 	{
 		GLFlagError(context, 1, GL_INVALID_VALUE);
 		return;
 	}
+	/* A list being compiled records it (dlist.c); under GL_COMPILE it does
+	 * not run. The replay runs it again, so GL_WEIGHT_SUM_UNITY_ARB is the
+	 * one in force then. */
+	if (g_mglv3d_dl_record && dl_RecordSkin(context, 0, size, w, NULL))
+		return;
+	if (context->CurrentPrimitive != GL_BASE && context->VertexBlend_State)
+		d_SkinLog(context, 0);
 	for (i = 0; i < MGL_MAX_VERTEX_UNITS; i++)
 	{
 		context->CurrentWeight[i] = i < size ? w[i] : 0.0f;
@@ -385,13 +393,15 @@ static void p_SetIndices(GLcontext context, GLint size, const GLuint *idx)
 {
 	int i;
 
-	if (context->CurrentPrimitive != GL_BASE && context->VertexBlend_State)
-		d_SkinLog(context, 0);
 	if (size < 1 || size > MGL_MAX_VERTEX_UNITS)
 	{
 		GLFlagError(context, 1, GL_INVALID_VALUE);
 		return;
 	}
+	if (g_mglv3d_dl_record && dl_RecordSkin(context, 1, size, NULL, idx))
+		return;
+	if (context->CurrentPrimitive != GL_BASE && context->VertexBlend_State)
+		d_SkinLog(context, 0);
 	for (i = 0; i < size; i++)
 		context->CurrentMatrixIndex[i] = (GLubyte)(idx[i] < MGL_MAX_PALETTE_MATRICES ? idx[i] : 0);
 	if (context->CurrentPrimitive != GL_BASE && context->VertexBlend_State)
