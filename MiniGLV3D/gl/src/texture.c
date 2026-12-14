@@ -571,29 +571,24 @@ void GLDeleteTextures(GLcontext context, GLsizei n, const GLuint *textures)
 			 * away, so there is nothing to carry across and parking alone is
 			 * sufficient.
 			 *
-			 * ON A FULL LIST, FLUSH FIRST. MGLFlushPendingRender drains the
-			 * park list itself, and only after a wait that actually succeeded,
-			 * so this recovers every block whose command list has retired --
-			 * the reachable case, a delete storm during a level load while the
-			 * last frame's render is still in flight. It stalls, but only on a
-			 * path that has already run out of room.
-			 *
-			 * WAITING CANNOT RECOVER THE REST, which is why the list is sized
-			 * to a stated bound (backend/hw/v3d_texture.c): blocks
-			 * parked since the last present are not marked submitted, so no
-			 * wait retires them -- the danger they carry is in the future, when
-			 * the CL being built now is submitted, not in a render running now.
+			 * ON A FULL LIST, RELEASE FIRST (gl_ParkListFull, context.c). A
+			 * wait alone cannot: blocks parked since the last present are not
+			 * marked submitted. So the open job is presented first, a pass
+			 * split, and the wait after it drains every block parked so far.
+			 * It stalls, but only on a path that has already run out of room.
 			 *
 			 * LAST RESORT IS A LEAK, NOT A FREE. Freeing hands the system pool
 			 * memory a binned draw will name, so the GPU then reads or writes
 			 * whatever is allocated there next -- corruption outside the
 			 * driver. Leaking costs one texture's block, permanently on
 			 * AmigaOS since this is AllocVec memory, and it is bounded by the
-			 * deletes in that one frame. The counter is the signal to raise
-			 * V3D_TEX_PARK_MAX rather than to go looking for a leak. */
+			 * deletes in that one frame. Reached only when the split could
+			 * not run (no scratch memory) or a render wait failed. */
 			if (v3d_texture_retire_mem(&context->device, &doomed->texture_mem) < 0)
 			{
-				MGLFlushPendingRender(context);
+				extern void gl_ParkListFull(GLcontext context);   /* context.c */
+
+				gl_ParkListFull(context);
 
 				if (v3d_texture_retire_mem(&context->device, &doomed->texture_mem) < 0)
 				{

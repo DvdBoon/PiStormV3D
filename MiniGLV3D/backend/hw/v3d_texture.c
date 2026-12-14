@@ -519,12 +519,11 @@ void v3d_texture_free(V3DDevice* device, V3DTexture* tex)
  * synchronous pass split, which is slow but correct. */
 /* SIZED FOR SPEED, NOT FOR MEMORY: the cap exists to never be reached.
  *
- * 4096, A BOUND THAT CAN BE STATED. The list only accumulates between presents
- * -- gl_FramePresent marks every parked block submitted and the next successful
- * wait drains them -- so what matters is the most parked in ONE frame. Deletes
- * are bounded by the name table (4095 at the default); renames are not, but a
- * rename that cannot park falls back to a synchronous pass split, and
- * glDeleteTextures leaks a block it cannot park rather than freeing it. */
+ * 4096 BETWEEN TWO PRESENTS. The list only accumulates between presents --
+ * gl_FramePresent marks every parked block submitted and the next successful
+ * wait drains them. A rename that cannot park falls back to a pass split; a
+ * deleted texture, a buffer's or a display list's copy has the open job
+ * presented and the list drained first (gl_ParkListFull, gl/src/context.c). */
 #define V3D_TEX_PARK_MAX 4096
 
 typedef struct {
@@ -553,8 +552,9 @@ int g_mglv3d_texture_rename_fails = 0;
 
 /* Times glDeleteTextures could not park a block even after flushing the render
  * in flight, and therefore LEAKED it rather than freeing memory a draw already
- * binned this frame will name. Should be 0 on any real workload: reaching it
- * needs more than V3D_TEX_PARK_MAX parks between two presents. */
+ * binned this frame will name. Reaching it needs a full list that
+ * gl_ParkListFull could not empty: no scratch memory for its pass split, or a
+ * failed render wait. */
 int g_mglv3d_texture_park_overflows = 0;
 
 static int tex_park(V3DDevice* device, v3d_mem* mem, v3d_u8 release)

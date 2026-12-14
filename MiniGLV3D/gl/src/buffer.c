@@ -32,6 +32,7 @@
 #include <string.h>
 
 extern void MGLFlushPendingRender(GLcontext context);   /* context.c */
+extern void gl_ParkListFull(GLcontext context);         /* context.c */
 
 extern unsigned long g_mglv3d_lock_epoch;   /* vertexelements.c */
 
@@ -216,19 +217,22 @@ static void vbo_Rebase(GLcontext context, GLuint name, GLboolean deleted)
  *
  * A copy the GPU may still read is never written or freed in place. The old
  * block is parked (v3d_texture_park_mem: released once a render wait has
- * retired the command list naming it) and a new one allocated; only if the
- * park list is full does this wait for the GPU instead. New copies come from
+ * retired the command list naming it) and a new one allocated. A full park
+ * list is released first (gl_ParkListFull: the open job presented, the list
+ * drained), and the block freed only if it still cannot park. New copies come from
  * v3d_mem_alloc_uncleared: every copy overwrites its whole block.
  */
 static void vbo_MemRelease(GLcontext context, v3d_mem *m, GLboolean gpu_idle)
 {
 	if (!m->hostptr)
 		return;
-	if (gpu_idle || v3d_texture_park_mem(&context->device, m) != 0)
-	{
-		if (!gpu_idle)
-			MGLFlushPendingRender(context);
+	if (gpu_idle)
 		v3d_mem_free(&context->device, m);
+	else if (v3d_texture_park_mem(&context->device, m) != 0)
+	{
+		gl_ParkListFull(context);
+		if (v3d_texture_park_mem(&context->device, m) != 0)
+			v3d_mem_free(&context->device, m);
 	}
 	m->hostptr = 0;
 }

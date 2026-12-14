@@ -221,6 +221,7 @@ extern int  g_mglv3d_first_colour_vertex;   /* vertexbuffer_min.c */
 static GLcontext s_gpu_context;
 
 extern void MGLFlushPendingRender(GLcontext context);   /* context.c */
+extern void gl_ParkListFull(GLcontext context);         /* context.c */
 extern int d_SkinDraw(GLcontext context, GLenum mode, int n, int (*fetch)(GLcontext, int, int, void *),
                       void *u, int log);   /* draw.c */
 extern int  d_DrawBatchDirect(GLcontext context, GLenum mode, GLuint nverts, const GLubyte *gpu);   /* draw.c */
@@ -229,11 +230,15 @@ static void dl_FreeGpu(dl_batch *b, GLboolean gpu_idle)
 {
     if (!b->gpu.hostptr || !s_gpu_context)
         return;
-    if (gpu_idle || v3d_texture_park_mem(&s_gpu_context->device, &b->gpu) != 0)
-    {
-        if (!gpu_idle)
-            MGLFlushPendingRender(s_gpu_context);
+    if (gpu_idle)
         v3d_mem_free(&s_gpu_context->device, &b->gpu);
+    else if (v3d_texture_park_mem(&s_gpu_context->device, &b->gpu) != 0)
+    {
+        /* A full park list: released first, the copy freed only if it
+         * still cannot park (gl_ParkListFull, context.c). */
+        gl_ParkListFull(s_gpu_context);
+        if (v3d_texture_park_mem(&s_gpu_context->device, &b->gpu) != 0)
+            v3d_mem_free(&s_gpu_context->device, &b->gpu);
     }
     b->gpu.hostptr = 0;
 }

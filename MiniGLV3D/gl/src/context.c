@@ -2877,6 +2877,33 @@ void MGLFlushPendingRender(GLcontext context)
 
 static v3d_wait_result gl_FramePresent(GLcontext context); /* forward decl -- gl_FrameBegin's force_new_pass branch below calls this directly, defined further down this file */
 
+/*
+ * THE PARK LIST IS FULL (backend/hw/v3d_texture.c): release what is parked
+ * before a block is parked or freed. A wait alone cannot, as only a present
+ * marks a block submitted. With geometry binned, the open job is presented
+ * first, a pass split as tex_SyncRename's fallback makes, and the wait after
+ * it drains every block parked so far. With nothing binned, no command list
+ * names what was parked since the last present: drained unless a wait failed.
+ */
+void gl_FrameBegin(GLcontext context);
+
+void gl_ParkListFull(GLcontext context)
+{
+	V3DContext* backend = &context->backend;
+
+	if (backend->frame_active && backend->draw_state_configured)
+	{
+		backend->force_new_pass = TRUE;
+		gl_FrameBegin(context);
+		return;
+	}
+	v3d_texture_parked_mark_submitted(&context->device);
+	if (backend->render_pending)
+		MGLFlushPendingRender(context);
+	else if (g_mglv3d_last_render_wait_result == 0)
+		v3d_texture_drain_parked(&context->device);
+}
+
 void gl_FrameBegin(GLcontext context)
 {
 	V3DContext* backend = &context->backend;
