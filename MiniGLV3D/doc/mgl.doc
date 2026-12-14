@@ -6227,10 +6227,11 @@ mgl.lib/glColorMaterial
 		mode is honoured while the capability is disabled too, so a program may set
 		it once and enable it later.
 		
-		WHAT IT COSTS A LIT DRAW. The colour attribute record comes back -- being
-		lit is what frees it -- the vertex input grows by four words, and the draw
-		takes a different vertex shader, one per lit shape. A lit draw that leaves
-		the capability off pays none of that.
+		WHAT IT COSTS A LIT DRAW. The colour attribute record comes back --
+		being lit is what frees it -- the vertex input grows by four words, and
+		the draw takes a different vertex shader, one per lit shape and light
+		tier; on the multi-light tiers each light's colour-material terms follow
+		its own. A lit draw that leaves the capability off pays none of that.
 		
 		EVERY TRACKED TERM IS LINEAR IN THE COLOUR, which is what makes one shader
 		per shape enough for all five modes: each term folds to K0 + K1 * C with
@@ -7013,12 +7014,11 @@ mgl.lib/glLightModelf
 		
 		GL_LIGHT_MODEL_LOCAL_VIEWER sets the specular term's view direction.
 		GL_FALSE, GL's default, keeps it the constant (0,0,1) in eye space.
-		GL_TRUE takes it at each vertex, towards the eye: a draw with any
-		light on takes the local-viewer twins of the multi-light shaders (see
-		glLightfv), which also apply every enabled light's attenuation and
-		spot factor. A draw with GL_COLOR_MATERIAL keeps the one-light shader
-		and (0,0,1). A vertex at the eye itself has no direction to it; there
-		the half vector is the light's direction.
+		GL_TRUE takes it at each vertex, towards the eye: a draw with any light
+		on takes the local-viewer twins of the multi-light shaders (see
+		glLightfv), which also apply every enabled light's attenuation and spot
+		factor. A vertex at the eye itself has no direction to it; there the
+		half vector is the light's direction.
 		
 		GL_LIGHT_MODEL_AMBIENT is a four-component parameter and is NOT
 		accepted here; it flags GL_INVALID_ENUM. Use glLightModelfv.
@@ -7163,22 +7163,19 @@ mgl.lib/glLightfv
 		more enabled lights, one point light whose attenuation factors are not
 		1, 0, 0, one spot light (a cutoff other than 180), or any light under
 		GL_LIGHT_MODEL_LOCAL_VIEWER, takes a multi-light shader of 2, 4 or 8
-		light blocks, the unused blocks padded with a black light: every
-		enabled light lights it, attenuated. With a spot light among them it
-		takes their spot twins, whose blocks also apply the spot factor (see
-		glLightf); under a local viewer it takes their local-viewer twins,
-		whose blocks apply the spot factor too and take the view direction at
-		each vertex (see glLightModelf). Untextured, textured, two-unit
-		multitexture and vertices with w other than 1 have them; the last two
-		take the spot twins for any light, a spot or not. A draw with w other
-		than 1 lights from its position divided by w, as GL 1.1 2.13.1 does,
-		so one point light takes a multi-light shader there whatever its
-		attenuation. Every other draw keeps the ONE-LIGHT shader, and so does
-		any draw with GL_COLOR_MATERIAL: it uses the LOWEST-NUMBERED enabled
-		light for its diffuse and specular, unattenuated and with no spot
-		cone, and ignores the diffuse and specular of every other enabled
-		light. Each enabled light's AMBIENT does contribute there, because all
-		of them are summed into the folded base term.
+		light blocks, the unused blocks padded with a black light: every enabled
+		light lights it, attenuated. With a spot light among them it takes their
+		spot twins, whose blocks also apply the spot factor (see glLightf);
+		under a local viewer it takes their local-viewer twins, whose blocks
+		apply the spot factor too and take the view direction at each vertex
+		(see glLightModelf). Untextured, textured, two-unit multitexture and
+		vertices with w other than 1 have them; the last two take the spot twins
+		for any light, a spot or not. A draw with w other than 1 lights from its
+		position divided by w, as GL 1.1 2.13.1 does, so one point light takes a
+		multi-light shader there whatever its attenuation. Every other draw
+		keeps the ONE-LIGHT shader. A draw with GL_COLOR_MATERIAL takes the same
+		tiers, through their spot and local-viewer shaders with each light's
+		colour-material terms added.
 		
 		WHAT THE SHADER CONSUMES: the light position, the diffuse product, the
 		specular product, the material shininess and the folded base colour.
@@ -9575,12 +9572,12 @@ mgl.lib/glVertexBlendARB
 		four-component vertex array or a glVertex4 w other than 1), a smooth
 		point (a disc where an unblended draw makes one, else a square), the
 		GL_LINE and GL_POINT polygon modes and lighting: any number of lights,
-		spot lights, the local viewer, GL_COLOR_MATERIAL, the separate
-		specular colour and GL_LIGHT_MODEL_TWO_SIDE -- EXCEPT a glTexCoord4 q
-		other than 1 in immediate mode or a display list, and a draw of five
-		to eight lights whose vertex shader would pass 1024 instructions, as
-		clip planes or several texture units can make it.
-		Those are DRAWN UNBLENDED, by GL_MODELVIEW alone.
+		spot lights, the local viewer, GL_COLOR_MATERIAL, the separate specular
+		colour and GL_LIGHT_MODEL_TWO_SIDE -- EXCEPT a glTexCoord4 q other than
+		1 in immediate mode or a display list, and a draw of five to eight
+		lights whose vertex shader would pass 1024 instructions, as clip planes,
+		several texture units or colour material can make it. Those are DRAWN
+		UNBLENDED, by GL_MODELVIEW alone.
 
 		glDrawArrays, and glDrawElements with a GL_ELEMENT_ARRAY_BUFFER bound,
 		of points, lines, line strips, triangles, triangle strips, triangle
