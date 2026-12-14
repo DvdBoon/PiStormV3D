@@ -3003,23 +3003,13 @@ mgl.lib/glDeleteTextures
 		released only after a render wait has actually succeeded, and is
 		then freed, not kept for reuse.
 		
-		THE LIST DOES NOT OVERFLOW IN ANY REACHABLE CASE, and if it ever did the
-		block would be LEAKED rather than freed. It holds 4096 entries, and what
-		bounds a frame is what can be parked between two presents: a texture is
-		deleted once, so deletes are capped by the name table, 4095 by default. A
-		whole level teardown in one frame therefore fits. A full list is flushed
-		and retried first, which recovers every block whose command list has
-		retired.
-		
-		Waiting cannot recover the rest, which is why the size matters:
-		blocks parked since the last present are not marked submitted, so no
-		wait retires them -- the hazard they carry is in the FUTURE, when the
-		command list being built now is submitted, not in a render running
-		now. If a program raises the name table past 4096 with
-		mglChooseTextureBufferSize, or renames more than 4096 times in one
-		frame, a delete can still find no room; it then leaks the block and
-		counts it, because freeing would hand the system pool memory the
-		hardware is about to read.
+		A FULL LIST IS EMPTIED FIRST. It holds 4096 entries between two
+		presents. A delete that finds it full has the open job presented first,
+		rendering what is binned so far, and the wait after it releases every
+		parked block; with nothing binned, they are released after the render in
+		flight. Only if that cannot run, with no memory for the split or after a
+		failed render wait, is the block leaked and counted, because freeing
+		would hand the system pool memory the hardware is about to read.
 
 		SEEALSO
 		glGenTextures(), glIsTexture(), glBindTexture()

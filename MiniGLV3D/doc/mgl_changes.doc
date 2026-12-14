@@ -22,7 +22,7 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
-	1.30 (20261213) - 26 AREAS, one revision for the day.
+	1.30 (20261213) - 27 AREAS, one revision for the day.
 
 	                  EVERY BLENDED DRAW BLENDS EXCEPT THOSE glVertexBlendARB LISTS: immediate mode,
 	                  display lists, client arrays, any weight or index type and every primitive go
@@ -115,6 +115,11 @@ mgl.lib/--changelog--
 	                  GL_COLOR_MATERIAL LIGHTS WITH EVERY LIGHT: more than one light, spot lights,
 	                  attenuation and the local viewer, on every draw path, blended ones included; it
 	                  took the lowest-numbered light alone, unattenuated and without its cone.
+
+	                  A FULL PARK LIST IS EMPTIED BY PRESENTING THE OPEN JOB: glDeleteTextures leaked
+	                  every block it could not park once a job had parked 4096, and buffer objects' and
+	                  display lists' GPU copies were freed while a draw in that job could still name
+	                  them.
 
 	                  mgl.doc AND THE SDK HEADERS DESCRIBE THE LIBRARY AS IT IS: the passages that no
 	                  longer matched it are corrected -- among them debug messages the shipped library
