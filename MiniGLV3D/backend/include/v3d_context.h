@@ -27,22 +27,22 @@
  * Initial capacity, per slot, of binning_buf; state_buf has its own below.
  * Every draw call writes fresh packets into both every frame, so their usage
  * scales with the number of draw calls per frame (state_buf's also with the
- * vertices drawn). state_buf grows on demand through v3d_cl_claim_grow,
- * except for the attribute records glShaderStateAttributeRecord appends
- * after each shader state record. binning_buf, like render_buf and
- * tile_list_buf, is written through v3d_buffer_claim_memory directly
- * (V3D_BUFFER_ALLOC_OPERATION and friends, v3d_hw.h) and does not grow:
- * an overflow drops the frame (the buffer's `overflowed` flag, checked by
- * gl_FramePresent), so this size is its headroom.
+ * vertices drawn). state_buf grows on demand through v3d_cl_claim_grow; a
+ * shader state record and its attribute records are one claim. binning_buf,
+ * like render_buf and tile_list_buf, is written through
+ * v3d_buffer_claim_memory directly (V3D_BUFFER_ALLOC_OPERATION and friends,
+ * v3d_hw.h) and does not grow: an overflow drops the frame (the buffer's
+ * `overflowed` flag, checked by gl_FramePresent), so this size is its
+ * headroom.
  */
 #define V3D_INITIAL_CL_BUFFER_SIZE 4194304
 
 /* STATE_BUF GETS ITS OWN, because it is the only one of the four that really
- * grows, and 16 MB is where reVC settles after two doublings from 4 MB. Each
- * of those doublings costs a DROPPED FRAME -- v3d_cl_claim_grow drops it at
- * 14 of its 20 call sites -- plus a MEMF_CLEAR of the new block and a
- * CachePreDMA over the whole old one. Capacity persists and v3d_cl_reset
- * zeroes only `used`, so this size costs only context creation. */
+ * grows. A doubling costs a MEMF_CLEAR of the new block and a CachePreDMA
+ * over the whole old one, and a DROPPED FRAME when it lands inside a draw's
+ * index-buffer claim or fragment-uniform sequence (frame_corrupted below).
+ * v3d_cl_reset keeps the grown block, so this size costs only context
+ * creation. */
 #define V3D_INITIAL_STATE_BUFFER_SIZE 16777216
 
 /* render_buf/tile_list_buf have their OWN, smaller sizes: they hold only
@@ -172,7 +172,7 @@ struct V3DContext {
      * executing: nothing GPU-execution-only -- zbuffer_mem/tile_state_mem/
      * tile_alloc_mem/the framebuffer itself -- needs one, since GPU
      * execution stays strictly serial between frames. (gl_FrameBegin
-     * currently waits for the outstanding render, in MGLFlushPendingRender,
+     * waits for the outstanding render, in MGLFlushPendingRender,
      * before it resets any slot, so the two do not overlap.) */
     v3d_mem binning_mem[2], render_mem[2], tile_list_mem[2], state_mem[2];
     v3d_static_buffer binning_buf[2];
@@ -204,7 +204,7 @@ struct V3DContext {
      * of their own. Defaults are alpha = ONE/ZERO and both equations = ADD. */
     v3d_u32 blend_alpha_srcmode, blend_alpha_dstmode;
     v3d_u32 blend_color_equation, blend_alpha_equation;
-    v3d_u8  blend_nonadd_warned;   /* nothing reads this; context init and GLBlendEquation still clear it */
+    v3d_u8  blend_nonadd_warned;   /* nothing reads this; context init and GLBlendEquation clear it */
     v3d_u8  alpha_test_enable;
     v3d_u8  alpha_func;   /* V3D_ALPHAFUNC_* above */
     float   alpha_ref;
@@ -242,7 +242,8 @@ struct V3DContext {
     v3d_u8 pending_clear_color;
     v3d_u8 pending_clear_depth;
 
-    /* Set by gl_EmitPrimitiveV3D (draw.c) when a draw call's own multi-claim
+    /* Set by gl_EmitPrimitiveV3D (draw.c) and mglv3d_ExtEmit/
+     * mglv3d_ExtEmitSkin (drawext.c) when a draw call's own multi-claim
      * fragment-uniform sequence (unif_frag_address, captured once before
      * several v3d_cl_claim_grow calls for TMU config/blend/color uniforms)
      * gets straddled by a mid-sequence state_buf regrow -- the captured
@@ -251,10 +252,10 @@ struct V3DContext {
      * draw's fragment_shader_uniforms_address, which feeds real TMU
      * texture-fetch addresses (a grow inside the index-buffer claim sets it
      * the same way). gl_FramePresent checks it before acquiring the bitmap
-     * lock and drops the frame without submitting it. Reset every
-     * gl_FrameBegin, alongside pending_clear_color/
-     * pending_clear_depth. See v3d_clbuf.c's own v3d_cl_claim_grow comment
-     * for the old block's retirement. */
+     * lock, and gl_FramePresentFBO before its render list, and each drops
+     * the frame without submitting it. Reset every gl_FrameBegin, alongside
+     * pending_clear_color/pending_clear_depth. See v3d_clbuf.c's own
+     * v3d_cl_claim_grow comment for the old block's retirement. */
     v3d_u8 frame_corrupted;
 
     /* Render-pass split. Without one, a glClear() arriving mid-pass joins
@@ -266,9 +267,10 @@ struct V3DContext {
      * mid-pass with geometry already binned (guarded by
      * draw_state_configured, so a run of clears at the top of a frame does
      * not split; a scissored clear draws a quad instead, gl_ClearViaQuad),
-     * by MGLReadbackBegin, and by tex_SyncBeforeModify (texture.c) when a
-     * texture already drawn in this pass must be modified and cannot be
-     * renamed. gl_FrameBegin checks this when it would otherwise no-op
+     * by MGLReadbackBegin, by GLFinish when the window's pass already holds
+     * geometry, and by tex_SyncBeforeModify (texture.c) when a texture
+     * already drawn in this pass must be modified and cannot be renamed.
+     * gl_FrameBegin checks this when it would otherwise no-op
      * (frame_active already TRUE): it clears the flag and finalizes the
      * in-progress pass for real (a genuine extra gl_FramePresent call) so
      * the caller gets a truly fresh binning pass.
@@ -283,7 +285,8 @@ struct V3DContext {
      * along, just without ever exposing the intermediate result on screen.
      *
      * doing_intermediate_pass: set only around the extra gl_FramePresent
-     * call above, so that call stores color into scratch_color_mem instead
+     * call above and gl_FrameSuspend's (context.c, when the draw target
+     * changes), so that call stores color into scratch_color_mem instead
      * of context->vmembase, and takes the bitmap lock only when it has to
      * load the screen's color (no color clear and no pending scratch
      * composite).
@@ -331,12 +334,13 @@ struct V3DContext {
      * anything per-draw has to earn its place. */
     v3d_u8 depth_ez_dir;
 
-    /* Sticky, and deliberately NOT reset by gl_FrameBegin: set the first
-     * time any frame reaches gl_FramePresent without pending_clear_depth,
+    /* Sticky, and NOT reset by gl_FrameBegin: set the first time any
+     * frame reaches gl_FramePresent without pending_clear_depth,
      * i.e. the first time an app actually LOADS the depth buffer it wrote
      * last frame (a pass with PassContinuesSplit set -- one continuing a
      * split frame, or a readback's own pass -- does not count, see
-     * context.h). Once set it stays set for the life of the context.
+     * context.h). Once set it stays set until v3d_context_resize clears it
+     * with the new Z buffer.
      *
      * It gates skipping the depth STORE. That store exists only to serve a
      * future frame that loads, so for an app that clears depth every frame
@@ -348,8 +352,7 @@ struct V3DContext {
      * safe. The residual cost is exactly ONE corrupted frame, on the frame
      * where an app first stops clearing depth. From the next frame onward
      * the buffer is consistent again, because that frame's own load sets
-     * this flag before its store is emitted. Accepted deliberately over
-     * storing depth every frame. */
+     * this flag before its store is emitted. */
     v3d_u8 depth_persist_seen;
 
     v3d_u8 force_new_pass;
@@ -409,8 +412,8 @@ void v3d_context_free(V3DDevice* device, V3DContext* context);
  * everything else -- control-list buffers, shader code, render state. The
  * caller must have waited for every render and must not be mid-frame.
  * Returns 0, or v3d_context_init's -1/-2/-3 if an allocation fails; the
- * size-dependent buffers are then left freed and v3d_context_free is still
- * safe. */
+ * size-dependent buffers allocated before the failing one are kept, the rest
+ * are left freed, and v3d_context_free is still safe. */
 int v3d_context_resize(V3DContext* context, V3DDevice* device, v3d_u16 width, v3d_u16 height);
 
 /*
@@ -428,18 +431,19 @@ int v3d_backend_alloc_scratch_color(V3DDevice* device, V3DContext* context);
 
 /*
  * AllocVec is v3d_mem_alloc's default backend (v3d_mem_allocvec.c) --
- * ordinary Amiga memory, unlike the RPi mailbox's deliberately-uncached
- * GPU memory, needs the ARM-side CPU cache explicitly flushed before V3D
- * reads it (CachePreDMA), or V3D can hang seeing stale/garbage data.
- * One clean of the whole data cache, so it covers everything the CPU wrote
- * that the job reads: the CL buffers, texels, and the GPU copies of buffer
- * objects and display lists, none of which make a cache call of their own.
+ * ordinary Amiga memory, unlike the RPi mailbox's uncached GPU memory,
+ * needs the ARM-side CPU cache explicitly flushed before V3D reads it, or
+ * V3D can hang seeing stale/garbage data.
+ * One clean of the whole data cache (CacheClearE), so it covers everything
+ * the CPU wrote that the job reads: the CL buffers, texels, and the GPU
+ * copies of buffer objects and display lists, none of which make a cache
+ * call of their own.
  * Call this once per submit, right before invalidating V3D's own caches and
  * submitting.
  * Harmless to call even when linked against the mailbox-backed
  * v3d_mem_alloc (v3d_device.c, opt-in via V3D_MEM_USE_MAILBOX) -- that
- * memory is already uncached, so the flush is a redundant but cheap
- * no-op rather than something that could break it.
+ * memory is already uncached, so the clean is redundant there, not
+ * something that could break it.
  */
 void v3d_context_flush_for_dma(V3DDevice* device, V3DContext* context);
 

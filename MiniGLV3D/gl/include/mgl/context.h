@@ -23,10 +23,10 @@
  *  - textureObjects (+ textureObjectCount) holds the backend texture
  *    objects indexed by GL texture name; each V3DTexture owns its uploaded
  *    GPU memory (texture_mem), with no CPU-side copy. The texture BOUND to
- *    each unit is backend.bound_texture[V3D_MAX_TEXUNIT]; texture.c binds
- *    by writing backend.bound_texture[unit].
- *  - V3D is one fixed, known target (RGBA8 always): there is no chip ID or
- *    texture format to choose.
+ *    units 0 and 1 is backend.bound_texture[0] and [1]; texture.c binds by
+ *    writing them. Units 2 and 3 keep only the name, in TexUnit[].Binding.
+ *  - The colour buffer is RGBA8; a 16-bit target is stored as BGR565
+ *    (Target565).
  *  - v3dWindow, v3dScreen, v3dBitMap, v3dRastPort, v3dLocked and
  *    Buffers[3] are the display; bitmapLock, vmembase and bprow are the
  *    bitmap lock and the direct framebuffer address and stride it provides
@@ -203,8 +203,8 @@ typedef struct GLarray_t
  * MGL_MAX_LIGHTS is 8, GL 1.1's minimum and, in this driver, its maximum: the
  * lit shader unrolls each light inline because the QPU text assembler rejects
  * branch instructions, so the number of lights a variant supports is baked into
- * that variant. Enabling more lights than the widest variant supports clamps,
- * with one line on the serial console naming the clamp -- it does not fail.
+ * that variant. Variants exist for 2, 4 and 8 lights, so all eight can be
+ * enabled at once.
  */
 #define MGL_MAX_LIGHTS 8
 
@@ -213,18 +213,15 @@ typedef struct GLarray_t
 #define MGL_MAX_CLIP_PLANES 6
 
 /* What glGetIntegerv(GL_MAX_TEXTURE_SIZE) answers AND what glTexImage2D
- * rejects above -- ONE number, never two copies that have to agree.
+ * rejects above -- ONE number.
  *
- * It is V3D 4.2's OWN LIMIT, 4096, and not a figure chosen here. A lower value
- * makes glTexImage2D refuse textures the hardware samples perfectly well, with
- * GL_INVALID_VALUE and no upload, so the draw shows blank geometry instead of
- * failing loudly: glxsglut's credits scroller alone is 512x2048, and it is the
- * only one of its 121 textures above 1024.
+ * It is V3D 4.2's OWN LIMIT, 4096; above it glTexImage2D records
+ * GL_INVALID_VALUE and uploads nothing.
  *
  * V3D_MAX_MIP_LEVELS is 13, i.e. 4096 down to 1x1. An application that sizes
  * its textures from the answer downscales anything larger to fit it.
  *
- * COST, stated rather than implied: nothing, until an application asks for it.
+ * COST: nothing, until an application asks for it.
  * A 4096x4096 RGBA8 level 0 would be 64MB plus a third for its chain, which is
  * the application's choice to make on a target with RAM to spare. */
 #define MGL_MAX_TEXTURE_SIZE 4096
@@ -306,9 +303,9 @@ typedef struct MGLBufferObject_t
  * GL_ARB_multitexture's four units and GL_ARB_texture_env_combine). Units 0
  * and 1 have their enable, binding, environment mode and colour in
  * Texture2D_State[], CurrentBinding / VirtualBinding, TexEnv[] and
- * TexEnvColor[]: every draw reads those, and minigl.h's inlines bake the
- * context's offsets. Units 2 and 3 have theirs here, in the first four fields
- * (unused for units 0 and 1); the combine state is here for all four.
+ * TexEnvColor[]: every draw reads those. Units 2 and 3 have theirs here, in
+ * the first four fields (unused for units 0 and 1); the combine state is here
+ * for all four.
  * texture.c's tex_Unit* accessors pick the field for a unit. The per-unit
  * cube map, 3D texture and texgen state follow.
  */
@@ -407,15 +404,8 @@ struct GLcontext_t
 
 	GLfloat   * WBuffer;
 
-	/* glArrayElement's recorded indices. THIRTY-TWO BIT: at UWORD width an
-	 * index of 65536 or more silently wraps to the wrong vertex. The pointer
-	 * is the same size either way, so no GLcontext offset depends on the
-	 * ELEMENT width, and minigl.h's inline glArrayElement writes into this
-	 * array directly. A client compiled against a 16-bit-element header
-	 * writes 16-bit values here and nothing refuses it: structSize covers the
-	 * dispatch table, not this struct, and the abiVersion guard only protects a
-	 * new client from an old library, never the reverse. Everything that uses
-	 * glArrayElement has to be built against this header. */
+	/* glArrayElement's recorded indices. THIRTY-TWO BIT, so an index of 65536
+	 * or more reaches its own vertex. */
 	GLuint    * ElementIndex;
 
 	/* glArrayElement(i) must behave like real OpenGL and use the CURRENT
@@ -607,11 +597,11 @@ struct GLcontext_t
 
 	V3DTexture **           textureObjects;   /* indexed by GL texture name (glGenTextures) */
 	GLint                   textureObjectCount;
-	struct ScreenBuffer *   Buffers[3];   /* double buffering (fullscreen, 2 or 3 buffers requested): [0] and [1]; NULL otherwise */
+	struct ScreenBuffer *   Buffers[3];   /* multi-buffering (fullscreen, 2 or 3 buffers requested): [0] and [1], and [2] at three; NULL otherwise */
 	struct BitMap *         v3dBitMap; // If in windowed mode
 	struct RastPort *       v3dRastPort; // for windowed ClipBlit mode
 	int                     BufNr;        /* double buffering: the back buffer being rendered into */
-	int                     NumBuffers;   /* 2 = double buffering; 0 = single buffer (fullscreen or windowed) */
+	int                     NumBuffers;   /* 2 or 3 = multi-buffering; 0 = single buffer (fullscreen or windowed) */
 
 	APTR                    bitmapLock;   /* handle from LockBitMapTags */
 	ULONG                   vmembase;     /* direct framebuffer address, from bitmapLock */
@@ -630,22 +620,13 @@ struct GLcontext_t
 	/*
 	 * FOUR GLenum-sized slots, in use below as RequestedBuffers,
 	 * CurPolygonModeBack, CloseWorkbench and PerspectiveMapping_State.
-	 *
-	 * A field here is renamed in place rather than deleted: minigl.h's
-	 * inlines bake GLcontext offsets into already-compiled client objects, so
-	 * removing a field would move every field after it. A rename is free
-	 * because minigl.h dereferences only CurrentColor, VertexBuffer(Pointer),
-	 * UpdateCurrentColor, NormalBuffer(Pointer), ShadeModel, ClientState,
-	 * CurrentTexQValid, ElementIndex, CurrentPointSize and ActiveTexture --
-	 * none of these four. Two GLboolean-sized slots are still free further
-	 * down (unused_5, unused_6); reuse those before appending.
 	 */
 	/* Buffer count the application ASKED mglChooseNumberOfBuffers for, not the
 	 * count it got: windowed mode is always single-buffered, and fullscreen gives
-	 * 2 for any request of 2 or more. glDrawBuffer/glReadBuffer
-	 * validate the BACK names against this, so a program that asked for double
-	 * buffering may name the second buffer and one that never asked still gets
-	 * GL 1.1's GL_INVALID_OPERATION. */
+	 * 2 for a request of 2 and 3 for a request of 3 or more. glDrawBuffer/
+	 * glReadBuffer validate the BACK names against this, so a program that
+	 * asked for double buffering may name the second buffer and one that never
+	 * asked gets GL 1.1's GL_INVALID_OPERATION. */
 	GLuint                  RequestedBuffers;
 	/* glPolygonMode's BACK mode; CurPolygonMode is the front one. GL keeps a
 	 * mode per face and glGetIntegerv(GL_POLYGON_MODE) returns both. */
@@ -660,7 +641,7 @@ struct GLcontext_t
 	 * answer it. Nothing reads it to render: perspective correction is not
 	 * optional on this hardware and the non-perspective CL packet is never
 	 * emitted, so this records what the application asked for, the way the
-	 * three state-only capabilities below do. Defaults GL_TRUE, which is what
+	 * state-only capabilities below do. Defaults GL_TRUE, which is what
 	 * the hardware does. */
 	GLboolean               PerspectiveMapping_State;
 
@@ -696,8 +677,7 @@ struct GLcontext_t
 	 * an MRD multiple makes it vanish.
 	 *
 	 * So they are tracked separately and draw.c converts the ZOffset one.
-	 * ZOffset is the MGLSetZOffset value verbatim; do not merge these into
-	 * one field. */
+	 * ZOffset is the MGLSetZOffset value verbatim. */
 	GLfloat         ZOffset;              /* MGLSetZOffset: direct [0,1] delta */
 	GLfloat         PolygonOffsetFactor;  /* glPolygonOffset: slope factor */
 	GLfloat         PolygonOffsetUnits;   /* glPolygonOffset: MRD multiples */
@@ -723,10 +703,7 @@ struct GLcontext_t
 /* Begin Joe Sera */
 	/*
 	 * RESERVED, two more 4-byte slots -- GLboolean is unsigned int here, so
-	 * these hold anything the GLenum-sized four above could. Depth
-	 * state lives in DepthMask and DepthTest_State, the fields draw.c and
-	 * mgl_QueryState read. Kept rather than deleted: removing a field moves
-	 * every field after it, and minigl.h bakes offsets into compiled clients.
+	 * these hold anything the GLenum-sized four above could.
 	 */
 	GLboolean unused_5 ;
 	GLboolean unused_6 ;
@@ -767,25 +744,17 @@ struct GLcontext_t
 	 * glGetIntegerv can answer GL_VIEWPORT and GL_SCISSOR_BOX with all four
 	 * elements. The driver's own copies cannot be handed back: ax/ay/sx/sy
 	 * are a centre and a half-extent in a top-origin frame, and
-	 * backend.scissor_y is likewise flipped. Appended after the existing
-	 * fields on purpose -- no existing field offset moves, so a client built
-	 * against an older copy of this header still reads every field it knows
-	 * at the same place. Order is GL's: x, y, width, height, with y measured
-	 * from the bottom. */
+	 * backend.scissor_y is likewise flipped. Order is GL's: x, y, width,
+	 * height, with y measured from the bottom. */
 	GLint           ViewportBox[4];
 	GLint           ScissorBox[4];
 
-	/* glLineWidth's value. The sibling CurrentPointSize sits further up
-	 * next to MinTriArea; this one is appended here for the same reason as
-	 * the two rectangles above -- adding it beside its sibling would move
-	 * every field after it, and minigl.h's inline surface bakes field
-	 * offsets into client objects. Width in pixels, GL default 1.0, read by
-	 * gl_EnsureDrawState (draw.c) once per render pass, not per draw. */
+	/* glLineWidth's value: width in pixels, GL default 1.0, read by
+	 * gl_EmitCullBlendState (draw.c) at every draw. */
 	GLfloat         CurrentLineWidth;
 
-	/* What glTexGeni asked for, per coordinate. Defaults to GL_SPHERE_MAP
-	 * rather than GL's own GL_EYE_LINEAR -- see GLTexGeni (texture.c) for
-	 * why that deviation is deliberate. */
+	/* What glTexGeni asked for, per coordinate. Defaults to GL_EYE_LINEAR,
+	 * GL's own default. */
 	GLenum          TexGenModeS;
 	GLenum          TexGenModeT;
 
@@ -809,24 +778,21 @@ struct GLcontext_t
 	 * These hold SLOT-READY values, which is why they are separate from
 	 * CurrentTexS/CurrentTexT above: those keep the RAW s,t that the vertex
 	 * array gather falls back on, while glTexCoord4f stores s/q and t/q here
-	 * -- its Glide-shim callers supply s,t already divided by w. Merging the
-	 * two would silently change one path or the other. */
+	 * -- its Glide-shim callers supply s,t already divided by w. */
 	GLfloat         CurTexU0, CurTexV0, CurTexQ0;
 	GLfloat         CurTexU1, CurTexV1;
 
 	/* The state behind the index, edge-flag and read-buffer entry points.
-	 * Appended for the same reason as everything above: no existing field
-	 * offset moves.
 	 *
-	 * None of it reaches a pixel, and each for a reason GL itself gives. The
-	 * current index and the index array have no effect in RGBA mode, the only
-	 * mode this context has. The edge flag and its array only mark boundary
-	 * edges for glPolygonMode GL_LINE/GL_POINT; GL_LINE draws, but the flag
-	 * cannot be honoured without a per-vertex field in MGLVertex, whose layout
-	 * is part of the compiled-client ABI -- see GLEdgeFlag's own comment. The
-	 * read buffer can only ever be the front, which is where
-	 * GLReadPixels already reads. What an application CAN observe is the state
-	 * itself, through the queries -- so it is kept, with GL's defaults. */
+	 * None of it reaches a pixel. The current index and the index array have
+	 * no effect in RGBA mode, the only mode this context has. The edge flag
+	 * and its array only mark boundary edges for glPolygonMode
+	 * GL_LINE/GL_POINT, which the rasterizer draws from the triangles it is
+	 * given, leaving no edge out -- see GLEdgeFlag's own comment. The read
+	 * buffer is GL_FRONT or, when two or more buffers were requested, GL_BACK,
+	 * and GLReadPixels reads the frame being drawn either way. What an
+	 * application CAN observe is the state itself, through the queries -- so
+	 * it is kept, with GL's defaults. */
 	GLfloat         CurrentIndex;          /* GL_CURRENT_INDEX, default 1 -- GL keeps it as a float */
 	GLboolean       CurrentEdgeFlag;       /* GL_EDGE_FLAG, default GL_TRUE */
 	GLenum          ReadBufferMode;        /* GL_READ_BUFFER, default GL_FRONT */
@@ -843,12 +809,12 @@ struct GLcontext_t
 	 *    by the rasterizer's own fill bits (CFG_BITS, set in draw.c) rather
 	 *    than as offsettable polygons, so neither offset has anything to apply
 	 *    to. draw.c's depth offset reads PolygonOffsetFill_State, never these
-	 *    two, and must go on doing so.
+	 *    two.
 	 *  - GL_SHARED_TEXTURE_PALETTE_EXT, which is not state only: enabled, the
 	 *    shared palette wins over a texture's own, and switching it expands
 	 *    every texture with both again (texture.c, tex_PalSharedChanged).
 	 * Stored so glIsEnabled and the getters answer truthfully. GL's default for
-	 * all three is disabled. Appended, like everything above. */
+	 * all three is disabled. */
 	GLboolean       PolygonOffsetLine_State;
 	GLboolean       PolygonOffsetPoint_State;
 	GLboolean       SharedTexturePalette_State;
@@ -857,8 +823,7 @@ struct GLcontext_t
 	 * further up): row length, the two skips and byte swapping shape the
 	 * destination of every read (others.c, GLReadPixels). GL_PACK_LSB_FIRST
 	 * is stored and answered but only matters for GL_BITMAP, which an RGBA
-	 * context without a stencil buffer never reads. GL defaults: 0 / FALSE.
-	 * Appended, like everything above. */
+	 * context without a stencil buffer never reads. GL defaults: 0 / FALSE. */
 	GLint           PackRowLength;
 	GLint           PackSkipPixels;
 	GLint           PackSkipRows;
@@ -874,18 +839,10 @@ struct GLcontext_t
 	 * turn the depth-store skip off for the rest of the session. */
 	GLboolean       PassContinuesSplit;
 
-	/* THE TEXTURE MATRIX, GL 1.1's GL_TEXTURE matrix mode. Every matrix-mode
-	 * selector must test for
-	 * GL_TEXTURE explicitly: CMATRIX/OMATRIX/SMATRIX below and the selectors
-	 * in GLLoadIdentity, GLPushMatrix and GLPopMatrix (matrix.c). Their
-	 * fall-through arms differ -- PROJECTION in CMATRIX and GLLoadIdentity,
-	 * MODELVIEW in GLPushMatrix/GLPopMatrix -- so a selector without its own
-	 * GL_TEXTURE arm sends texture-matrix calls to one of the other two
-	 * matrices, and a push/load identity/scale/pop block hits both of them.
-	 *
-	 * APPENDED after the existing fields: this context is shared with
-	 * minigl.library's clients, so no existing field may move. Same rule as
-	 * V3DTexture.no_alpha.
+	/* THE TEXTURE MATRIX, GL 1.1's GL_TEXTURE matrix mode, unit 0's (units 1
+	 * to 3 have TexUnitMat below). Every matrix-mode selector has its own
+	 * GL_TEXTURE arm: CMATRIX/OMATRIX/SMATRIX below and the selectors in
+	 * GLLoadIdentity, GLPushMatrix and GLPopMatrix (matrix.c).
 	 *
 	 * The double-buffered Texture[2] pair mirrors ModelView/Projection so
 	 * CMATRIX/OMATRIX/SMATRIX handle it the same way, with one extra arm
@@ -899,21 +856,14 @@ struct GLcontext_t
 	 * APPLICATION, not to us -- it handed us an already-open window to
 	 * render into instead of letting the driver open its own.
 	 *
-	 * THE POLARITY IS DELIBERATE AND LOAD-BEARING. This says "external", never
-	 * "owns". A context is allocated with MEMF_CLEAR, so every field starts at
-	 * zero; with this sense, zero means "the driver owns the window", which is
-	 * exactly what every other path does. Invert it to an OwnsWindow
-	 * flag and every fullscreen and ordinary windowed context silently reads as
-	 * unowned, so vid_CloseWindow stops calling CloseWindow and leaks the window
-	 * on every teardown.
+	 * THE POLARITY: this says "external", never "owns". A context is allocated
+	 * with MEMF_CLEAR, so every field starts at zero, and zero means "the
+	 * driver owns the window", which is what every other path needs.
 	 *
 	 * vid_CloseWindow consults it for two calls only: CloseWindow, and
 	 * UnlockPubScreen -- an adopted window's screen was never locked by us
 	 * either, and unlocking a pubscreen we did not lock would corrupt its lock
-	 * count. Everything else in teardown is ours and is freed regardless.
-	 *
-	 * APPENDED after the existing fields: this context is shared with
-	 * minigl.library's clients, so no existing field may move. */
+	 * count. Everything else in teardown is ours and is freed regardless. */
 	GLboolean   ExternalWindow;
 
 	/* MGLCreateContextFromBitMap: TRUE when v3dBitMap belongs to the
@@ -937,9 +887,6 @@ struct GLcontext_t
 	 * lights, the front material, the light model, and the folded products the
 	 * lit vertex shader's uniform tail is written from.
 	 *
-	 * APPENDED after the existing fields, per the rule above: this context is
-	 * shared with minigl.library's clients, so no existing field may move.
-	 *
 	 * Lit draws are selected by Lighting_State AND a non-zero LightMask -- GL
 	 * lights nothing when GL_LIGHTING is on but every light is off, and that is
 	 * not the same as lighting being disabled, because the material's emission
@@ -951,7 +898,8 @@ struct GLcontext_t
 
 	/* GL_LIGHT_MODEL_AMBIENT, and GL_LIGHT_MODEL_TWO_SIDE, which draw.c's
 	 * two-pass emit reads (see BackMaterial below and the note in gl.h).
-	 * GL_LIGHT_MODEL_LOCAL_VIEWER is stored and never acted on. */
+	 * GL_LIGHT_MODEL_LOCAL_VIEWER selects the local-viewer shaders, which work
+	 * out the view direction per vertex (draw.c, d_LitTier). */
 	GLfloat     LightModelAmbient[4];
 	GLboolean   LightModelTwoSide;
 	GLboolean   LightModelLocalViewer;
@@ -964,11 +912,9 @@ struct GLcontext_t
 	 * uniform blocks. The uniform memo key therefore carries the mask, not the
 	 * count -- the count is a function of the mask.
 	 *
-	 * This is load-bearing rather than tidy: the demo lights exclusively through
-	 * GL_LIGHT1 and never touches GL_LIGHT0, and GL gives light 0 a default
-	 * diffuse and specular of (1,1,1,1) while lights 1-7 get (0,0,0,1). An
-	 * implementation that assumed light 0 was the active one would render the
-	 * whole demo black. */
+	 * Any set of lights may be on, with or without light 0. GL gives light 0 a
+	 * default diffuse and specular of (1,1,1,1) while lights 1-7 get
+	 * (0,0,0,1). */
 	GLuint      LightMask;
 
 	/* Bumped by every glLight*, glMaterial*, glLightModel* and by MGLSetState on
@@ -999,17 +945,12 @@ struct GLcontext_t
 	GLfloat     LitDiffuse[MGL_MAX_LIGHTS][3];
 	GLfloat     LitSpecular[MGL_MAX_LIGHTS][3];
 
-	/* GL_DRAW_BUFFER, default GL_FRONT. Read only by the glGet query -- this
-	 * context is single-buffered so drawing goes to the one buffer whatever it
-	 * says. APPENDED, per the rule above: no existing field may move. */
+	/* GL_DRAW_BUFFER, default GL_FRONT. Read only by the glGet query --
+	 * drawing goes to the buffer being rendered into whatever it says. */
 	GLenum      DrawBufferMode;
 
 	/*
-	 * GL_NORMAL_ARRAY (glNormalPointer). APPENDED here rather than added to
-	 * MGLAPointer, which is where the other array pointers live: MGLAPointer
-	 * is a BY-VALUE member of this struct, so growing it would move every
-	 * field after ArrayPointer and break the GLcontext offsets minigl.h's
-	 * inlines bake into already-compiled clients.
+	 * GL_NORMAL_ARRAY (glNormalPointer).
 	 *
 	 * NormalArrayStride is kept as the application gave it, for the
 	 * GL_NORMAL_ARRAY_STRIDE query; NormalArrayStep is the resolved byte step
@@ -1022,12 +963,12 @@ struct GLcontext_t
 
 	/*
 	 * GL_COLOR_MATERIAL: the named material component tracks the per-vertex
-	 * colour. APPENDED, per the rule above.
+	 * colour.
 	 *
 	 * ColorMaterialMode is stored as GL's own token so glGet can answer
-	 * GL_COLOR_MATERIAL_PARAMETER with what was set; light_Fold turns it into
-	 * the four selectors below. The face is stored for the same reason and is
-	 * read only by draw.c's two-sided emit (see BackMaterial).
+	 * GL_COLOR_MATERIAL_PARAMETER with what was set; light_Fold reads it to
+	 * pick the component the colour replaces. The face is stored for the same
+	 * reason and is read only by draw.c's two-sided emit (see BackMaterial).
 	 *
 	 * THE SECOND FOLD. Every tracked term is LINEAR in the vertex colour, so
 	 * each one folds to K0 + K1 * C with both halves known once the state is
@@ -1049,21 +990,15 @@ struct GLcontext_t
 	GLfloat     LitSpecularC[MGL_MAX_LIGHTS][3];
 
 	/*
-	 * GL_TEXTURE_ENV_COLOR, per unit as the mode is (GL 1.1 3.8.9). Read only
-	 * by GL_BLEND, the one mode whose equation has a constant in it. GL's
-	 * default is (0,0,0,0).
-	 *
-	 * APPENDED here rather than beside TexEnv[], where it reads better and
-	 * would shift every field after it -- minigl.h's inlines bake GLcontext
-	 * offsets into already-compiled clients, so nothing may move.
+	 * GL_TEXTURE_ENV_COLOR, per unit as the mode is (GL 1.1 3.8.9). Read by
+	 * GL_BLEND, the one mode whose equation has a constant in it, and by
+	 * GL_COMBINE's GL_CONSTANT source. GL's default is (0,0,0,0).
 	 */
 	GLfloat     TexEnvColor[MAX_TEXUNIT][4];
 
 	/*
-	 * The frame submission task (context.c). ONE pointer, so the struct grows
-	 * by a word and nothing already in it moves -- minigl.h's inlines bake
-	 * GLcontext offsets into already-compiled clients. Everything the task
-	 * needs lives in the privately allocated struct behind it, which no client
+	 * The frame submission task (context.c). Everything the task needs lives
+	 * in the privately allocated struct behind this pointer, which no client
 	 * header describes.
 	 */
 	struct MGLSubmitter *   submitter;
@@ -1072,8 +1007,7 @@ struct GLcontext_t
 	 * Double buffering: each ScreenBuffer's base address and stride, read once
 	 * in vid_OpenDisplay. The bitmaps live as long as the screen once each has
 	 * been displayed, so the flip points vmembase at the new back buffer by
-	 * assignment rather than taking a lock per frame. Appended for the same
-	 * reason as submitter above.
+	 * assignment rather than taking a lock per frame.
 	 */
 	ULONG                   BufVmembase[3];
 	ULONG                   BufBprow[3];
@@ -1082,17 +1016,15 @@ struct GLcontext_t
 	 * TRUE once a vertex in VertexBuffer carries w != 1 or q != 1, which is
 	 * what selects draw.c's real-w shader pair. GLVertex4f sets it from the
 	 * two words it has just stored and GLBegin clears it, so a draw reads the
-	 * answer instead of scanning for it. Appended for the same reason as
-	 * submitter above.
+	 * answer instead of scanning for it.
 	 */
 	GLboolean               VBRealW;
 
 	/*
 	 * The asynchronous flip. dbufPort receives ChangeScreenBuffer's
 	 * SafeMessage, which says the buffer that flip displaced is off display
-	 * and can be drawn into. NULL in single-buffer mode and when the port
-	 * could not be made, which leaves the flip synchronous. Appended for the
-	 * same reason as submitter above.
+	 * and can be drawn into. NULL below three buffers and when the port could
+	 * not be made, which leaves the flip synchronous.
 	 */
 	struct MsgPort *        dbufPort;
 
@@ -1128,12 +1060,11 @@ struct GLcontext_t
 	int                     hvsResyncs;
 
 	/*
-	 * What the frame tests, instead of DoSync itself: the vsync wait is
-	 * redundant once the flip is asynchronous, because the SafeMessage the
-	 * frame collects already says the buffer it is about to render into is
-	 * off display. Resolved by mgl_ResolveSyncWait on every path that can
-	 * change DoSync, the buffer count or the port, so the frame still reads
-	 * one boolean.
+	 * What the frame tests, instead of DoSync itself: only a single-buffered
+	 * fullscreen frame waits for the blank here, because with two buffers or
+	 * more the flip waits for it. Resolved by mgl_ResolveSyncWait on every
+	 * path that can change DoSync or the buffer count, so the frame reads one
+	 * boolean.
 	 */
 	GLboolean               SyncWait;
 
@@ -1168,7 +1099,7 @@ struct GLcontext_t
 	int                     hvsProbe;
 
 	/*
-	 * Buffer objects (gl/src/buffer.c). APPENDED, per the rule above.
+	 * Buffer objects (gl/src/buffer.c).
 	 *
 	 * BufferObjects is the table glGenBuffers names index into (name = index + 1),
 	 * BufferSlots its length. The two bindings are GL's GL_ARRAY_BUFFER and
@@ -1185,11 +1116,11 @@ struct GLcontext_t
 	GLintptr    ArrayOffsetOf[MGL_VBO_SLOTS];
 
 	/*
-	 * Framebuffer objects (gl/src/fbo.c). APPENDED, per the rule above.
-	 * DrawFBO is the bound one (NULL: the window), JobFBO the open job's. The
-	 * Draw* fields follow DrawFBO so drawing reads plain values: size, the
-	 * shader's Y scale (+2 window, -2 texture), the face that sets the
-	 * clockwise bit, depth present. DepthTestEff is the depth test as applied.
+	 * Framebuffer objects (gl/src/fbo.c). DrawFBO is the bound one (NULL: the
+	 * window), JobFBO the open job's. The Draw* fields follow DrawFBO so
+	 * drawing reads plain values: size, the shader's Y scale (+2 window, -2
+	 * texture), the face that sets the clockwise bit, depth present.
+	 * DepthTestEff is the depth test as applied.
 	 */
 	struct MGLFramebuffer_t  **Framebuffers;
 	GLuint      FramebufferSlots;
@@ -1218,9 +1149,10 @@ struct GLcontext_t
 	GLboolean               LineSmooth_State;
 	GLboolean               RescaleNormal_State;   /* GL_RESCALE_NORMAL, the same: state only */
 
-	/* GL_UNPACK_SWAP_BYTES, read only by the wide texel types' conversion
-	 * (texture.c, tex_WideToBytes). Per context: a program's byte order is
-	 * not the next one's, and the context starts cleared (no swap). */
+	/* GL_UNPACK_SWAP_BYTES, read by the wide texel types' conversion and the
+	 * packed 8-8-8-8 types (texture.c, tex_WideToBytes, tex_UnpackType). Per
+	 * context: a program's byte order is not the next one's, and the context
+	 * starts cleared (no swap). */
 	GLboolean               UnpackSwapBytes;
 
 	/*
@@ -1278,13 +1210,13 @@ struct GLcontext_t
 	int                     DlFirstColour;
 
 	/*
-	 * Vertex blending and matrix palettes (gl/src/palette.c), APPENDED per the
-	 * rule above. The weight and matrix-index arrays record the buffer they
-	 * were set from (WeightBuffer, MatrixIndexBuffer, 0 for client memory) and
-	 * the offset or pointer given. GL_MODELVIEW1-3_ARB and the palette are
-	 * matrix pairs like ModelView[], switched by the same macros (CMATRIX,
-	 * OMATRIX, SMATRIX). PaletteDirty: a palette or GL_MODELVIEWn_ARB matrix
-	 * changed since a draw last copied them for the GPU.
+	 * Vertex blending and matrix palettes (gl/src/palette.c). The weight and
+	 * matrix-index arrays record the buffer they were set from (WeightBuffer,
+	 * MatrixIndexBuffer, 0 for client memory) and the offset or pointer given.
+	 * GL_MODELVIEW1-3_ARB and the palette are matrix pairs like ModelView[],
+	 * switched by the same macros (CMATRIX, OMATRIX, SMATRIX). PaletteDirty: a
+	 * palette or GL_MODELVIEWn_ARB matrix changed since a draw last copied them
+	 * for the GPU.
 	 */
 	GLboolean               VertexBlend_State;
 	GLboolean               MatrixPalette_State;
@@ -1312,8 +1244,8 @@ struct GLcontext_t
 	Matrix                  Palette[MGL_MAX_PALETTE_MATRICES][2];
 
 	/*
-	 * FOUR TEXTURE UNITS AND GL_COMBINE. APPENDED, per the rule above. See
-	 * MGLTexUnit for which unit's state lives where.
+	 * FOUR TEXTURE UNITS AND GL_COMBINE. See MGLTexUnit for which unit's state
+	 * lives where.
 	 */
 	MGLTexUnit              TexUnit[MGL_TEXUNITS];
 
@@ -1322,11 +1254,13 @@ struct GLcontext_t
 	GLfloat                 CurTexST23[2][2];
 
 	/*
-	 * TRUE when a draw needs the generated shaders (drawext.c): unit
-	 * 2 or 3 enabled, GL_COMBINE on an enabled unit, a user clip plane,
-	 * GL_COLOR_LOGIC_OP or GL_POLYGON_STIPPLE enabled. Kept by the calls that
-	 * change any of them (texture.c,
-	 * tex_UpdateExtended), so every other draw pays one test of it.
+	 * TRUE when a draw needs the generated shaders (drawext.c): unit 2 or 3
+	 * enabled; on an enabled unit GL_COMBINE, a cube map, a 3D texture or a
+	 * texgen mode the variant path lacks; unit 1 enabled without unit 0; an
+	 * enabled unit above 0 whose texture matrix is not the identity; a user
+	 * clip plane, GL_COLOR_LOGIC_OP or GL_POLYGON_STIPPLE enabled. Kept by the
+	 * calls that change any of them (texture.c, tex_UpdateExtended), so every
+	 * other draw pays one test of it.
 	 */
 	GLboolean               ExtTexDraw;
 
@@ -1358,8 +1292,7 @@ struct GLcontext_t
 
 	/* Units 2 and 3's bindings at glNewList, saved with DlCompileBind[]
 	 * (units 0 and 1) while another context runs: GL_COMPILE puts all four
-	 * back at glEndList (dlist.c). Appended rather than widening that
-	 * array, which would move every field after it. */
+	 * back at glEndList (dlist.c). */
 	GLint                   DlCompileBind23[2];
 
 	/* Every unit's cube map binding at glNewList (TexUnit[].
@@ -1368,10 +1301,10 @@ struct GLcontext_t
 	GLint                   DlCompileCube[MGL_TEXUNITS];
 
 	/*
-	 * THE r TEXTURE COORDINATE (a cube map's third coordinate).
-	 * APPENDED. CurTexR is each unit's current r (glTexCoord3f/4f for unit
-	 * 0, as r/q like its s/q and t/q; GLMultiTexCoord4fARB); glTexCoord2f
-	 * and glMultiTexCoord2fARB make it 0, as GL says.
+	 * THE r TEXTURE COORDINATE (a cube map's third coordinate). CurTexR is
+	 * each unit's current r (glTexCoord3f/4f for unit 0, as r/q like its s/q
+	 * and t/q; GLMultiTexCoord4fARB); glTexCoord2f and glMultiTexCoord2fARB
+	 * make it 0, as GL says.
 	 *
 	 * ExtTexR holds every vertex's r per unit, r0 r1 r2 r3, PARALLEL to
 	 * VertexBuffer like ExtTexCoords and filled the same lazy way: the first
@@ -1387,7 +1320,7 @@ struct GLcontext_t
 	int                     ExtTexRFilled;
 
 	/*
-	 * STENCIL AND ACCUMULATION STATE, APPENDED. The framebuffer has no stencil
+	 * STENCIL AND ACCUMULATION STATE. The framebuffer has no stencil
 	 * and no accumulation buffer (GL_STENCIL_BITS and GL_ACCUM_*_BITS are 0),
 	 * so this is state only: GL 1.1 4.1.4 makes the stencil test pass when
 	 * there is no stencil buffer, and glAccum refuses (others.c, context.c).
@@ -1404,7 +1337,7 @@ struct GLcontext_t
 	GLfloat                 ClearAccum[4];
 
 	/*
-	 * THE RASTER POSITION AND PIXEL ZOOM, APPENDED (others.c, glRasterPos4f).
+	 * THE RASTER POSITION AND PIXEL ZOOM (others.c, glRasterPos4f).
 	 * RasterPos is in GL window coordinates, y from the bottom, z in the depth
 	 * range, w the clip w. glBitmap and glDrawPixels draw there in window
 	 * space; the zoom scales glDrawPixels only. UnpackLsbFirst is
@@ -1475,7 +1408,7 @@ struct GLcontext_t
 #define     MGL_STENCIL_BITS  0
 
 /* A 3D texture's largest side, GL 1.2's minimum of 16 well passed: 256^3
- * RGBA8 texels are 64 MB, and the texture state's depth field holds 1023. */
+ * RGBA8 texels are 64 MB, and the texture state's depth field holds 16383. */
 #define     MGL_MAX_3D_TEXTURE_SIZE 256
 
 /* Texture unit u's texture matrix: the pair index, the pair, the current
@@ -1497,10 +1430,10 @@ struct GLcontext_t
 ** The OMATRIX macro gives the address of the secondary matrix
 ** The SMATRIX macro switches the active and backup matrix
 */
-/* THREE-way: GL_MODELVIEW, GL_TEXTURE (its own storage), and PROJECTION for
- * anything else -- an unrecognised mode falls back to PROJECTION rather than
- * reading past the struct. Without the GL_TEXTURE arm, glMatrixMode(GL_TEXTURE)
- * would aim every glScalef/glTranslatef/glMultMatrix at the projection matrix. */
+/* FOUR-way: GL_MODELVIEW, GL_TEXTURE (the active unit's), a palette matrix or
+ * GL_MODELVIEW1-3_ARB (MGL_EXTRA_MATRIX), and PROJECTION for anything else --
+ * an unrecognised mode falls back to PROJECTION rather than reading past the
+ * struct. */
 /* A palette matrix or GL_MODELVIEW1-3_ARB: the pair palette.c's p_Matrix
  * picks, switched by p_Switch. */
 #define MGL_EXTRA_MATRIX(mode) ((mode) == GL_MATRIX_PALETTE_ARB || (mode) == GL_MODELVIEW1_ARB ||\

@@ -55,8 +55,9 @@ enum {
 };
 
 /*
- * Backend-local texture-env-mode IDs -- gl/src/texture.c maps
- * GL_MODULATE/DECAL/REPLACE onto these for the `texenv_mode` field.
+ * Backend-local texture-env-mode IDs for the `texenv_mode` field, which
+ * gl/src/texture.c sets to V3D_TEXENV_MODULATE for a new texture object and
+ * nothing reads: the environment is the context's, per unit.
  */
 enum {
     V3D_TEXENV_MODULATE = 0,
@@ -118,8 +119,6 @@ typedef struct V3DTexture {
      * the cheap mode, on hardware that has to pay for the second level
      * fetch.
      *
-     * Kept as its own field rather than by widening V3D_TEXFILTER_*, because
-     * that enum is used elsewhere.
      * 1 = nearest (pick one level), 0 = linear (blend two). */
     v3d_u8  mip_filter_nearest;
     v3d_u8  wrap_s, wrap_t;            /* V3D_TEXWRAP_* */
@@ -129,7 +128,7 @@ typedef struct V3DTexture {
      * border_key below packs the four. */
     v3d_u8  border_r, border_g, border_b, border_a;
 
-    v3d_u8  texenv_mode;          /* modulate/decal/replace/etc, backend-local id */
+    v3d_u8  texenv_mode;          /* V3D_TEXENV_MODULATE from creation on -- nothing reads it */
     v3d_u8  env_r, env_g, env_b, env_a;
 
     v3d_u8  resident;             /* uploaded to GPU memory */
@@ -162,8 +161,8 @@ typedef struct V3DTexture {
      * on that level's own dimensions -- so a 256x256 UIF_XOR base ends with
      * LINEARTILE tail levels.
      *
-     * One subtlety worth stating, because it is easy to get wrong and the
-     * hardware will not complain: from level 2 down, the dimensions come from
+     * One subtlety, which the hardware does not flag when it is wrong: from
+     * level 2 down, the dimensions come from
      * the POWER-OF-TWO-PADDED base, not from plain minification.
      *
      * LAZY PROMOTION. A texture starts life with num_levels == 1 and a
@@ -176,8 +175,8 @@ typedef struct V3DTexture {
      * their new offset, with no re-tiling and no re-upload. */
     v3d_u8  num_levels;           /* levels ALLOCATED; 1 = no chain (default) */
 
-    /* Highest level actually uploaded so far. Distinct from num_levels on
-     * purpose: promotion allocates the whole chain at once, so the layout is
+    /* Highest level actually uploaded so far. Distinct from num_levels:
+     * promotion allocates the whole chain at once, so the layout is
      * decided once and never has to move again, but the levels above this one
      * still hold no texel data. max_level in the shader state is driven from
      * THIS, so the TMU is not told about levels above the highest one
@@ -212,10 +211,10 @@ typedef struct V3DTexture {
      * (L,L,L,A). I and L are the source's red (GL 1.1 table 3.15). Any
      * non-zero value keeps an upload off the RGBA8 fast path. GL_REPLACE and
      * GL_DECAL read it (draw.c): GL 1.1 table 3.18 takes the fragment's alpha
-     * for 1 and 4 and the fragment's colour for 3. Set by
-     * GLTexImage2DNoMIP at level 0 AFTER v3d_texture_alloc (whose memset
-     * clears it); v3d_texture_alloc_mipchain leaves it alone. Appended after
-     * the fields above so none of them moves. */
+     * for 1 and 4 and the fragment's colour for 3. Set at level 0 by
+     * GLTexImage2DNoMIP, GLCompressedTexImage2D and GLTexImage3D, and for a
+     * renderbuffer's colour texture by fbo.c, each AFTER the allocation (whose
+     * memset clears it); v3d_texture_alloc_mipchain leaves it alone. */
     v3d_u8  no_alpha;
 
     /* ---- MID-FRAME TEXTURE REUSE HAZARD ---------------------------------
@@ -231,24 +230,22 @@ typedef struct V3DTexture {
      * g_mglv3d_frame_number (draw.c) and, on a match, renames the texture
      * before the new texels land -- falling back to a render-pass split if
      * the rename fails -- so the already-binned draws still sample the OLD
-     * contents; see v3d_texture_rename below. Stamped at gl/src/draw.c's
-     * single binning commit, for both texture units.
+     * contents; see v3d_texture_rename below. Stamped at the binning commit
+     * of gl/src/draw.c (both texture units) and of drawext.c's extended and
+     * skinned draws (every unit).
      *
      * The counter it is compared against ticks on EVERY gl_FramePresent,
      * including an intermediate split (gl_FrameBegin calls gl_FramePresent
      * directly, and gl_FramePresent's ++ sits above that function's own
      * frame_active early-out). That makes it a BIN GENERATION rather than a
      * frame count, which is precisely what this test wants: a split drains
-     * the bin, so every stamp SHOULD go stale at that moment. Do not "fix" the
-     * counter to tick only on real presents without re-reading this.
+     * the bin, so every stamp SHOULD go stale at that moment.
      *
      * Zero means never-drawn -- tex_SyncBeforeModify returns at once on 0 --
      * which is why g_mglv3d_frame_number starts at 1: v3d_texture_alloc
      * memsets this whole struct, so a brand-new texture reads 0 here, and a
      * counter starting at 0 would stamp every draw of the first bin
-     * generation with the never-drawn value, hiding any hazard in it.
-     *
-     * Appended last, after no_alpha, so no existing field moves. */
+     * generation with the never-drawn value, hiding any hazard in it. */
     v3d_u32 last_draw_frame;
 
     /* 1 = level 0's internalformat has an RGB or RGBA base, which a
@@ -258,12 +255,12 @@ typedef struct V3DTexture {
      * internalformat: its texels are stored (1,1,1,A) -- white, so that
      * GL_MODULATE gives GL's C = Cf. Under GL_ADD that white would saturate
      * to white where GL gives C = Cf too, so draw.c keeps such a texture on
-     * GL_MODULATE when the environment is GL_ADD. Set by GLTexImage2DNoMIP
-     * after v3d_texture_alloc, like no_alpha. Appended last. */
+     * GL_MODULATE when the environment is GL_ADD. Set with no_alpha by the
+     * same image calls; 0 for a renderbuffer's colour texture. */
     v3d_u8  alpha_only;
 
-    /* wrap_clamp_gl: bit 0 for s, bit 1 for t, bit 2 for r (a cube map's),
-     * set when the wrap was given as GL_CLAMP rather than
+    /* wrap_clamp_gl: bit 0 for s, bit 1 for t, bit 2 for r (a cube map's or
+     * a 3D texture's), set when the wrap was given as GL_CLAMP rather than
      * GL_CLAMP_TO_EDGE. Both are V3D_TEXWRAP_CLAMP; the bit only tells
      * glGetTexParameter which name to answer.
      *
@@ -271,15 +268,14 @@ typedef struct V3DTexture {
      * wherever they change, for the draw path's texture-state cache.
      *
      * Set where the texture object is made (texture.c) and carried across a
-     * reallocation like the filters. Appended last. */
+     * reallocation like the filters. */
     v3d_u8  wrap_clamp_gl;
     v3d_u32 border_key;
 
     /* GL_EXT_texture_filter_anisotropic: GL_TEXTURE_MAX_ANISOTROPY_EXT in
      * whole steps, 1 to 16 (glTexParameterf reaches glTexParameteri as an
      * integer); 0 and 1 are off, GL's default. The sampler takes 2x, 4x, 8x
-     * or 16x (v3d_texture_emit_state). Set and carried as the two above.
-     * Appended last. */
+     * or 16x (v3d_texture_emit_state). Set and carried as the two above. */
     v3d_u8  max_aniso;
 
     /* ---- CUBE MAPS (GL_ARB_texture_cube_map) -----------------------------
@@ -287,21 +283,21 @@ typedef struct V3DTexture {
      * cube 1: the object was made for GL_TEXTURE_CUBE_MAP (texture.c), and
      * its allocation holds six faces in GL's order (+X -X +Y -Y +Z -Z), each
      * a whole mip tree laid out as a 2D texture's (levels[] describes one
-     * face), face f's at f * cube_stride. The
-     * stride is level 0's end, 64-byte aligned (cube_map_stride), and the
-     * texture state carries it as the array stride with image depth 6. Set
+     * face), face f's at f * cube_stride. The stride is level 0's end,
+     * 64-byte aligned, and the texture state carries it as the array stride
+     * with image depth 6. Set
      * by v3d_texture_alloc_cube after its memset, kept by
      * v3d_texture_alloc_mipchain, which moves all six faces; a 2D texture
      * has 0 in all three. cube_faces: bit f set once face f's level 0 was
-     * specified (a cube map is complete with all six). Appended last. */
+     * specified (a cube map is complete with all six). */
     v3d_u8  cube;
     v3d_u8  cube_faces;
     v3d_u32 cube_stride;
-    /* GL_TEXTURE_WRAP_R (V3D_TEXWRAP_*), a cube map's (glTexParameteri on
-     * GL_TEXTURE_CUBE_MAP): into the sampler's wrap_r, for a
-     * cube map only; REPEAT, 0, is GL's default and the field a 2D texture's
-     * sampler keeps. Carried across a reallocation like the other wraps.
-     * Appended last. */
+    /* GL_TEXTURE_WRAP_R (V3D_TEXWRAP_*), a cube map's or 3D texture's
+     * (glTexParameteri on GL_TEXTURE_CUBE_MAP or GL_TEXTURE_3D): into the
+     * sampler's wrap_r for those two only; REPEAT, 0, is GL's default and the
+     * field a 2D texture's sampler keeps. Carried across a reallocation like
+     * the other wraps. */
     v3d_u8  wrap_r;
 
     /* ---- COMPRESSED AND 3D TEXTURES -------------------------------------
@@ -313,8 +309,7 @@ typedef struct V3DTexture {
      * a 2D texture); each level holds its own depth's slices back to back,
      * and level 0's slice size is the texture state's array stride. dim3:
      * the object was made for GL_TEXTURE_3D (texture.c), set before it has
-     * an image. All set by the allocators after their memset. Appended
-     * last. */
+     * an image. All set by the allocators after their memset. */
     v3d_u8  block_bytes;
     v3d_u8  data_format;
     v3d_u8  dim3;
@@ -401,8 +396,8 @@ void v3d_texture_free(V3DDevice* device, V3DTexture* tex);
  * On success tex->last_draw_frame is cleared and tex->texture_mem now points at
  * memory no binned draw can name. THE CALLER MUST ALSO EVICT THE DRAW-SIDE
  * SHADER-STATE CACHE for this texture (gl_InvalidateTexStateCache, draw.c):
- * that cache is keyed on the V3DTexture POINTER, which a rename deliberately
- * does not change, so without the eviction the next draw reuses a state record
+ * that cache is keyed on the V3DTexture POINTER, which a rename does not
+ * change, so without the eviction the next draw reuses a state record
  * still holding the OLD base address and the whole exercise is silently undone.
  */
 int  v3d_texture_rename(V3DDevice* device, V3DTexture* tex, int copy_old);
@@ -423,16 +418,17 @@ int  v3d_mem_alloc_uncleared(V3DDevice* device, v3d_mem* out, v3d_u32 size);
  * every other parked block. Same return as v3d_texture_park_mem. */
 int  v3d_texture_retire_mem(V3DDevice* device, v3d_mem* mem);
 
-/* Everything parked so far may be named by the command list this present
- * submits, so it becomes releasable at the next successful render wait.
+/* Everything this device has parked so far may be named by the command list
+ * this present submits, so it becomes releasable at this device's next
+ * successful render wait; other devices' blocks are left alone.
  * Call once per present, before any path that can drop the frame
  * (gl_FramePresent does it first): a dropped frame submits no command
  * list, so its parked blocks are named by nothing and equally safe to
  * release. */
 void v3d_texture_parked_mark_submitted(V3DDevice* device);
 
-/* Release parked blocks whose command list has retired. Call ONLY after a
- * render wait has actually succeeded. */
+/* Release this device's parked blocks whose command list has retired. Call
+ * ONLY after a render wait has actually succeeded. */
 void v3d_texture_drain_parked(V3DDevice* device);
 
 /* Teardown: release every parked block of this device, submitted or not. */
@@ -509,8 +505,8 @@ void v3d_texture_load_rgba8_level0(const V3DTexture* tex, int x, int y, int widt
                                    void* dst, v3d_u32 dstStride);
 
 /*
- * ARGB8/RGB8/ARGB4/ARGB1555/RGB565/LA8 (V3D_SRCFMT_*) to RGBA8, `count`
- * pixels, into `dst`.
+ * ARGB8/RGB8/ARGB4/ARGB1555/RGB565/LA8 and BGRA8/ABGR8/BGR8 (V3D_SRCFMT_*)
+ * to RGBA8, `count` pixels, into `dst`.
  * It also handles RGBA8 (a byte copy) and the one-byte L8 and A8 formats.
  * A pure data transform: no CL packet or hardware struct is involved.
  */

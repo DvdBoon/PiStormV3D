@@ -20,8 +20,8 @@
 #endif
 
 /*
- * C LINKAGE. glxsglut is the one C++ client, and without this the dispatch table
- * pointer and MiniGLOpen get C++ mangling and fail to resolve against the
+ * C LINKAGE. Without this, in a C++ client the dispatch table pointer and
+ * MiniGLOpen get C++ mangling and fail to resolve against the
  * C-compiled import lib. Mirrors what <mgl/gl.h> already does. Benign for C
  * clients, which never see it.
  */
@@ -38,14 +38,9 @@ extern "C"
  * wrong at runtime. The ABI version is the only thing that can refuse such a
  * pairing out loud, which is what it is for.
  *
- * 5 goes with minigl.library 29.0 (MINIGL_VERSION 29) and is a RELEASE
- * BOUNDARY: minigl_open.c tests this for EQUALITY, so a client built against
- * an ABI 4 header is refused by 29.0 and every later library. There are FIVE
- * -- glquakelib, Quake 2's ref_gl_shared.dll, Heretic II's ref_minigl.dll,
- * ioq3's minigllib build and glxsglut -- and minigl.h names the build script
- * for each, because every one of those games ALSO has a static build that is
- * unaffected. A slot at the end of the table does not move this number;
- * structSize is the guard for that direction.
+ * minigl_open.c tests this for EQUALITY, so a client built against another
+ * value refuses this library. A slot appended at the end of the table does
+ * not move this number; structSize is the guard for that direction.
  */
 #define MINIGL_DISPATCH_ABI_VERSION 5UL
 #define MINIGL_BACKEND_FLAG_STUB      (1UL << 0)
@@ -188,16 +183,11 @@ typedef struct MGLDispatchTable {
     void (*mglProposeCloseDesktop)(GLboolean closeme);
     void (*GLPolygonOffset)(GLcontext context, GLfloat factor, GLfloat units);
 
-    /* New entries go at the END, never in the middle:
-     * MiniGLDispatchTable's initialiser is POSITIONAL, so inserting anywhere
-     * else silently shifts every later pointer. Appending keeps all existing
-     * offsets stable, and MiniGLOpen's guard is
+    /* MiniGLOpen's guard is
      *   dispatch->structSize < sizeof(MGLDispatchTable)
      * i.e. the client compares the LIBRARY's size against its OWN -- so a
-     * client built on a shorter struct accepts a longer library untouched,
-     * while a client built on this header refuses an older library.
-     * structSize is the guard; the ABI version does not move for it. */
-    /* The seven entries after GLPolygonOffset follow the V23 ABI order. */
+     * client built on a shorter struct accepts a longer library, while a
+     * client built on this header refuses a shorter one. */
     void (*GLClientActiveTextureARB)(GLcontext context, GLenum unit);
     void (*GLInterleavedArrays)(GLcontext context, GLenum format, GLsizei stride, const GLvoid *pointer);
     void (*GLMultiDrawArrays)(GLcontext context, GLenum mode, const GLint *first, const GLsizei *count, GLsizei primcount);
@@ -206,24 +196,19 @@ typedef struct MGLDispatchTable {
     GLboolean (*GLIsTexture)(GLcontext context, GLuint texture);
     void (*mglChooseZBufferDepth)(int bits);
     /* glLineWidth, so a shared-library client can ask for a line wider than
-     * one pixel. 137th entry, at the END for the reason spelled out above: a
-     * client built on the 136-entry struct keeps working, and structSize
-     * makes a client built on THIS header refuse a shorter library. */
+     * one pixel. 137th entry. */
     void (*GLLineWidth)(GLcontext context, GLfloat width);
     /* glTexGenfv is what makes
      * GL_OBJECT_LINEAR and GL_EYE_LINEAR reachable at all -- they are
      * defined by plane equations, and without this there is no way to
-     * supply one. 138th entry, at the END for the reason above: every
-     * existing offset is untouched. */
+     * supply one. 138th entry. */
     void (*GLTexGenfv)(GLcontext context, GLenum coord, GLenum pname, const GLfloat *params);
-    /* Entries 139 and 140, the two framebuffer-to-texture copies, a
-     * capability a game cannot work around. GL spec order, defining form
-     * first. At the END, so every existing offset is untouched. */
+    /* Entries 139 and 140, the two framebuffer-to-texture copies. GL spec
+     * order, defining form first. */
     void (*GLCopyTexImage2D)(GLcontext context, GLenum target, GLint level, GLenum internalformat, GLint x, GLint y, GLsizei width, GLsizei height, GLint border);
     void (*GLCopyTexSubImage2D)(GLcontext context, GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint x, GLint y, GLsizei width, GLsizei height);
     /* Entries 141 to 151: eleven GL 1.1 entry points, in gl.h's own
-     * prototype order. At the END, so every existing offset is untouched
-     * and a client built on the 140-entry struct keeps working. */
+     * prototype order. */
     GLboolean (*GLAreTexturesResident)(GLcontext context, GLsizei n, const GLuint *textures, GLboolean *residences);
     void (*GLEdgeFlag)(GLcontext context, GLboolean flag);
     void (*GLEdgeFlagPointer)(GLcontext context, GLsizei stride, const GLvoid *pointer);
@@ -236,31 +221,12 @@ typedef struct MGLDispatchTable {
     void (*GLPrioritizeTextures)(GLcontext context, GLsizei n, const GLuint *textures, const GLclampf *priorities);
     void (*GLReadBuffer)(GLcontext context, GLenum mode);
 
-    /* Every existing offset stays put; a positional initialiser rebinds
-     * silently if anything is inserted above. The ABI version does not move:
-     * structSize is the guard, and its direction is right (new library + old
-     * client passes untouched, old library + client built on this header is
-     * cleanly refused). */
     void * (*MGLCreateContextFromWindow)(struct Window *window);
 
-    /* Same rule: end of the struct, all three tables together, ABI version
-     * untouched. */
     void * (*MGLCreateContextFromBitMap)(struct BitMap *bitmap);
 
-    /* Slots 153..199, 47 entries, minigl.library 28.0. Everything before this
-     * block is untouched, which is what keeps existing clients working:
-     * MiniGLOpen's guard is `dispatch->structSize < sizeof(MGLDispatchTable)`,
-     * so a client built on a shorter struct accepts this longer library, while
-     * one built on this header refuses an older one. structSize is the guard.
-     *
-     * ALL THREE TABLES GROW TOGETHER. A short positional initialiser zero-fills
-     * the trailing slots while sizeof still reports the full struct, so the ABI
-     * check passes and the call NULL-derefs.
-     *
-     * These 47 make GL, GLU and GLUT reachable through the library rather
-     * than only through the static archive: fixed-function lighting, display
-     * lists, the GLU quadrics and mipmap builder, and GLUT. The classic table
-     * answers every one with a stub. */
+    /* Slots 154..200, 47 entries: fixed-function lighting, display lists,
+     * the GLU quadrics and mipmap builder, and GLUT. */
 
     /* core GL -- fixed-function lighting */
     void (*GLLightf)(GLcontext context, GLenum light, GLenum pname, GLfloat param);
@@ -316,10 +282,6 @@ typedef struct MGLDispatchTable {
     void (*GLUTSolidCone)(GLdouble base, GLdouble height, GLint slices, GLint stacks);
     void (*GLUTSolidTorus)(GLdouble innerRadius, GLdouble outerRadius, GLint sides, GLint rings);
     void (*GLUTSolidDodecahedron)(void);
-    /* This table is a POSITIONAL initialiser,
-     * so a member inserted anywhere above shifts every pointer after it in all
-     * three tables at once. structSize is what lets an older library be
-     * refused; the ABI version does not move for an append. */
     void (*GLNormalPointer)(GLcontext context, GLenum type, GLsizei stride, const GLvoid *pointer);
     /* Slot 202. A quadric's GLU_ERROR callback, which is
      * the only error channel GLU gives a quadric -- every argument rejection in
@@ -334,8 +296,7 @@ typedef struct MGLDispatchTable {
      * GL_BLEND's equation blends toward. The integer GLTexEnvi cannot carry
      * four floats and refuses that pname. */
     void (*GLTexEnvfv)(GLcontext context, GLenum target, GLenum pname, const GLfloat *params);
-    /* Slot 205. glNormal3fv reaches its own entry point
-     * rather than expanding to GLNormal3f in the header, so the NULL guard the
+    /* Slot 205. glNormal3fv has its own entry point, so the NULL guard the
      * driver carries is reachable from both linkages. */
     void (*GLNormal3fv)(GLcontext context, GLfloat *n);
     /* Slots 206-214: buffer objects,
@@ -440,12 +401,9 @@ static __inline__ void MGLD_glActiveTextureARB(GLenum unit)
     MiniGLDispatch->GLActiveTextureARB(MGLD_CTX, unit);
 }
 /*
- * EVERY dispatch name is #undef'd before it is defined. <mgl/gl.h> has already
- * defined 173 of these as function-like macros calling the entry points
- * directly, and redefining a macro with a different body is a diagnostic --
- * one warning per name per translation unit. The dispatch
- * wrappers are meant to win here; saying so explicitly is the difference
- * between winning quietly and winning loudly.
+ * EVERY dispatch name is #undef'd before it is defined, so a translation unit
+ * that included <mgl/gl.h> without USE_MGLAPI first gets no redefinition
+ * diagnostic: the dispatch wrappers replace that header's direct-call macros.
  */
 #undef glActiveTextureARB
 #define glActiveTextureARB MGLD_glActiveTextureARB
@@ -857,8 +815,8 @@ static __inline__ void MGLD_glNormal3f(GLfloat x, GLfloat y, GLfloat z)
 #undef glNormal3f
 #define glNormal3f MGLD_glNormal3f
 
-/* Its own slot rather than an expansion onto glNormal3f, so a library client
- * reaches the driver's NULL guard. A static inline, so `v` is evaluated once. */
+/* Its own slot, so a library client reaches the driver's NULL guard. A static
+ * inline, so `v` is evaluated once. */
 static __inline__ void MGLD_glNormal3fv(GLfloat *v)
 {
     MiniGLDispatch->GLNormal3fv(MGLD_CTX, v);
@@ -1421,6 +1379,8 @@ static __inline__ void MGLD_glPixelStorei(GLenum pname, GLint param)
 }
 #undef glPixelStorei
 #define glPixelStorei MGLD_glPixelStorei
+#undef glPixelStoref
+#define glPixelStoref(pname, param) MGLD_glPixelStorei((pname), (GLint)(param))
 
 static __inline__ void MGLD_glPointSize(GLfloat s)
 {
@@ -1429,8 +1389,6 @@ static __inline__ void MGLD_glPointSize(GLfloat s)
 #undef glPointSize
 #define glPointSize MGLD_glPointSize
 
-/* Beside its sibling for discoverability. Only the STRUCT above is
- * order-sensitive; these wrappers are ordinary inlines. */
 static __inline__ void MGLD_glLineWidth(GLfloat w)
 {
     MiniGLDispatch->GLLineWidth(MGLD_CTX, w);
@@ -1598,8 +1556,7 @@ static __inline__ void MGLD_glTexEnvf(GLenum target, GLenum pname, GLfloat param
 #define glTexEnvf MGLD_glTexEnvf
 
 /* glTexEnvfv is NOT here: it has a real dispatch slot further down, which
- * forwards all four floats. A second definition here would conflict with
- * that static inline, a hard error for every library client. */
+ * forwards all four floats; see its wrapper there. */
 
 static __inline__ void MGLD_glTexEnvi(GLenum target, GLenum pname, GLint param)
 {
@@ -1847,9 +1804,7 @@ static __inline__ void * MGLD_mglCreateContextFromID(GLint id, GLint *w, GLint *
 #define mglCreateContextFromID MGLD_mglCreateContextFromID
 
 /* Render into a window the host already opened. Sets the client's current
- * context on success, exactly like the two above -- without this the caller
- * would get a valid context back and every subsequent gl* call would still go
- * to whatever was current before. */
+ * context on success, exactly like the two above. */
 static __inline__ void * MGLD_mglCreateContextFromWindow(struct Window *window)
 {
     GLcontext context = (GLcontext)MiniGLDispatch->MGLCreateContextFromWindow(window);
@@ -1979,9 +1934,7 @@ static __inline__ void MGLD_mglPrintMatrixStack(GLenum mode)
 #undef mglPrintMatrixStack
 #define mglPrintMatrixStack MGLD_mglPrintMatrixStack
 
-/* Returns GL_FALSE when the reopen failed and the display is closed. The
- * table holds a POINTER, so the return type moves no field; a caller built
- * against a void declaration ignores d0. */
+/* Returns GL_FALSE when the reopen failed and the display is closed. */
 static __inline__ GLboolean MGLD_mglResizeContext(GLsizei width, GLsizei height)
 {
     return MiniGLDispatch->MGLResizeContext(MGLD_CTX, width, height);
@@ -2246,11 +2199,11 @@ static __inline__ void MGLD_glReadBuffer(GLenum mode)
 #define glReadBuffer MGLD_glReadBuffer
 
 
-/* Client wrappers for slots 153..199. Same shape as every
+/* Client wrappers for slots 154..200. Same shape as every
  * wrapper above: the context-taking ones inject MGLD_CTX, and the void ones that
  * DRAW are guarded on a current context the way gluPerspective is. The GLUT
- * lifecycle calls are deliberately NOT guarded -- glutInit runs before a context
- * exists, being what creates one. */
+ * lifecycle calls are NOT guarded -- glutInit runs before a context exists,
+ * and glutCreateWindow or glutEnterGameMode creates one. */
 
 static __inline__ void MGLD_glLightf(GLenum light, GLenum pname, GLfloat param)
 {
@@ -2456,16 +2409,15 @@ static __inline__ void MGLD_gluDisk(GLUquadricObj *q, GLdouble inner, GLdouble o
  * whoever's CRT it belongs to. In the static-archive build that is the
  * application's, so the driver's own atexit(mglglut_Cleanup) inside GLUTInit
  * works. In a LIBRARY build it is not: minigl.library is linked -nostdlib and
- * has no CRT, so a handler registered inside it is registered with nothing that
- * will ever run, and the screen stays open when the application exits. That
- * costs a reboot.
+ * has no CRT, so a handler registered inside it runs only on the library's own
+ * exit(), never on the application's, and the screen would stay open when the
+ * application exits.
  *
- * Registering HERE fixes it, because this wrapper is compiled into the
- * application, where atexit is the real one.
+ * Registering HERE releases the screen, because this wrapper is compiled into
+ * the application, where atexit is the application's own.
  *
  * The handler releases the DISPLAY and nothing more, using only entry points
- * that already exist -- deliberately, so that no non-GLUT function has to be
- * added to the ABI for it. MGLTerm and the timer device close are skipped: they
+ * in the dispatch table. MGLTerm and the timer device close are skipped: they
  * are not in the dispatch table, and the library owns its own teardown. The gap
  * that leaves is one timer.device open count at process exit, against a screen
  * that would otherwise never be released.
@@ -2480,12 +2432,9 @@ static __inline__ void MGLD_gluDisk(GLUquadricObj *q, GLdouble inner, GLdouble o
  * double-precision spelling of glTexCoord2f, and <mgl/gl.h> provides it as a
  * macro onto that. But that macro lives inside the driver header's
  * #ifndef USE_MGLAPI block, which this header defines USE_MGLAPI to suppress, so
- * without an equivalent here a LIBRARY client simply loses the name. glxsglut's
- * scene08 uses it, and the failure is a compile error rather than anything subtle.
- *
- * Any other gl* name that exists only as a macro in the driver header, rather
- * than as an entry point, needs the same treatment.
+ * without an equivalent here a LIBRARY client simply loses the name.
  */
+#undef glTexCoord2d
 #define glTexCoord2d(s, t) MGLD_glTexCoord2f((GLfloat)(s), (GLfloat)(t))
 
 /*
@@ -2494,63 +2443,111 @@ static __inline__ void MGLD_gluDisk(GLUquadricObj *q, GLdouble inner, GLdouble o
  * program written against standard GL headers needs them all to compile.
  *
  * Pure aliases onto entry points that already exist, which is why they need no
- * dispatch slot: 1-component texcoords default t to 0, 3-component ones pass r
- * and the driver drops it, 2-component vertices go to the 2f entry point and
- * 3-component ones default w to 1. Vector forms expand elementwise, there being
- * no GL*4dv entry point to call.
+ * dispatch slot: 1-component texcoords default t to 0, 3-component ones default
+ * q to 1, 2-component vertices go to the 2f entry point and 3-component ones
+ * default w to 1. Vector forms expand elementwise, there being no GL*4dv entry
+ * point to call.
  */
+#undef glTexCoord1d
 #define glTexCoord1d(s) MGLD_glTexCoord2f((GLfloat)(s), 0.f)
+#undef glTexCoord1dv
 #define glTexCoord1dv(v) MGLD_glTexCoord2f((GLfloat)(v)[0], 0.f)
+#undef glTexCoord1f
 #define glTexCoord1f(s) MGLD_glTexCoord2f((GLfloat)(s), 0.f)
+#undef glTexCoord1fv
 #define glTexCoord1fv(v) MGLD_glTexCoord2f((GLfloat)(v)[0], 0.f)
+#undef glTexCoord1i
 #define glTexCoord1i(s) MGLD_glTexCoord2f((GLfloat)(s), 0.f)
+#undef glTexCoord1iv
 #define glTexCoord1iv(v) MGLD_glTexCoord2f((GLfloat)(v)[0], 0.f)
+#undef glTexCoord1s
 #define glTexCoord1s(s) MGLD_glTexCoord2f((GLfloat)(s), 0.f)
+#undef glTexCoord1sv
 #define glTexCoord1sv(v) MGLD_glTexCoord2f((GLfloat)(v)[0], 0.f)
+#undef glTexCoord2dv
 #define glTexCoord2dv(v) MGLD_glTexCoord2f((GLfloat)(v)[0], (GLfloat)(v)[1])
+#undef glTexCoord2i
 #define glTexCoord2i(s, t) MGLD_glTexCoord2f((GLfloat)(s), (GLfloat)(t))
+#undef glTexCoord2iv
 #define glTexCoord2iv(v) MGLD_glTexCoord2f((GLfloat)(v)[0], (GLfloat)(v)[1])
+#undef glTexCoord2s
 #define glTexCoord2s(s, t) MGLD_glTexCoord2f((GLfloat)(s), (GLfloat)(t))
+#undef glTexCoord2sv
 #define glTexCoord2sv(v) MGLD_glTexCoord2f((GLfloat)(v)[0], (GLfloat)(v)[1])
+#undef glTexCoord3d
 #define glTexCoord3d(s, t, r) MGLD_glTexCoord4f((GLfloat)(s), (GLfloat)(t), (GLfloat)(r), 1.f)
+#undef glTexCoord3dv
 #define glTexCoord3dv(v) MGLD_glTexCoord4f((GLfloat)(v)[0], (GLfloat)(v)[1], (GLfloat)(v)[2], 1.f)
+#undef glTexCoord3f
 #define glTexCoord3f(s, t, r) MGLD_glTexCoord4f((GLfloat)(s), (GLfloat)(t), (GLfloat)(r), 1.f)
+#undef glTexCoord3fv
 #define glTexCoord3fv(v) MGLD_glTexCoord4f((GLfloat)(v)[0], (GLfloat)(v)[1], (GLfloat)(v)[2], 1.f)
+#undef glTexCoord3i
 #define glTexCoord3i(s, t, r) MGLD_glTexCoord4f((GLfloat)(s), (GLfloat)(t), (GLfloat)(r), 1.f)
+#undef glTexCoord3iv
 #define glTexCoord3iv(v) MGLD_glTexCoord4f((GLfloat)(v)[0], (GLfloat)(v)[1], (GLfloat)(v)[2], 1.f)
+#undef glTexCoord3s
 #define glTexCoord3s(s, t, r) MGLD_glTexCoord4f((GLfloat)(s), (GLfloat)(t), (GLfloat)(r), 1.f)
+#undef glTexCoord3sv
 #define glTexCoord3sv(v) MGLD_glTexCoord4f((GLfloat)(v)[0], (GLfloat)(v)[1], (GLfloat)(v)[2], 1.f)
+#undef glTexCoord4d
 #define glTexCoord4d(s, t, r, q) MGLD_glTexCoord4f((GLfloat)(s), (GLfloat)(t), (GLfloat)(r), (GLfloat)(q))
+#undef glTexCoord4dv
 #define glTexCoord4dv(v) MGLD_glTexCoord4f((GLfloat)(v)[0], (GLfloat)(v)[1], (GLfloat)(v)[2], (GLfloat)(v)[3])
+#undef glTexCoord4i
 #define glTexCoord4i(s, t, r, q) MGLD_glTexCoord4f((GLfloat)(s), (GLfloat)(t), (GLfloat)(r), (GLfloat)(q))
+#undef glTexCoord4iv
 #define glTexCoord4iv(v) MGLD_glTexCoord4f((GLfloat)(v)[0], (GLfloat)(v)[1], (GLfloat)(v)[2], (GLfloat)(v)[3])
+#undef glTexCoord4s
 #define glTexCoord4s(s, t, r, q) MGLD_glTexCoord4f((GLfloat)(s), (GLfloat)(t), (GLfloat)(r), (GLfloat)(q))
+#undef glTexCoord4sv
 #define glTexCoord4sv(v) MGLD_glTexCoord4f((GLfloat)(v)[0], (GLfloat)(v)[1], (GLfloat)(v)[2], (GLfloat)(v)[3])
 
+#undef glVertex2d
 #define glVertex2d(x, y) MGLD_glVertex2f((GLfloat)(x), (GLfloat)(y))
+#undef glVertex2dv
 #define glVertex2dv(v) MGLD_glVertex2f((GLfloat)(v)[0], (GLfloat)(v)[1])
+#undef glVertex2i
+#define glVertex2i(x, y) MGLD_glVertex2f((GLfloat)(x), (GLfloat)(y))
+#undef glVertex2iv
 #define glVertex2iv(v) MGLD_glVertex2f((GLfloat)(v)[0], (GLfloat)(v)[1])
+#undef glVertex2s
 #define glVertex2s(x, y) MGLD_glVertex2f((GLfloat)(x), (GLfloat)(y))
+#undef glVertex2sv
 #define glVertex2sv(v) MGLD_glVertex2f((GLfloat)(v)[0], (GLfloat)(v)[1])
+#undef glVertex3d
 #define glVertex3d(x, y, z) MGLD_glVertex4f((GLfloat)(x), (GLfloat)(y), (GLfloat)(z), 1.f)
+#undef glVertex3dv
 #define glVertex3dv(v) MGLD_glVertex4f((GLfloat)(v)[0], (GLfloat)(v)[1], (GLfloat)(v)[2], 1.f)
+#undef glVertex3i
 #define glVertex3i(x, y, z) MGLD_glVertex4f((GLfloat)(x), (GLfloat)(y), (GLfloat)(z), 1.f)
+#undef glVertex3iv
 #define glVertex3iv(v) MGLD_glVertex4f((GLfloat)(v)[0], (GLfloat)(v)[1], (GLfloat)(v)[2], 1.f)
+#undef glVertex3s
 #define glVertex3s(x, y, z) MGLD_glVertex4f((GLfloat)(x), (GLfloat)(y), (GLfloat)(z), 1.f)
+#undef glVertex3sv
 #define glVertex3sv(v) MGLD_glVertex4f((GLfloat)(v)[0], (GLfloat)(v)[1], (GLfloat)(v)[2], 1.f)
+#undef glVertex4d
 #define glVertex4d(x, y, z, w) MGLD_glVertex4f((GLfloat)(x), (GLfloat)(y), (GLfloat)(z), (GLfloat)(w))
+#undef glVertex4dv
 #define glVertex4dv(v) MGLD_glVertex4f((GLfloat)(v)[0], (GLfloat)(v)[1], (GLfloat)(v)[2], (GLfloat)(v)[3])
+#undef glVertex4i
 #define glVertex4i(x, y, z, w) MGLD_glVertex4f((GLfloat)(x), (GLfloat)(y), (GLfloat)(z), (GLfloat)(w))
+#undef glVertex4iv
 #define glVertex4iv(v) MGLD_glVertex4f((GLfloat)(v)[0], (GLfloat)(v)[1], (GLfloat)(v)[2], (GLfloat)(v)[3])
+#undef glVertex4s
 #define glVertex4s(x, y, z, w) MGLD_glVertex4f((GLfloat)(x), (GLfloat)(y), (GLfloat)(z), (GLfloat)(w))
+#undef glVertex4sv
 #define glVertex4sv(v) MGLD_glVertex4f((GLfloat)(v)[0], (GLfloat)(v)[1], (GLfloat)(v)[2], (GLfloat)(v)[3])
 
 /* The EXT spellings of the compiled-vertex-array lock. Same wrappers. */
+#undef glLockArraysEXT
 #define glLockArraysEXT(f, c) MGLD_glLockArrays(f, c)
+#undef glUnlockArraysEXT
 #define glUnlockArraysEXT()   MGLD_glUnlockArrays()
 
 /*
- * Three more of exactly that kind, beside the unsuffixed multitexture
+ * Two more of exactly that kind, beside the unsuffixed multitexture
  * tokens GL_TEXTURE0..3. The tokens themselves come from <mgl/gl.h> and are
  * not suppressed -- only its gl* macro block is -- so they need nothing here.
  *
@@ -2558,7 +2555,9 @@ static __inline__ void MGLD_gluDisk(GLUquadricObj *q, GLdouble inner, GLdouble o
  * core in GL 1.3; the driver has one entry point per pair, so these are
  * aliases and not new slots.
  */
+#undef glActiveTexture
 #define glActiveTexture(unit)       MGLD_glActiveTextureARB(unit)
+#undef glClientActiveTexture
 #define glClientActiveTexture(unit) MGLD_glClientActiveTextureARB(unit)
 
 /* Declared rather than pulled from <stdlib.h>: this header is included by every
@@ -2572,8 +2571,6 @@ static void MGLD_glut_release_display(void)
     if (MiniGLDispatch && MiniGLDispatch->currentContext && MGLD_CTX)
     {
         MiniGLDispatch->MGLDeleteContext(MGLD_CTX);
-        /* MGLDeleteContext takes the context as a parameter and never touches
-         * the global, and every gl* macro below dereferences that global. */
         MGLD_CTX = 0;
     }
 }
@@ -2621,10 +2618,9 @@ static __inline__ void MGLD_glutMainLoop(void)
 #undef glutMainLoop
 #define glutMainLoop MGLD_glutMainLoop
 
-/* freeglut's name for leaving the main loop.
- * GLUTMainLoop ends when the context's Running flag clears and MGLExit clears
- * it, so this is the existing mechanism under the name a freeglut program
- * expects -- no dispatch slot of its own. MGLD_mglExit is defined above. */
+/* glutLeaveMainLoop: GLUTMainLoop ends when the context's Running flag clears
+ * and MGLExit clears it, so this is MGLD_mglExit (defined above), with no
+ * dispatch slot of its own. */
 #undef glutLeaveMainLoop
 #define glutLeaveMainLoop() MGLD_mglExit()
 

@@ -15,22 +15,27 @@
  * v3d_commands.c) describes an attribute as: address + stride + vec_size +
  * type + normalized/signed-int flags + separate "values read by vertex
  * shader" / "values read by coordinate shader" counts + instance divisor.
- * The records do not point into V3DVertex: draw.c writes each draw's
- * attribute values, byte-swapped, into separate float buffers claimed
- * from state_buf (posbuf, texbuf, and texbuf2 for some shader variants)
- * and points one record at each.
+ * The records do not point into V3DVertex: draw.c points each at a buffer
+ * it fills from state_buf with the draw's values byte-swapped, or at the
+ * application's own array or a buffer object's GPU copy, which the
+ * hardware fetches as it lies.
  *
- * Record formats (draw.c), all v3d_ATTRIBUTE_FLOAT:
+ * Record formats (draw.c):
  *   - posbuf: position, v3d_VEC_3/4 -- read by BOTH the vertex shader and
  *     the coordinate/binning shader (binning needs position to compute
  *     tile coverage).
- *   - texbuf (2 or 4 floats per vertex) and texbuf2 (2): texture
- *     coordinates and/or vertex color, zeros when a draw needs neither;
- *     read by the vertex shader only (novrbcs=0; the coordinate/binning
- *     pass doesn't need them). When multitextured, both units'
- *     coordinates (MAX_TEXUNIT in gl/include/mgl/gl.h is 2) share texbuf.
- *     Color comes from MGLVertex_t's float color; V3DVertex's r/g/b/a are
- *     not used.
+ *   - texbuf, texbuf2 and colbuf (the fourth record, lit + textured +
+ *     GL_COLOR_MATERIAL): texture coordinates, the normal and/or the vertex
+ *     color, zeros when a draw needs none; read by the vertex shader only
+ *     (novrbcs=0; the coordinate/binning pass doesn't need them). When
+ *     multitextured, both units' coordinates (MAX_TEXUNIT in
+ *     gl/include/mgl/gl.h is 2) share texbuf. V3DVertex's r/g/b/a are not
+ *     used.
+ *   - a vertex-blended draw's weights and palette indices (one word), read
+ *     by both shaders.
+ * Types: v3d_ATTRIBUTE_FLOAT; INT with read_as_int_uint for 68k-native
+ * floats the shader byte-swaps itself, and for the palette indices; four
+ * normalized BYTEs for a color fetched as it lies.
  *
  * For non-position attributes, how vec_size relates to the number of
  * values read is not pinned down: draw.c declares texbuf as v3d_VEC_4
@@ -48,7 +53,7 @@ typedef struct V3DVertex {
  * V3DAttribDesc -- a friendly (non-bit-packed) intermediate representation
  * of an attribute record, built from offsetof/sizeof against V3DVertex (see
  * V3D_ATTRIB_OFFSET/V3D_ATTRIB_STRIDE below). Nothing in this repository
- * builds one: draw.c calls glShaderStateAttributeRecord directly.
+ * builds one: draw.c and drawext.c call glShaderStateAttributeRecord directly.
  *
  * The real record -- v3d_gl_shader_state_attribute_record, v3d_hw.h --
  * is a 16-byte PACKED bitfield struct:
@@ -58,7 +63,7 @@ typedef struct V3DVertex {
  *   VEC_4 encodes as 0), number_of_values_read_by_vertex_shader:4,
  *   number_of_values_read_by_coordinate_shader:4, instance_divisor:16,
  *   stride:32, maximum_index:32.
- * V3DAttribDesc is deliberately NOT bit-identical to that -- it's a plain
+ * V3DAttribDesc is NOT bit-identical to that -- it's a plain
  * struct for backend code to build/inspect easily; it has to be translated
  * into the real packed form (pass its fields, with a buffer base address
  * added to offset, to glShaderStateAttributeRecord, or pack

@@ -15,9 +15,10 @@
 /*
  * MGLVertex_t is built around V3DVertex (backend/include/v3d_vertex.h).
  * The clip outcode, bx/by/bz/bw, the texture Q and the normal-buffer
- * index are MGLVertex_t's own fields, outside V3DVertex. GLVertex4f and
- * the vertex-array gathers store the same position in bx/by/bz/bw as in
- * v.x/y/z/w; aclip.c and hclip.c clip bx/by/bz/bw as clip-space
+ * index are MGLVertex_t's own fields, outside V3DVertex. The generic
+ * vertex-array gathers store the same position in bx/by/bz/bw as in
+ * v.x/y/z/w; GLVertex4f and the specialised GL_TRIANGLES gathers leave
+ * them unwritten. aclip.c and hclip.c clip bx/by/bz/bw as clip-space
  * coordinates.
  *
  * Texture unit 0's coordinates are v.u0/v.v0 and unit 1's are v.u1/v.v1,

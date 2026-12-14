@@ -18,15 +18,12 @@
 
 #define CLAMP_COLORS 1
 
-/* NO USE_MGLAPI OR NO_MGLMACROS SWITCH HERE. This tree carries no inline
-** alternative to gl.h's gl* macros and defines neither name as a
-** configuration choice.
+/* NO USE_MGLAPI SWITCH HERE: gl.h's gl* macros have no alternative, and this
+** header does not define USE_MGLAPI as a configuration choice.
 **
-** USE_MGLAPI itself is load-bearing, but only as a suppression: <libraries/
-** minigl_dispatch.h> defines it around its own includes so gl.h's gl* macro
-** block is hidden and its dispatch wrappers define those names instead. The
-** CLIENT copy of this header is kept in step with this file, copied over from
-** it rather than maintained separately. See gl.h.
+** USE_MGLAPI is a suppression only: <libraries/minigl_dispatch.h> defines it
+** around its own includes so gl.h's gl* macro block is hidden and its
+** dispatch wrappers define those names instead. See gl.h.
 */
 
 

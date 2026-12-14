@@ -9,7 +9,7 @@
 #include <string.h> /* memcpy, used by v3d_hw.c's v3d_buffer_write via V3D_memcpy */
 
 /*
- * Shared base types for the MiniGLV3D backend. Deliberately independent of
+ * Shared base types for the MiniGLV3D backend. Independent of
  * MiniGL's gl.h -- the backend must not depend on it, only the other
  * direction (MiniGL depends on the backend).
  *
@@ -32,13 +32,13 @@ typedef int             v3d_i32;
  * `unsigned long`. Both are 4 bytes on this target, so C never notices the
  * difference, but they are DISTINCT TYPES: the toolchain's stdint.h defines
  * uint32_t as __UINT32_TYPE__, which is `unsigned int` in every configuration
- * here (C and C++, clib2 and libnix, all checked). A C++ translation unit that
+ * here (C and C++, clib2 and libnix). A C++ translation unit that
  * sees both spellings rejects the second as a conflicting declaration, which is
  * what stops a C++ application including this header at all.
  *
- * The guard is kept because clib2's own stdint.h sets it, but it is not
- * load-bearing: with the types identical, a double definition is legal rather
- * than a conflict, so it does not matter whether the guard fires.
+ * clib2's own stdint.h sets the guard, but it is not load-bearing: with the
+ * types identical, a double definition is legal rather than a conflict, so it
+ * does not matter whether the guard fires.
  */
 #ifndef _STDINT_H
 typedef __UINT32_TYPE__  uint32_t;

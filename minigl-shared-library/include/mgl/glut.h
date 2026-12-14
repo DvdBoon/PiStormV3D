@@ -8,18 +8,14 @@
  *
  * IT IS IN THE LIBRARY AND IN THE STATIC ARCHIVE. glut.o and glutshapes.o are
  * archive members, and all 22 GLUT entry points carry dispatch slots, so a
- * minigl.library client reaches them the same way it reaches gl and glu. Every
- * function here is still written purely in terms of the public gl and mgl entry
- * points, so nothing in it needs driver internals.
+ * minigl.library client reaches them the same way it reaches gl and glu.
  *
  * The enum values below are the REAL GLUT values, so an
  * application compiled against a genuine glut.h elsewhere passes the same
  * numbers here and behaves identically.
  *
  * The extern "C" guard is load-bearing: a C++ client needs it, and without
- * it every name here mangles and nothing links. (mgl/minigl.h has no such
- * guard, which is why a C++ client cannot currently call minigl.library
- * directly.)
+ * it every name here mangles and nothing links.
  */
 
 #ifndef MGL_GLUT_H
@@ -60,17 +56,16 @@ extern "C" {
  * GLUTGet queries. SPELLED DECIMAL, which GLUT's own header does for exactly
  * these and nothing else -- they are a dense run (100-123, 200-203, 300, 400,
  * 500-504) and hex hides the sequence. GLUT_ELAPSED_TIME below is 0x02BC,
- * which is GLUT's 700, and that agreement is the evidence this header's
- * GLUT numbering is GLUT's own.
+ * which is GLUT's 700.
  *
- * Every value here is glut-master/include/GL/glut.h's: GLUT spells these
- * ((GLenum) 100) and its SPECIAL-KEY tokens a bare 100, and the two namespaces
- * COLLIDE in value -- GLUT_KEY_LEFT is also 100. Taking the cast as the
- * discriminator is what keeps the query names off the key names.
+ * Every value here is GLUT's own: GLUT spells these ((GLenum) 100) and its
+ * SPECIAL-KEY tokens a bare 100, and the two namespaces COLLIDE in value --
+ * GLUT_KEY_LEFT is also 100. Taking the cast as the discriminator is what
+ * keeps the query names off the key names.
  *
  * GLUT_CURSOR_INHERIT is 100 as well, a third namespace sharing that value.
- * That is GLUT's own doing (glut.h:576) and harmless, since a cursor constant
- * and a query are never passed to the same function.
+ * That is GLUT's own doing and harmless, since a cursor constant and a query
+ * are never passed to the same function.
  *
  * See glutGet() in the AutoDoc for what each answers and why a zero here is a
  * fact rather than a placeholder.
@@ -112,8 +107,8 @@ extern "C" {
 #define GLUT_INIT_DISPLAY_MODE          504
 
 /* glutGet(GLUT_WINDOW_CURSOR)'s answer: the cursor a window has when nothing
- * has called glutSetCursor, which is GLUT's own initial value for every window
- * (glut_win.c:671). There is no glutSetCursor here to change it. */
+ * has called glutSetCursor, which is GLUT's own initial value for every window.
+ * There is no glutSetCursor here to change it. */
 #define GLUT_CURSOR_INHERIT             100
 
 /* Lifecycle. */
@@ -125,8 +120,9 @@ extern int  GLUTCreateWindow(const char *title);
 extern void GLUTMainLoop(void);
 
 /* Callback registration. GLUTKeyboardFunc's (key, x, y) signature is GLUT's;
- * the driver's own KeyHandlerFn takes only the key, so mglglut_main.c passes
- * x = y = 0. MiniGLV3D delivers no mouse position with a keystroke. */
+ * a keystroke carries no pointer position, so glut.c passes where the last
+ * mouse event put the pointer, y down from the top as GLUT has it (0, 0 before
+ * the first). */
 extern void GLUTDisplayFunc(void (*func)(void));
 extern void GLUTIdleFunc(void (*func)(void));
 extern void GLUTKeyboardFunc(void (*func)(unsigned char key, int x, int y));
@@ -137,16 +133,16 @@ extern void GLUTSwapBuffers(void);
 extern void GLUTPostRedisplay(void);
 
 /*
- * GLUTGet. GLUT_ELAPSED_TIME is the only query implemented, because it is the
- * one a port actually needs: an application whose animation advances per FRAME
- * runs at whatever speed the hardware happens to manage, so it needs a real
- * clock to pace itself against. GLUT's own value for it is 700.
+ * GLUTGet. Answers every GLUTGet query above and GLUT_ELAPSED_TIME (GLUT's
+ * own 700); an unknown query returns -1. GLUT_ELAPSED_TIME is the real clock an
+ * application whose animation advances per FRAME paces itself against, or it
+ * runs at whatever speed the hardware happens to manage.
  *
- * Returns milliseconds since GLUTInit. Monotonic, and never returns a stuck
- * value -- if timer.device cannot be opened it falls back to DateStamp, which is
- * coarser (20 ms) but still advances. A caller should nonetheless tolerate a
- * zero delta between two calls, which is normal on any clock read twice inside
- * one tick.
+ * GLUT_ELAPSED_TIME returns milliseconds since GLUTInit. Monotonic, and never
+ * returns a stuck value -- if timer.device cannot be opened it falls back to
+ * DateStamp, which is coarser (20 ms) but still advances. A caller should
+ * nonetheless tolerate a zero delta between two calls, which is normal on any
+ * clock read twice inside one tick.
  */
 #define GLUT_ELAPSED_TIME               0x02BC
 extern int  GLUTGet(GLenum state);
@@ -188,11 +184,8 @@ extern void GLUTSolidDodecahedron(void);
 #define glutInitWindowSize(w, h) GLUTInitWindowSize(w, h)
 #define glutKeyboardFunc(fn) GLUTKeyboardFunc(fn)
 #define glutLeaveGameMode() GLUTLeaveGameMode()
-/* freeglut's name for leaving the main loop.
- * GLUTMainLoop ends when the context's Running flag clears, and MGLExit is
- * what clears it -- GLUTLeaveGameMode already relies on that. So this is the
- * existing mechanism under the name a freeglut program expects, not a new
- * entry point. */
+/* glutLeaveMainLoop: GLUTMainLoop ends when the context's Running flag clears,
+ * and MGLExit is what clears it, as GLUTLeaveGameMode does. */
 #define glutLeaveMainLoop() MGLExit(mini_CurrentContext)
 #define glutMainLoop() GLUTMainLoop()
 #define glutPostRedisplay() GLUTPostRedisplay()
@@ -211,4 +204,4 @@ extern void GLUTSolidDodecahedron(void);
 }
 #endif
 
-#endif /* MGLGLUT_H */
+#endif /* MGL_GLUT_H */

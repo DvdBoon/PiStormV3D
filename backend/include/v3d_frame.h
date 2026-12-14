@@ -36,19 +36,19 @@
 
 /* spill_blocks/spill_count hold the POOL of FREE spill blocks kept for reuse.
  * The blocks in use are on the retire list in v3d_frame.c until the GPU is
- * done with them. V3DFrame sits inside V3DContext, inside GLcontext_t, whose
- * layout only ever grows at the end. */
+ * done with them. */
 typedef struct V3DFrame {
     v3d_u32 tilesX, tilesY;
 
     v3d_mem spill_blocks[V3D_MAX_SPILL_BLOCKS];
     int spill_count;
 
-    /* This context's own job count: built = jobs whose render was submitted,
-     * so the job being built is built + 1; the retire list's entries carry
-     * the frame they belong to and that number (v3d_frame.c). Per context,
-     * because a render wait proves only the waiting context's own jobs done.
-     * Start at 0 (the context is allocated cleared). */
+    /* This context's own job count: jobs_submitted = jobs whose render was
+     * submitted, so the job being built is jobs_submitted + 1; the retire
+     * list's entries carry the frame they belong to and that number
+     * (v3d_frame.c). Per context, because a render wait proves only the
+     * waiting context's own jobs done. Start at 0 (the context is allocated
+     * cleared). */
     v3d_u32 jobs_submitted;
     int     job_spills;
     /* This context counts among the sacrificial block's holders
@@ -58,10 +58,10 @@ typedef struct V3DFrame {
 
 /* Event counters, monotonic, never reset. For diagnostics and hardware tests. */
 extern v3d_u32 g_mglv3d_bin_spills;      /* spill blocks handed to the binner */
-extern v3d_u32 g_mglv3d_bin_spill_fails; /* OOM that could not be served: the job's binning fails */
+extern v3d_u32 g_mglv3d_bin_spill_fails; /* refusals: the job ends on the sacrificial block, dropped */
 extern v3d_u32 g_mglv3d_state_buf_grows; /* v3d_cl_claim_grow reallocations */
-extern v3d_u32 g_mglv3d_frames_dropped;  /* gl_FramePresent drop exits (never submitted) */
-extern v3d_u32 g_mglv3d_retire_leaks;    /* blocks not tracked because the retire list was full */
+extern v3d_u32 g_mglv3d_frames_dropped;  /* drop exits: gl_FramePresent, gl_FramePresentFBO, render lock */
+extern v3d_u32 g_mglv3d_retire_leaks;    /* blocks leaked because the retire list could not grow */
 
 /* Requested Z-BUFFER precision in bits -- 32 (D32F, the default) or 16 (D16).
  *
@@ -90,21 +90,23 @@ void v3d_frame_compute_pool_sizes(v3d_u16 width, v3d_u16 height,
                                    v3d_u32* tilesX,
                                    v3d_u32* tilesY);
 
-/* Spill blocks and replaced state_buf blocks go on a retire list, tagged with
- * the sequence number of the job that uses them; v3d_frame_retire releases
- * them after a SUCCESSFUL render wait for that job -- the rule and place of
- * texture renaming's parked memory (MGLFlushPendingRender, context.c). Spill
- * blocks go back to the frame's pool for the next job; old state_buf blocks
- * are freed. */
+/* Spill blocks, replaced state_buf blocks and the code of generated programs
+ * drawext.c's cache evicts go on a retire list, tagged with the sequence
+ * number of the job that uses them; v3d_frame_retire releases them after a
+ * SUCCESSFUL render wait for that job -- the rule and place of texture
+ * renaming's parked memory (MGLFlushPendingRender, context.c). Spill blocks
+ * go back to the frame's pool for the next job; the others are freed. */
 
-/* Records tilesX/tilesY and empties the spill pool. Called only from
- * v3d_context_init. Does NOT touch the persistent pools -- those live in
- * V3DContext and are sized/allocated once at context-create/resize. */
+/* Records tilesX/tilesY and empties the spill pool. Called from
+ * v3d_context_init and v3d_context_resize. Does NOT touch the persistent
+ * pools -- those live in V3DContext and are sized/allocated once at
+ * context-create/resize. */
 void v3d_frame_begin(V3DFrame* frame, v3d_u32 tilesX, v3d_u32 tilesY);
 
-/* Frees every block on the retire list and in the spill pool, whatever the
- * GPU state (teardown frees the pools they point into anyway). Idempotent.
- * Called only from v3d_context_free. */
+/* Frees this frame's blocks on the retire list (other contexts' entries
+ * stay) and every block in its spill pool, whatever the GPU state (teardown
+ * frees the pools they point into anyway; a resize has waited for every
+ * render). Idempotent. Called from v3d_context_free and v3d_context_resize. */
 void v3d_frame_end(V3DDevice* device, V3DFrame* frame);
 
 /* Start of a binning job: resets the per-job spill count. */
@@ -120,10 +122,12 @@ void v3d_frame_retire(V3DDevice* device, V3DFrame* frame);
 /*
  * Hands out one spill block for the binner (from the pool, or newly
  * allocated: 4096-aligned like tile_alloc, and cache-flushed once) and puts
- * it on the retire list. Returns NULL only when an allocation fails --
- * caller should treat this as a hard binning failure (see
- * v3d_wait_binning_timeout, v3d_submit_timeout.c). The returned pointer is
- * valid until the next v3d_frame_retire.
+ * it on the retire list. Returns NULL when an allocation fails or a new
+ * block would leave less free memory than the reserve (V3D_SPILL_RESERVE,
+ * v3d_frame.c); the caller then finishes the job on
+ * v3d_frame_sacrificial_block and drops the frame (v3d_wait_binning_timeout,
+ * v3d_submit_timeout.c). The returned pointer points into the retire list
+ * and is valid until the list next changes.
  */
 v3d_mem* v3d_frame_add_spill_block(V3DDevice* device, V3DFrame* frame);
 
@@ -155,11 +159,12 @@ void v3d_frame_job_dropped(V3DDevice* device, V3DFrame* frame);
 
 /*
  * Retires an already-allocated block (state_buf's old backing memory after
- * v3d_cl_claim_grow reallocates it) instead of freeing it immediately: an
- * EARLIER draw call in the frame being built may already have baked an
+ * v3d_cl_claim_grow reallocates it, or an evicted generated program's code,
+ * drawext.c) instead of freeing it immediately: an EARLIER draw call in the
+ * frame being built may already have baked an
  * address inside it into a CL packet, and the GPU does not read that packet
  * until the frame is submitted, so the block must stay valid until that
- * job's render has completed. If the retire list is full the block is
+ * job's render has completed. If the retire list cannot grow the block is
  * leaked (counted in g_mglv3d_retire_leaks), never freed early.
  */
 void v3d_frame_defer_free(V3DFrame* frame, v3d_mem* mem);

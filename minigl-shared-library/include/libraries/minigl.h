@@ -13,9 +13,10 @@ extern "C"
  * The minimum library version a client accepts, passed to OpenLibrary: a
  * library below 31 is refused there.
  *
- * This header's MGLDispatchTable has 275 slots. MiniGLOpen (minigl_open.c)
- * refuses a library whose table is smaller or whose dispatch ABI is not 5,
- * so a client built against it needs a library with all 275 slots.
+ * The MGLDispatchTable of <libraries/minigl_dispatch.h> has 275 slots.
+ * MiniGLOpen (minigl_open.c) refuses a library whose table is smaller or whose
+ * dispatch ABI is not 5, so a client built against it needs a library with all
+ * 275 slots.
  *
  * A client can define MINIGL_VERSION on its compile line.
  */

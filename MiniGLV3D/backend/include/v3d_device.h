@@ -16,8 +16,8 @@
 struct v3d_device_info {
     unsigned char ver;              /* simple V3D version: major*10 + minor */
     unsigned char rev;
-    int vpm_size;                    /* VPM size, in bytes */
-    int qpu_count;                   /* NSLC * QUPS from the core's IDENT registers */
+    int vpm_size;                    /* VPM size in bytes -- never written by any source */
+    int qpu_count;                   /* NSLC * QUPS -- never written by any source */
     char has_accumulators;           /* whether the hw has accumulator registers */
 };
 

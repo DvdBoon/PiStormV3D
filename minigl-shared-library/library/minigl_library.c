@@ -1160,7 +1160,7 @@ static struct MiniGLLibrary *LibOpen(
      * part of the published contract.
      */
     if (base->lib.lib_OpenCnt == 0) {
-        mglChooseVertexBufferSize(256);
+        mglChooseVertexBufferSize(1024);
         mglChooseMtexBufferSize(4096);
         mglChooseTextureBufferSize(4096);
         mglChooseNumberOfBuffers(1);

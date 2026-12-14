@@ -30,10 +30,9 @@
  * the code to the GPU (v3d_free_builtin_shaders): nothing reads the host copy
  * after the upload, so the library keeps none of it. A shader past either cap
  * fails to assemble ("ran out of space") and v3d_assemble_builtin_shaders
- * returns FALSE -- loudly, at init, caught by shader_assembler_test. Without
- * the built-in shaders every draw but an extended one draws nothing, so adding
- * variants means adding up the pool (one instruction per assembly line,
- * splices included) against this cap.
+ * returns FALSE; the library reports nothing, shader_assembler_test names the
+ * shader. Without the built-in shaders every draw but an extended one draws
+ * nothing.
  */
 #define V3D_SHADER_MAX_INSTRUCTIONS   1024
 #define V3D_SHADER_POOL_INSTRUCTIONS 32768
@@ -44,30 +43,8 @@ typedef struct V3DAssembledShader {
 } V3DAssembledShader;
 
 /*
- * Named slots into v3d_shader_variants[]. The 3 base shaders
- * (fragment/vertex/coordinate, textured) come first.
- *
- * V3D_MAX_SHADER_VARIANTS IS A PRECISE COUNT, NOT HEADROOM -- the enum is
- * exactly full.
- *
- * ADDING A VARIANT REQUIRES THESE EDITS IN LOCKSTEP:
- *   1. the new enum entry.
- *   2. nothing for V3D_MAX_SHADER_VARIANTS: it is the enum's last entry and
- *      counts the ones above it (it sizes v3d_shader_variants[]).
- *   3. nothing, for the allocation. gl_EnsureShaders sums the variants'
- *      real sizes and allocates exactly that, so the buffer grows with the
- *      new variant on its own. No literal total needs bumping.
- *   4. g_shader_variant[] in draw.c, which maps a code slot to the variant
- *      that fills it. It is unsized, and a compile-time check there demands
- *      exactly one entry per variant; from the byte-swap pair on, slot n
- *      must hold variant n (V3D_SLOT; gl_EnsureShaders checks it once).
- *      gl_EnsureShaders itself needs nothing: it loops over that table,
- *      summing the real sizes to lay out and upload every slot.
- *   5. the v3d_assemble_one_shader call in v3d_assemble_builtin_shaders
- *      (v3d_assembler.c) that fills the entry -- without it the entry
- *      stays all-zero.
- * Only step 4's entry count is enforced at compile time; the rest is
- * maintained by hand.
+ * Named slots into v3d_shader_variants[]. The 3 base shaders (vertex and
+ * coordinate textured, fragment untextured) come first.
  *
  * THERE IS NO SLOT STRIDE. The shaders are packed end to end and each one's
  * byte offset is recorded in draw.c's g_shader_offset, so a long shader cannot
@@ -165,12 +142,10 @@ enum {
 
     /* The plain textured+flat case (not smooth, not multitextured, no
      * fog/alphatest): multiplies the texture sample by glColor's flat
-     * color, the way the smooth path does per-vertex.
-     * g_fragment_shader_assembly (FRAGMENT_TEXTURED) is a pure
-     * texture-sample passthrough with NO color modulation at all. This
-     * variant is a texture fetch and 4-uniform-color multiply with a plain
-     * vfpack/thrsw ending -- see v3d_assembler.c's
-     * comment on g_fragment_shader_textured_colormod_assembly. */
+     * color, the way the smooth path does per-vertex. This variant is a
+     * texture fetch and 4-uniform-color multiply with a plain vfpack/thrsw
+     * ending -- see v3d_assembler.c's comment on
+     * g_fragment_shader_textured_colormod_assembly. */
     V3D_SHADER_VARIANT_FRAGMENT_TEXTURED_COLORMOD,
 
     /* GL_ALPHA_TEST (GL_GREATER) combined with GL_SMOOTH shading,
@@ -208,21 +183,20 @@ enum {
      * family, not because it is observably different: every alphatest
      * variant carries a `tlbu` passthrough Z write, and draw.c sets
      * turn_off_early_z_test AND fragment_shader_does_z_writes for every
-     * draw where (alphatest || smooth_alphatest). Discarded fragments
+     * draw where (alphatest || smooth_alphatest || smooth_point ||
+     * smooth_shape_alphatest || mtalphatest). Discarded fragments
      * therefore write no depth, so a discard-everything shader and a
      * skipped draw produce the same buffer.
      *
-     * READ THIS BEFORE ADDING A VARIANT: any new discard-capable shader
-     * reached by those predicates MUST carry the `or tlbu, rf10, rf10 ; nop`
-     * write, placed after the last `setmsf` and before the first `vfpack tlb`.
-     * The flag and the instruction must stay in lockstep -- setting the flag
-     * for a shader without the write means NO depth is written at all. The
-     * assembler CANNOT catch a mistake here: the three TLB-Z ordering rules,
-     * including SETMSF_AFTER_TLB_Z_WRITE, are dead code here (the
+     * Every discard-capable shader those predicates reach carries the
+     * `or tlbu, rf10, rf10 ; nop` write, after the last `setmsf` and before
+     * the first `vfpack tlb`: with the flag set and no write, NO depth is
+     * written at all. The assembler does not check this: the three TLB-Z
+     * ordering rules, including SETMSF_AFTER_TLB_Z_WRITE, never fire (the
      * is_tlb_z_write tracking is commented out in v3d_assembler.h).
      *
-     * GL_ALWAYS gets no variant here by design: it is exactly "alpha test
-     * disabled", handled in draw.c by clearing the alphatest/smooth_alphatest
+     * GL_ALWAYS has no variant: it is exactly "alpha test disabled",
+     * handled in draw.c by clearing the alphatest/smooth_alphatest
      * predicates themselves so the whole sibling family of uniform-stream
      * guards stays in lockstep with frag_code_offset (changing only the
      * shader selection there would desynchronise the fragment uniform
@@ -277,7 +251,8 @@ enum {
 
     /* Smooth fog. Nine variants: untextured, textured, and
      * textured with each of the seven alpha compare functions. The untextured
-     * smooth alphatest variants are the group at the end of this enum. */
+     * smooth alphatest variants are a group of their own, after the smooth
+     * points below. */
     V3D_SHADER_VARIANT_FRAGMENT_UNTEXTURED_SMOOTH_FOG,
     V3D_SHADER_VARIANT_FRAGMENT_TEXTURED_SMOOTH_FOG,
 
@@ -333,8 +308,7 @@ enum {
 
     /* Lit with a REAL per-vertex w. The lit twin of
      * VERTEX_SMOOTH_TEXTURED_CLIPSPACE, derived from VERTEX_LIT_TEXTURED by
-     * reading w from the VPM and shifting every later input index by one.
-     * Appended, so no existing ordinal moves. */
+     * reading w from the VPM and shifting every later input index by one. */
     V3D_SHADER_VARIANT_VERTEX_LIT_REALW,
 
     /* Lit MULTITEXTURE, both stages. The vertex shader is VERTEX_LIT_TEXTURED
@@ -354,9 +328,11 @@ enum {
     V3D_SHADER_VARIANT_VERTEX_LIT_MULTITEXTURE_COLORMATERIAL,
 
     /* GL_BLEND and GL_ADD on unit 0, for the two base textured shapes.
-     * The other modes need no shader: GL_MODULATE is the combine these
-     * hosts already compute, and REPLACE and DECAL are faked by feeding
-     * white as the primary colour (draw.c, replace_white). */
+     * The other modes need no shader here: GL_MODULATE is the combine these
+     * hosts already compute, REPLACE (and DECAL on a texture without alpha)
+     * is faked by feeding white as the primary colour (draw.c,
+     * replace_white), and DECAL on a texture with alpha has the ENVDECAL
+     * pair below. */
     V3D_SHADER_VARIANT_FRAGMENT_TEXTURED_COLORMOD_ENVADD,
     V3D_SHADER_VARIANT_FRAGMENT_TEXTURED_COLORMOD_ENVBLEND,
     V3D_SHADER_VARIANT_FRAGMENT_TEXTURED_SMOOTH_ENVADD,
@@ -364,14 +340,11 @@ enum {
 
     /* The byte-order-swapping vertex/coordinate pair: the same two base
      * shaders, each reversing its VPM inputs so a record can point at
-     * 68k-native vertex data with no CPU swap. Appended, so no existing
-     * offset literal moves. */
+     * 68k-native vertex data with no CPU swap. */
     V3D_SHADER_VARIANT_VERTEX_BESWAP,
     V3D_SHADER_VARIANT_COORDINATE_BESWAP,
 
-    /* GL_ADD on texture unit 1 (EXT_texture_env_add), without and with fog.
-     * Appended for the same reason as the byteswap pair: no existing index
-     * moves. */
+    /* GL_ADD on texture unit 1 (EXT_texture_env_add), without and with fog. */
     V3D_SHADER_VARIANT_FRAGMENT_MULTITEXTURE_ADD,
     V3D_SHADER_VARIANT_FRAGMENT_MULTITEXTURE_ADD_FOG,
 
@@ -468,8 +441,7 @@ enum {
     V3D_SHADER_VARIANT_VERTEX_LIT_MULTITEXTURE_LOCAL_N4,
     V3D_SHADER_VARIANT_VERTEX_LIT_MULTITEXTURE_LOCAL_N8,
 
-    /* Counts the entries above: no literal to keep in step, so two appends
-     * merged from different changes cannot leave it short. */
+    /* Counts the entries above; sizes v3d_shader_variants[]. */
     V3D_MAX_SHADER_VARIANTS
 };
 
@@ -485,7 +457,7 @@ extern V3DAssembledShader v3d_shader_variants[V3D_MAX_SHADER_VARIANTS];
  * Assembles the built-in shaders via the QPU assembler, into a pool
  * allocated here, and points v3d_shader_variants[] at them. Returns TRUE on
  * success, FALSE if the buffers cannot be allocated or any shader fails to
- * assemble/pack/validate (details go to D()/kprintf); on FALSE nothing stays
+ * assemble/pack/validate (nothing is reported); on FALSE nothing stays
  * allocated.
  * After a TRUE, the caller frees the pool with v3d_free_builtin_shaders once it
  * has copied the code where it needs it (gl_EnsureShaders: to the GPU).
@@ -497,20 +469,22 @@ void v3d_free_builtin_shaders(V3DDevice* device);
  * RUN-TIME GENERATED SHADERS: the extended texture path (drawext.c).
  *
  * A draw the variants above cannot express -- a texture unit above 1,
- * GL_COMBINE (GL_ARB_texture_env_combine, _dot3, _crossbar) on any unit, or a
- * user clip plane -- gets a vertex and fragment shader written for its state: per enabled
- * unit one TMU lookup and its combine arithmetic, then the fog, alpha-test and
- * TLB pieces the hand-written fragment shaders use. The text goes through the
- * same assembler and validator as the built-in shaders. draw.c caches the code
- * per context, keyed on V3DGenKey, so a key is assembled once.
+ * GL_COMBINE (GL_ARB_texture_env_combine, _dot3, _crossbar), a cube map or
+ * other unit state the variants lack, a user clip plane, the logic op, the
+ * polygon stipple, or a vertex-blended draw -- gets a vertex and fragment
+ * shader written for its state: per enabled unit one TMU lookup and its
+ * combine arithmetic, then the fog, alpha-test and TLB pieces the
+ * hand-written fragment shaders use. The text goes through the
+ * same assembler and validator as the built-in shaders. drawext.c caches the
+ * code per context, keyed on V3DGenKey, so a key is assembled once.
  *
- * EVERY UNIT IS A COMBINER. draw.c turns GL_MODULATE, GL_REPLACE, GL_DECAL,
+ * EVERY UNIT IS A COMBINER. drawext.c turns GL_MODULATE, GL_REPLACE, GL_DECAL,
  * GL_BLEND and GL_ADD into the combine functions and sources that give GL
  * 1.3's table 3.22 for the texture's base format, so the generator knows one
  * kind of unit. A unit that is off (disabled, or no complete texture) has
  * env OFF and every other field zero: no lookup, no varying, no arithmetic.
  *
- * THE KEY IS COMPARED AS BYTES, so draw.c zeroes it first and leaves every
+ * THE KEY IS COMPARED AS BYTES, so drawext.c zeroes it first and leaves every
  * field a unit does not use at zero (the arguments past the function's count,
  * the alpha half of a DOT3_RGBA unit).
  */
@@ -627,7 +601,7 @@ typedef struct V3DGenKey {
 
 /*
  * THE FRAGMENT UNIFORM STREAM is the generator's to decide, so it describes
- * it: fu[] lists, in read order, what each word is. draw.c writes the words
+ * it: fu[] lists, in read order, what each word is. drawext.c writes the words
  * in that order. The vertex stream is the built-in shaders': the clip planes,
  * v3d_my_uniforms, then for a lit draw the tail of its tier (45 words with
  * colour material, 26 + 20 a light for the spot and local-viewer blocks); a
@@ -653,9 +627,11 @@ typedef struct V3DGenKey {
 typedef struct V3DGenProgram {
     int    frag_count;     /* instructions, at code[0] */
     int    vert_count;     /* instructions, at code[frag_count] */
-    int    coord_count;    /* instructions, after the vertex shader: the built-in
-                            * coordinate shader for the position record (real w or not),
-                            * so a program needs nothing from the shader pool */
+    int    coord_count;    /* instructions, after the vertex shader: the coordinate
+                            * shader for the position record -- a built-in one (real w
+                            * or not, skinned for SKIN) or, for SKIN with real_w, a
+                            * generated one -- so a program needs nothing from the
+                            * shader pool */
     v3d_u8 nvary;          /* varyings the fragment shader reads: 2 a 2D unit, 3 a cube unit, then the colour,
                             * the secondary colour's three (SEPSPEC), fillers, then a clip distance a plane */
     v3d_u8 colour_vary;    /* index of the first colour varying, or 0xFF */
@@ -670,10 +646,10 @@ typedef struct V3DGenProgram {
  * Writes and assembles the program for `key` into code[] (capacity
  * instructions): the fragment, vertex and coordinate shaders. Returns TRUE
  * (1) on success; FALSE (0) for a key it cannot express or a shader the
- * assembler or validator refuses (logged with D()), which the same key will
+ * assembler or validator refuses (not reported), which the same key will
  * meet again; -1 when its working memory could not be had, which may pass --
  * the caller may try the key again later. Uses the assembler's statics: the
- * caller holds the shader lock (draw.c, d_ShaderLock).
+ * caller holds the shader lock (mglv3d_ShaderSem, draw.c).
  */
 int v3d_gen_program(V3DDevice* device, const V3DGenKey* key, V3DGenProgram* out,
                     v3d_qpu_instruction* code, int capacity);
@@ -703,9 +679,9 @@ void v3d_gen_classic(V3DGenUnit* u, int mode, int base);
  * v3d_assembler.c a second time with that flag and links it ahead of the
  * archive. The library carries none of it.
  *
- * What it buys: the test links the no-logging archive, where D() is gone, so a
- * failure there otherwise gives a bare FALSE with nothing to name. And with
- * v3d_assemble_report_all set, assembly carries on past a failure and records
+ * What it buys: each failure is recorded by name, so a test build names it
+ * whether or not D() is compiled in. And with v3d_assemble_report_all set,
+ * assembly carries on past a failure and records
  * each one, so a run lists every broken shader instead of only the first --
  * v3d_assemble_builtin_shaders then returns TRUE even though shaders failed, so
  * check v3d_assemble_failures, not the return value. The driver always stops at

@@ -79,8 +79,8 @@ typedef unsigned int    GLenum;
  * "no glBegin block open", and it cannot be 0 -- GL_POINTS is.
  *
  * TOKEN VALUES ARE ABI, and a mismatch breaks SILENTLY -- values are passed,
- * not linked. MINIGL_DISPATCH_ABI_VERSION gates it, so the library refuses a
- * client built against different values out loud.
+ * not linked. MINIGL_DISPATCH_ABI_VERSION gates it: the client's MiniGLOpen
+ * refuses a library built with a different value, so the open fails instead.
  */
 
 #define GL_BASE                          0x7000
@@ -327,7 +327,7 @@ typedef unsigned int    GLenum;
 	 * API boundary, and the driver takes the unit as
 	 * `unit - GL_TEXTURE0_ARB` (GLActiveTextureARB,
 	 * GLClientActiveTextureARB, GLMultiTexCoord2fARB), refusing one outside
-	 * the first MAX_TEXUNIT units with GL_INVALID_ENUM. */
+	 * the four units (MGL_TEXUNITS) with GL_INVALID_ENUM. */
 #define GL_TEXTURE0_ARB                  0x84C0
 #define GL_TEXTURE1_ARB                  0x84C1
 #define GL_TEXTURE2_ARB                  0x84C2
@@ -410,8 +410,10 @@ typedef unsigned int    GLenum;
 #define MGL_PERSPECTIVE_MAPPING          0x7015
 #define MGL_W_ONE_HINT                   0x7016
 #define MGL_Z_OFFSET                     0x7017
-	/* glColorTable accepts this and the shared-palette target below and
-	 * refuses any other with GL_INVALID_OPERATION (texture.c). */
+	/* glColorTable accepts this, the shared-palette target below and
+	 * GL_TEXTURE_2D (the bound texture's palette, the shared one with no
+	 * texture bound) and refuses any other with GL_INVALID_OPERATION
+	 * (texture.c). */
 #define GL_COLOR_TABLE                   0x80D0
 	/* GL_EXT_bgra (GL 1.2's BGR and BGRA): pixel data with blue first, for
 	 * glTexImage2D, glTexSubImage2D and glReadPixels. */
@@ -520,15 +522,22 @@ typedef unsigned int    GLenum;
 #define GL_TEXTURE_COORD_ARRAY_POINTER GL_TEXTURE_DOOR_ARRAY_POINTER
 
 /* ==========================================================================
- * LEGAL GL 1.1 CAPABILITIES THIS DRIVER DOES NOT IMPLEMENT.
+ * MORE LEGAL GL 1.1 CAPABILITIES, AND THE COLOUR MATERIAL QUERIES.
  *
- * glIsEnabled answers GL_FALSE for every one of these and records NO error,
- * because GL says querying an unimplemented capability is valid and the answer
- * is false -- a conformant save-and-restore helper queries everything it might
- * touch, and an error there is fatal to a client that asserts on glGetError
- * (Heretic II does). Enabling one the driver does not implement records
- * GL_INVALID_ENUM; disabling one is no error, the capability being off. The
- * list is in glEnable's AutoDoc entry.
+ * Implemented: GL_COLOR_MATERIAL (GL_COLOR_MATERIAL_FACE and _PARAMETER are
+ * its glGet names) and GL_TEXTURE_GEN_R. Stored and answered, state only:
+ * GL_LINE_SMOOTH, GL_NORMALIZE, and GL_STENCIL_TEST, whose test passes with
+ * no stencil buffer.
+ *
+ * NOT IMPLEMENTED: GL_LINE_STIPPLE, GL_POLYGON_SMOOTH, GL_LOGIC_OP
+ * (GL_INDEX_LOGIC_OP), GL_TEXTURE_GEN_Q, GL_AUTO_NORMAL, GL_TEXTURE_1D and the
+ * evaluators. glIsEnabled answers GL_FALSE for every one of these and records
+ * NO error, because GL says querying an unimplemented capability is valid and
+ * the answer is false -- a conformant save-and-restore helper queries
+ * everything it might touch, and an error there is fatal to a client that
+ * asserts on glGetError. Enabling one records GL_INVALID_ENUM; disabling one
+ * is no error, the capability being off. The list is in glEnable's AutoDoc
+ * entry.
  *
  * Every one carries its REAL OpenGL value. 0x0BF1 carries both spellings
  * because the real headers do: GL 1.0's GL_LOGIC_OP and GL 1.1's
@@ -631,9 +640,7 @@ typedef unsigned int    GLenum;
 #define GL_TEXTURE_MAX_ANISOTROPY_EXT    0x84FE
 #define GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT 0x84FF
 
-/* OpenGL's own values. These are a MASK, so a program that passes
- * GL's 0x4000 while the driver tests 0x1 gets a glClear that silently
- * does nothing -- nothing fails, the frame is simply not cleared. */
+/* OpenGL's own values. */
 #define GL_COLOR_BUFFER_BIT     0x00004000
 #define GL_DEPTH_BUFFER_BIT     0x00000100
 
@@ -652,7 +659,7 @@ typedef struct MGLColor_t
 	GLfloat r,g,b,a;
 } MGLColor;
 
-//Surgeon: w-coord (currently used for padding)
+//Surgeon: w-coord (used for padding)
 typedef struct MGLNormal_t
 {
 	GLfloat x,y,z,w;
@@ -714,9 +721,9 @@ void        GLClientActiveTextureARB(GLcontext context, GLenum unit);
 void MGLDrawMultitexBuffer (GLcontext context, GLenum BSrc, GLenum BDst, GLenum TexEnv);
 
 /*
- * mglq3's extensions, called through the
- * mglSetPointer()/mglClearPointer() macros. Thin wrappers around
- * vid_Pointer/vid_DeletePointer -- see context.c.
+ * Blank the mouse pointer over the context's input window, and give the
+ * normal one back; called through the mglSetPointer()/mglClearPointer()
+ * macros. Thin wrappers around vid_Pointer/vid_DeletePointer -- see context.c.
  */
 void MGLSetPointer(GLcontext context);
 void MGLClearPointer(GLcontext context);
@@ -843,7 +850,7 @@ void        GLTexParameteri(GLcontext context, GLenum target, GLenum pname, GLin
 /* The vector forms, which GL_TEXTURE_BORDER_COLOR needs, and the texture
  * queries. A program linked with the driver archive has them as
  * glTexParameterfv/iv and glGetTexParameterfv/iv below; a library client
- * through dispatch slots 233-236 (built against a header with them). */
+ * through dispatch slots 233-236. */
 void        GLTexParameterfv(GLcontext context, GLenum target, GLenum pname, const GLfloat *params);
 void        GLTexParameteriv(GLcontext context, GLenum target, GLenum pname, const GLint *params);
 void        GLGetTexParameterfv(GLcontext context, GLenum target, GLenum pname, GLfloat *params);
@@ -919,7 +926,6 @@ void        mglProposeCloseDesktop(GLboolean closeme);
 GLboolean   MGLResizeContext(GLcontext context, GLsizei width, GLsizei height);
 void        MGLSetState(GLcontext context, GLenum cap, GLboolean state);
 void        MGLSpecialFunc(GLcontext context, SpecialHandlerFn s);
-void        MGLSwitchBuffer(GLcontext context, int bufnr);
 void        MGLSwitchDisplay(GLcontext context);
 void        MGLTexMemStat(GLcontext context, GLint *Current, GLint *Peak);
 void        MGLUnlockDisplay(GLcontext context);
@@ -963,7 +969,7 @@ void        GLUPerspective(GLfloat fovy, GLfloat aspect, GLfloat znear, GLfloat 
 #define GLU_INVALID_OPERATION       100904
 
 /* gluQuadricCallback's `which`. GLU defines exactly one callback for a quadric
- * and this is it (glu.h:97). */
+ * and this is it. */
 #define GLU_ERROR          100103
 
 /*
@@ -979,10 +985,9 @@ typedef struct GLUquadricObj_t GLUquadricObj;
 typedef GLUquadricObj GLUquadric;
 
 /*
- * gluQuadricCallback's function argument, DELIBERATELY UNPROTOTYPED, which is
- * what GLU does: its `_GLUfuncptr` is `void (*)()` (glu.h), so an application
- * passing its own `void f(GLenum)` -- the shape every GLU example uses -- needs
- * no cast. A concrete `void (*)(GLint)` here would make the normal usage warn.
+ * gluQuadricCallback's function argument, UNPROTOTYPED as GLU's own
+ * `_GLUfuncptr` (`void (*)()`) is, so an application passing its own
+ * `void f(GLenum)` -- the shape every GLU example uses -- needs no cast.
  * Named MGLUfuncptr rather than _GLUfuncptr so that a client including a real
  * glu.h as well does not hit a duplicate typedef.
  */
@@ -1009,27 +1014,23 @@ void        GLUDisk(GLUquadricObj *q, GLdouble inner, GLdouble outer, GLint slic
  * glNewList..glEndList keeps is the contents of the vertex and normal buffers
  * that the enclosed glBegin/glEnd blocks produced, plus the primitive and the
  * draw function chosen for each; glCallList replays a batch by pointing the
- * context's buffers at the captured arrays and running the ordinary GLEnd path.
+ * context's buffers at the captured arrays and running the ordinary GLEnd path,
+ * so a replayed block costs one GLEnd and no call per vertex. Outside a block a
+ * list also records glColor, glNormal, glBindTexture, glRasterPos,
+ * glPixelZoom, glBitmap, glDrawPixels, glPolygonStipple and glCallList; any
+ * other call is not recorded and acts when it is made.
  *
- * The reason is measurable rather than stylistic: glxsglut's scene03 list is
- * a single glBegin(GL_QUADS) block of 127*127*4 = 64,516 vertices. A command
- * stream would replay 64,516 glVertex3f calls every frame. The batch design
- * replays none, and reuses d_DrawQuads' existing 4-slot flat-colour batching
- * untouched.
- *
- * Two things a caller must know, because they are consequences of the design
- * rather than oversights:
+ * Two things a caller must know:
  *
  *   - CAPACITY. The capture can only hold what the vertex buffer held. The
- *     buffer grows with the block up to MGL_VB_GROW_MAX vertices, so scene03's
- *     64,516 fits; a block larger than that is truncated at capture exactly as
- *     it would be when drawn directly, with GL_OUT_OF_MEMORY flagged.
+ *     buffer grows with the block up to MGL_VB_GROW_MAX vertices; a block
+ *     larger than that is truncated at capture exactly as it would be when
+ *     drawn directly, with GL_OUT_OF_MEMORY flagged.
  *
  *   - NOT BAKED. Nothing is pre-transformed. Texture coordinates generated by
  *     GL_SPHERE_MAP texgen come from the modelview in force at REPLAY time, and
  *     the current colour likewise, so a list drawn under a rotating modelview
- *     still animates. Baking would have broken exactly that: scene06's ship is
- *     sphere-mapped and rotates every frame.
+ *     still animates.
  * ========================================================================== */
 
 /*
@@ -1057,11 +1058,11 @@ void        GLCallList(GLcontext context, GLuint list);
  * LIGHTING
  *
  * GL 1.1 fixed-function lighting. The per-vertex lit colour is computed by a
- * QPU VERTEX shader, not on the CPU: the shader occupies a reclaimed dead
- * shader slot and writes the lit colour out on the varying the smooth shaders
- * already carry, so a lit draw costs no new attribute record and no new
- * varying. What stays on the CPU is this state, its defaults, and the
- * light x material fold that turns it into the shader's uniform tail.
+ * QPU VERTEX shader, not on the CPU: the shader occupies its own slot and
+ * writes the lit colour out on the varying the smooth shaders carry, so a lit
+ * draw costs no new attribute record and no new varying. What stays on the CPU
+ * is this state, its defaults, and the light x material fold that turns it
+ * into the shader's uniform tail.
  *
  * GL_LIGHT_MODEL_TWO_SIDE IS implemented, by the emitter: the vertex stage has
  * no facing input and no front/back varying select, so a lit two-sided
@@ -1075,15 +1076,16 @@ void        GLCallList(GLcontext context, GLuint list);
  * shape. It is paid only by a draw that enables it; see glColorMaterial.
  *
  * GL_SPECULAR is consumed: the lit shaders add the specular product times
- * (N.H)^shininess, viewer at infinity, only where N.L > 0.
+ * (N.H)^shininess, only where N.L > 0, with the viewer at infinity or, under
+ * GL_LIGHT_MODEL_LOCAL_VIEWER, at the eye.
  * ========================================================================== */
 
 /*
  * The lighting tokens, GL's own values.
  *
- * Do not be alarmed by 0x4000 appearing twice in this header: the other one is
- * GLROT_011, a bit in the matrix-flags family (GLROT_* above), which is not a
- * GLenum token and is never compared against one.
+ * GL_LIGHT0's 0x4000 is also GL_COLOR_BUFFER_BIT, a glClear mask bit, and
+ * GLROT_011, a bit in the matrix-flags family (GLROT_* above); neither is
+ * ever compared against a light.
  *
  * GL_FRONT, GL_BACK and GL_FRONT_AND_BACK are defined above.
  */
@@ -1127,8 +1129,10 @@ void        GLCallList(GLcontext context, GLuint list);
 
 /* GL_EXT_separate_specular_color (GL 1.2): glLightModel's colour control. The
  * secondary colour is added after the texture for a lit textured GL_MODULATE
- * draw without colour material, fog or alpha test; other lit draws keep the
- * single colour. */
+ * draw that the one-light shader lights (one light, not a spot, no distance
+ * attenuation, no local viewer), without colour material, multitexture, real
+ * w, fog, alpha test or smooth points; other lit draws keep the single
+ * colour. */
 #define GL_LIGHT_MODEL_COLOR_CONTROL     0x81F8
 #define GL_LIGHT_MODEL_COLOR_CONTROL_EXT 0x81F8
 #define GL_SINGLE_COLOR                  0x81F9
@@ -1221,8 +1225,6 @@ void *      MGLCreateContextFromWindow(struct Window *window);
  *
  * Returns NULL on failure. The MGLTerm shutdown-order note above applies here
  * too if the host uses the driver's IntuitionBase.
- *
- * This is MiniGLV3D's own API.
  */
 void *      MGLCreateContextFromBitMap(struct BitMap *bitmap);
 
@@ -1273,22 +1275,12 @@ void        GLMultiDrawArrays(GLcontext context, GLenum mode, const GLint *first
 ** GLcontext -- the struct's layout is the library's business alone, and
 ** structSize guards the one thing a client does depend on, the dispatch table.
 **
-** THERE IS NO SECOND PATH HERE. A USE_MGLAPI alternative that inlined the hot
-** entry points into the caller would be a compatibility surface no build
-** compiles, so nothing would keep it honest -- and its glArrayElement must
-** carry both the UsedArrayElement flag and the texcoord snapshot, either of
-** which fails silently: the first loses the geometry outright, the second
-** stamps a whole strip with one corner's texcoord. Every GLcontext change
-** would have to reason about it.
-**
 ** THE SWITCH ITSELF IS LOAD-BEARING: <libraries/minigl_dispatch.h> defines
 ** USE_MGLAPI around its own includes and restores it afterwards, so that these
 ** macros are suppressed and its dispatch wrappers define the gl* names instead.
 ** A library client must not get GLFoo(mini_CurrentContext, ...) -- that compiles
 ** this driver's context layout into the client. The block below is guarded that
-** way, as <mgl/glut.h> guards its glut* block, so the client copy of this header
-** needs no divergence from this one -- it is kept in step by copying this one
-** over it.
+** way, as <mgl/glut.h> guards its glut* block.
 */
 
 /*
@@ -1884,7 +1876,6 @@ void        GLGetPolygonStipple(GLcontext context, GLubyte *mask);
 #define mglCreateContext(offx, offy, w, h) (mini_CurrentContext = MGLCreateContext(offx, offy, w,h))
 
 #define mglResizeContext(width, height) MGLResizeContext(mini_CurrentContext, width, height)
-#define mglSwitchBuffer(bufnr) MGLSwitchBuffer(mini_CurrentContext, bufnr)
 #define mglDeleteContext() MGLDeleteContext(mini_CurrentContext)
 #define mglGetWindowHandle() MGLGetWindowHandle(mini_CurrentContext)
 #define mglGetInputWindowHandle() MGLGetInputWindowHandle(mini_CurrentContext)
@@ -1922,7 +1913,8 @@ void        GLGetPolygonStipple(GLcontext context, GLubyte *mask);
 #define glTexEnviv(target, pname, param) GLTexEnvi(mini_CurrentContext, target, pname, *(param))
 
 /* A four-float entry point of its own: GL_TEXTURE_ENV_COLOR cannot be carried
- * by the integer spelling, and GL_BLEND needs that colour. */
+ * by the integer spelling, and GL_BLEND and GL_COMBINE's GL_CONSTANT need that
+ * colour. */
 #define glTexEnvfv(target, pname, param) GLTexEnvfv(mini_CurrentContext, target, pname, param)
 
 #define glTexParameteri(target, pname, param) GLTexParameteri(mini_CurrentContext, target, pname, param)
@@ -2015,13 +2007,11 @@ void        GLGetPolygonStipple(GLcontext context, GLubyte *mask);
  *
  * Pure aliases onto entry points that already exist, which is why they need no
  * dispatch slot: 1-component texcoords default t to 0, 3-component ones pass r
- * and the driver drops it, 2-component vertices go to the 2f entry point and
- * 3-component ones default w to 1. Vector forms expand elementwise, there being
- * no GL*4dv entry point to call.
+ * with q 1 to the 4f entry point, 2-component vertices go to the 2f entry point
+ * and 3-component ones default w to 1. Vector forms expand elementwise, there
+ * being no GL*4dv entry point to call.
  *
- * Both linkages must carry every one of these spellings, and 44 macros here
- * plus 44 more in <libraries/minigl_dispatch.h> are too many to keep in step by
- * eye.
+ * Both linkages carry every one of these spellings.
  */
 #define glTexCoord1d(s) GLTexCoord2f(mini_CurrentContext, (GLfloat)(s), 0.f)
 #define glTexCoord1dv(v) GLTexCoord2f(mini_CurrentContext, (GLfloat)(v)[0], 0.f)
