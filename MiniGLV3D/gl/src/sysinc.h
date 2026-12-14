@@ -66,7 +66,7 @@
  * this is an "undefined reference" link failure. `static inline` always
  * provides a real per-TU callable definition (so -O0 links), while
  * remaining eligible for inlining at -O2/-O3. Every INLINE-marked
- * function in this codebase (draw.c's v_Transform/PrepTexCoords,
+ * function in this codebase (draw.c's v_EnsureTransformState/PrepTexCoords,
  * matrix.c's m_Mult/m_MatCopy/etc.) is only ever called from within its
  * own defining .c file, so static linkage loses nothing. Other compilers
  * keep plain `inline`, which relies on the compiler emitting an

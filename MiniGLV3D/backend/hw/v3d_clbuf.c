@@ -47,13 +47,11 @@ void* v3d_cl_claim_grow(V3DDevice* device, v3d_mem* mem, v3d_static_buffer* buf,
     }
     g_mglv3d_state_buf_grows++;
 
-    /* Flush the old block before retiring it. Growth drops the frame at 14
-     * of the 20 call sites -- those inside draw.c's two capacity-checked
-     * windows, the index-buffer claim and the fragment-uniform sequence of
-     * gl_EmitPrimitiveV3DEx. At the other six (draw.c's default-values,
-     * position and texcoord claims, and v3d_texture.c's two) the frame is
-     * submitted, and every earlier draw's data plus the texture-state cache
-     * still point into this old block. v3d_context_flush_for_dma flushes only
+    /* Flush the old block before retiring it. Growth drops the frame when it
+     * lands inside a draw's index-buffer claim or fragment-uniform sequence
+     * (frame_corrupted, v3d_context.h); anywhere else the frame is submitted,
+     * and every earlier draw's data plus the texture-state cache still point
+     * into this old block. v3d_context_flush_for_dma flushes only
      * the block buf->start points to at present time -- the new one -- so
      * without this flush the GPU could read the old block's contents stale
      * from the CPU cache. [start, used) covers every claim ever returned from

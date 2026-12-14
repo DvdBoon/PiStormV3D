@@ -1724,15 +1724,16 @@ void m_CombineMatrices(GLcontext context)
 void m_PrintMatrix(Matrix *pA)
 {
 #ifdef DEBUG
-   #define a(x) (pA->v[OF_##x])
-   D(("Matrix at 0x%lX\n", (ULONG)pA));
-   D(("    | %3.6f %3.6f %3.6f %3.6f |\n",
+   /* In thousandths: D() is kprintf, whose RawDoFmt has no float conversion. */
+   #define a(x) ((LONG)(pA->v[OF_##x] * 1000.0f))
+   D(("Matrix at 0x%lX, elements in thousandths\n", (ULONG)pA));
+   D(("    | %ld %ld %ld %ld |\n",
       a(11), a(12), a(13), a(14)));
-   D(("    | %3.6f %3.6f %3.6f %3.6f |\n",
+   D(("    | %ld %ld %ld %ld |\n",
       a(21), a(22), a(23), a(24)));
-   D(("A = | %3.6f %3.6f %3.6f %3.6f |\n",
+   D(("A = | %ld %ld %ld %ld |\n",
       a(31), a(32), a(33), a(34)));
-   D(("    | %3.6f %3.6f %3.6f %3.6f |\n",
+   D(("    | %ld %ld %ld %ld |\n",
       a(41), a(42), a(43), a(44)));
    #undef a
 #endif

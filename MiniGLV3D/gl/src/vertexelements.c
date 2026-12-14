@@ -202,7 +202,6 @@ static __attribute__((noinline)) void GatherVertexFromIndex(GLcontext context, i
 		w = (context->ArrayPointer.vertexsize >= 4) ? v_LoadFloat(&vsrc[3], le) : 1.0f;
 	}
 
-	dst->bx = x; dst->by = y; dst->bz = z; dst->bw = w;
 	dst->v.x = x; dst->v.y = y; dst->v.z = z; dst->v.w = w;
 
 	/* GL_NORMAL_ARRAY, indexed by the SAME srcIndex the position used -- see

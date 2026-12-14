@@ -84,14 +84,10 @@ int g_mglv3d_first_colour_vertex = 0;
 
 void GLBegin(GLcontext context, GLenum mode)
 {
-	context->CurrentTexQValid = GL_FALSE;
-	/* CurrentTexQValid (Surgeon's, in MiniGL) is cleared here and set only
-	 * by glTexCoord4f. CurTexQ0, the q GLVertex4f latches into every vertex,
-	 * is reset wherever CurrentTexQValid is, so a glTexCoord4f's q does not
-	 * carry into the next block. GL would carry the current q across
-	 * glBegin, but this driver treats q as per-block. The only reader of
-	 * CurrentTexQValid is hclip.c, part of the CPU clipper, which has no
-	 * callers (see GLVertex4f). */
+	/* CurTexQ0, the q GLVertex4f latches into every vertex, is reset here,
+	 * so a glTexCoord4f's q does not carry into the next block. GL would
+	 * carry the current q across glBegin, but this driver treats q as
+	 * per-block. */
 	context->CurTexQ0 = 1.0f;
 	context->VertexBufferPointer = 0;
 	/* Units 2 and 3's per-vertex coordinates start again with the block
@@ -231,6 +227,13 @@ void GLArrayElement(GLcontext context, GLint i)
 
 void GLEnd(GLcontext context)
 {
+	/* No glBegin open: nothing to draw. A draw leaves VertexBufferPointer as
+	 * it was, so without this a second glEnd, or one after an array draw,
+	 * would draw the leftover vertices again. GL records GL_INVALID_OPERATION
+	 * here; this records nothing (mgl.doc, glEnd). */
+	if (context->CurrentPrimitive == GL_BASE)
+		return;
+
 	if(context->VertexBufferPointer == 0)
 	{
 		context->SkinLogN = 0;
@@ -748,7 +751,6 @@ void GLTexCoord4f(GLcontext context, GLfloat s, GLfloat t, GLfloat r, GLfloat q)
 		context->CurTexU0 = s;
 		context->CurTexV0 = t;
 		context->CurTexQ0 = 1.0f;
-		context->CurrentTexQValid = GL_TRUE;
 		context->CurrentTexS = s;
 		context->CurrentTexT = t;
 		if (r != context->CurTexR[0])
@@ -773,7 +775,6 @@ void GLTexCoord4f(GLcontext context, GLfloat s, GLfloat t, GLfloat r, GLfloat q)
 	context->CurTexU0 = s / q;
 	context->CurTexV0 = t / q;
 	context->CurTexQ0 = q;
-	context->CurrentTexQValid = GL_TRUE;
 	context->CurrentTexS = s;
 	context->CurrentTexT = t;
 }
@@ -1052,10 +1053,6 @@ void GLVertex4f(GLcontext context, GLfloat x, GLfloat y, GLfloat z, GLfloat w)
 
 	thisvertex.v.u1 = context->CurTexU1;
 	thisvertex.v.v1 = context->CurTexV1;
-
-	/* .bx/.by/.bz/.bw are not written: the CPU clipping path (hclip.c/aclip.c,
-	 * v_Transform) is what reads them, so enabling it needs these four stores
-	 * back. */
 
 	/* Raw object-space position, what draw.c feeds the vertex shaders --
 	 * see this file's header comment. */

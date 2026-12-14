@@ -52,15 +52,6 @@
  * uniform's M_00..M_33 naming (v3d_my_uniforms, below) is derived in
  * gl_EmitPrimitiveV3DEx's own uniform-setup comment.
  *
- * gl_EmitPrimitiveV3D's use_clip_space parameter is the exception: with
- * it set, the emitter reads `.bx/.by/.bz` (clip-space) instead of
- * `.v.x/y/z` and feeds an IDENTITY matrix instead of
- * context->CombinedMatrix -- the position is already transformed, so
- * transforming it again would double-apply the matrix. dh_DrawPoly/
- * dh_DrawLine (hclip.c's two terminal calls) use this path for vertices
- * that only exist as clip-space interpolation results and have no
- * object-space value to hand the shader otherwise.
- *
  * v3d_my_uniforms/byteswap64/g_default_values_buff -- duplicated here
  * rather than shared; there is no backend header that declares them.
  */
@@ -101,9 +92,6 @@ static inline void swap_float32_into_inline(void *dst, float val)
 
 
 extern void gl_FrameBegin(GLcontext context); /* context.c */
-extern void hc_ClipAndDrawPoly(GLcontext context, MGLPolygon *poly, ULONG or_codes); /* hclip.c */
-extern void hc_ClipAndDrawLine(GLcontext context, MGLPolygon *poly, ULONG or_codes); /* hclip.c */
-extern GLboolean hc_DecideFrontface(GLcontext context, MGLVertex *v0, MGLVertex *v1, MGLVertex *v2); /* hclip.c */
 extern void m_CombineMatrices(GLcontext context); /* matrix.c */
 extern void m_BuildInverted(GLcontext context); /* matrix.c */
 extern int g_mgl_mtex_flush_pending; /* texture.c */
@@ -191,8 +179,6 @@ static void d_DrawWireframeLocked(GLcontext, int, GLenum, const GLvoid *, int);
  * Surgeon addition upstream: a vertex-array path for unclipped chains of
  * triangles) and d_DrawFlat are declared here but not ported either. */
 
-INLINE GLvoid v_Transform(GLcontext context);
-
 /*
  * GL_TEXTURE_GEN_S/T. Three modes are performed: GL_SPHERE_MAP (spherical
  * environment mapping via a reflection vector), GL_OBJECT_LINEAR and
@@ -200,24 +186,15 @@ INLINE GLvoid v_Transform(GLcontext context);
  * application supplied it -- texture.c's GLTexGeni records the requested
  * mode without judging it, and the tests below decide what is generated.
  *
- * SIMPLER than the original: that version also computed clip-space
- * position as a side effect, because it REPLACED v_Transform's own
- * position-transform branch entirely (the original's v_Transform made
- * texgen and position-transform mutually exclusive). This fork's
- * v_Transform (below) always does the position transform first, so this
- * function only needs the eye-space intermediate the reflection and
- * eye-linear formulas use, not clip-space too. Not static -- referenced
- * from v_Transform, which vbcc treats as having external linkage (INLINE,
- * not static) and won't let reference a static callee.
+ * It computes only the eye-space intermediate the reflection and
+ * eye-linear formulas use.
  *
  * Eye-space position: ModelView (CurrentMV, context.h's macro for the
  * top of the modelview stack -- NOT context->CombinedMatrix, texgen
  * needs a real eye-space intermediate the clip-space path doesn't
  * keep) applied to `.v.x/y/z/w` -- the RAW OBJECT-SPACE copy GLVertex4f
  * preserves for the vertex shader's own matrix multiply (see
- * vertexbuffer_min.c's own header comment) -- deliberately NOT
- * `.bx/.by/.bz/.bw`, which v_Transform's position-transform loop
- * overwrites with CLIP-space.
+ * vertexbuffer_min.c's own header comment).
  *
  * Eye-space normal: object-space normal (NormalBuffer[vert->normal])
  * times context->InvRot (matrix.c's m_BuildInverted -- the standard
@@ -273,8 +250,7 @@ void v_GenTexCoords(GLcontext context, int vertex)
 	int tOn = (context->TextureGenT_State == GL_TRUE);
 
 	/* GL_OBJECT_LINEAR first: s = p . (xo,yo,zo,wo), a plain dot product
-	 * against the OBJECT coordinates, which .v.x/y/z/w still hold here (the
-	 * position transform writes .bx/by/bz/bw and leaves these alone). It
+	 * against the OBJECT coordinates, which .v.x/y/z/w hold. It
 	 * needs none of the eye-space work below, and must not be gated behind
 	 * it -- the zero-length early-out further down would otherwise skip a
 	 * perfectly well-defined object-linear coordinate. */
@@ -374,8 +350,8 @@ static __attribute__((noinline)) void v_RunTexGen(GLcontext context)
 	}
 }
 
-/* The transform state every d_Draw* needs before it emits. Nothing calls
- * v_Transform, so this is the only place either job happens:
+/* The transform state every d_Draw* needs before it emits, and the only
+ * place either job happens:
  * context->CombinedMatrix, recomputed only when GL matrix state changed
  * since the last draw (gl_EmitPrimitiveV3D reads it directly to build the
  * GPU's transform uniform), and the GL_TEXTURE_GEN_S/T generation, run only
@@ -494,117 +470,6 @@ static int v_TexMatrixActive(GLcontext context, volatile v_TexMatrix *t)
 #define TEXMAT_S(act, tm, v) ((act) ? ((tm).a*(v)->v.u0 + (tm).b*(v)->v.v0 + (tm).tx) : (v)->v.u0)
 #define TEXMAT_T(act, tm, v) ((act) ? ((tm).c*(v)->v.u0 + (tm).d*(v)->v.v0 + (tm).ty) : (v)->v.v0)
 
-INLINE GLvoid v_Transform(GLcontext context)
-{
-	int i;
-
-	/* Position transform -- unconditional, regardless of texgen state,
-	 * unlike the original, where the two were mutually exclusive (see
-	 * v_GenTexCoords' own comment). */
-	if (context->CombinedValid == GL_FALSE)
-	{
-		m_CombineMatrices(context);
-	}
-
-	if (context->WOne_Hint == GL_FALSE)
-	{
-		#define a(x) (context->CombinedMatrix.v[OF_##x])
-
-		float a11 = a(11);
-		float a12 = a(12);
-		float a13 = a(13);
-		float a14 = a(14);
-		float a21 = a(21);
-		float a22 = a(22);
-		float a23 = a(23);
-		float a24 = a(24);
-		float a31 = a(31);
-		float a32 = a(32);
-		float a33 = a(33);
-		float a34 = a(34);
-		float a41 = a(41);
-		float a42 = a(42);
-		float a43 = a(43);
-		float a44 = a(44);
-
-		MGLVertex *v = &context->VertexBuffer[0];
-
-		i = context->VertexBufferPointer;
-		do
-		{
-			float x = v->bx;
-			float y = v->by;
-			float z = v->bz;
-			float w = v->bw;
-
-			v->bx = a11*x + a12*y + a13*z + a14*w;
-			v->by = a21*x + a22*y + a23*z + a24*w;
-			v->bz = a31*x + a32*y + a33*z + a34*w;
-			v->bw = a41*x + a42*y + a43*z + a44*w;
-
-			v++;
-		} while (--i);
-
-		#undef a
-	}
-	else
-	{
-		#define a(x) (context->CombinedMatrix.v[OF_##x])
-
-		float a11 = a(11);
-		float a12 = a(12);
-		float a13 = a(13);
-		float a14 = a(14);
-		float a21 = a(21);
-		float a22 = a(22);
-		float a23 = a(23);
-		float a24 = a(24);
-		float a31 = a(31);
-		float a32 = a(32);
-		float a33 = a(33);
-		float a34 = a(34);
-		float a41 = a(41);
-		float a42 = a(42);
-		float a43 = a(43);
-		float a44 = a(44);
-
-		MGLVertex *v = &context->VertexBuffer[0];
-
-		i = context->VertexBufferPointer;
-
-		do
-		{
-			float x = v->bx;
-			float y = v->by;
-			float z = v->bz;
-
-			v->bx = a11*x + a12*y + a13*z + a14;
-			v->by = a21*x + a22*y + a23*z + a24;
-			v->bz = a31*x + a32*y + a33*z + a34;
-			v->bw = a41*x + a42*y + a43*z + a44;
-
-			v++;
-		} while (--i);
-
-		#undef a
-	}
-
-	/* GL_TEXTURE_GEN_S/T -- see v_GenTexCoords' own comment for the full
-	 * account. Runs AFTER the position transform above, reading the
-	 * object-space `.v.x/y/z/w` copy (untouched by that transform, which
-	 * only writes `.bx/by/bz/bw`). */
-	if (v_TexGenActive(context))
-	{
-		if (context->InvRotValid == GL_FALSE)
-			m_BuildInverted(context);
-
-		for (i = 0; i < context->VertexBufferPointer; i++)
-		{
-			v_GenTexCoords(context, i);
-		}
-	}
-}
-
 /* Multitexture buffer. The original's bodies allocate a literal
  * W3D_VAVertex-typed buffer (Warp3D vertex-array-hardware-specific), which
  * this backend has no use for, so both are empty here. AllocMtex returns
@@ -618,11 +483,6 @@ GLboolean AllocMtex(int size)
 void FreeMtex(void)
 {
 }
-
-/* dh_DrawPoly/dh_DrawLine (hclip.c's two terminal calls for anything that
- * needs real clipping) are implemented further down, right after
- * gl_EmitPrimitiveV3D -- they call it directly (with use_clip_space=
- * GL_TRUE), so they need to come after its definition in this file. */
 
 /* Lazily assembles and uploads every shader variant's machine code, once
  * per context lifetime (backend->shaders_ready) -- a context that only ever
@@ -662,7 +522,7 @@ static const UBYTE g_shader_variant[] =
 	V3D_SHADER_VARIANT_FRAGMENT_MULTITEXTURE,                  /*  12 */
 	V3D_SHADER_VARIANT_COORDINATE_CLIPSPACE,                   /*  13 */
 	V3D_SHADER_VARIANT_VERTEX_SMOOTH_TEXTURED_CLIPSPACE,       /*  14 */
-	V3D_SHADER_VARIANT_VERTEX_MULTITEXTURE_CLIPSPACE,          /*  15 */
+	V3D_SHADER_VARIANT_COORDINATE_SKIN,                        /*  15 */
 	V3D_SHADER_VARIANT_FRAGMENT_MULTITEXTURE_DECAL,            /*  16 */
 	V3D_SHADER_VARIANT_FRAGMENT_MULTITEXTURE_REPLACE,          /*  17 */
 	V3D_SHADER_VARIANT_FRAGMENT_UNTEXTURED_ALPHATEST_GREATER,  /*  18 */
@@ -783,25 +643,24 @@ static const UBYTE g_shader_variant[] =
 	V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_SPOT_N8,               /* 131 */
 	V3D_SHADER_VARIANT_VERTEX_SMOOTH_SKIN,                        /* 132 */
 	V3D_SHADER_VARIANT_VERTEX_SMOOTH_TEXTURED_SKIN,               /* 133 */
-	V3D_SHADER_VARIANT_COORDINATE_SKIN,                           /* 134 */
-	V3D_SHADER_VARIANT_VERTEX_LIT_LOCAL_N2,                       /* 135 */
-	V3D_SHADER_VARIANT_VERTEX_LIT_LOCAL_N4,                       /* 136 */
-	V3D_SHADER_VARIANT_VERTEX_LIT_LOCAL_N8,                       /* 137 */
-	V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_LOCAL_N2,              /* 138 */
-	V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_LOCAL_N4,              /* 139 */
-	V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_LOCAL_N8,              /* 140 */
-	V3D_SHADER_VARIANT_VERTEX_LIT_REALW_SPOT_N2,                  /* 141 */
-	V3D_SHADER_VARIANT_VERTEX_LIT_REALW_SPOT_N4,                  /* 142 */
-	V3D_SHADER_VARIANT_VERTEX_LIT_REALW_SPOT_N8,                  /* 143 */
-	V3D_SHADER_VARIANT_VERTEX_LIT_REALW_LOCAL_N2,                 /* 144 */
-	V3D_SHADER_VARIANT_VERTEX_LIT_REALW_LOCAL_N4,                 /* 145 */
-	V3D_SHADER_VARIANT_VERTEX_LIT_REALW_LOCAL_N8,                 /* 146 */
-	V3D_SHADER_VARIANT_VERTEX_LIT_MULTITEXTURE_SPOT_N2,           /* 147 */
-	V3D_SHADER_VARIANT_VERTEX_LIT_MULTITEXTURE_SPOT_N4,           /* 148 */
-	V3D_SHADER_VARIANT_VERTEX_LIT_MULTITEXTURE_SPOT_N8,           /* 149 */
-	V3D_SHADER_VARIANT_VERTEX_LIT_MULTITEXTURE_LOCAL_N2,          /* 150 */
-	V3D_SHADER_VARIANT_VERTEX_LIT_MULTITEXTURE_LOCAL_N4,          /* 151 */
-	V3D_SHADER_VARIANT_VERTEX_LIT_MULTITEXTURE_LOCAL_N8,          /* 152 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_LOCAL_N2,                       /* 134 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_LOCAL_N4,                       /* 135 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_LOCAL_N8,                       /* 136 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_LOCAL_N2,              /* 137 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_LOCAL_N4,              /* 138 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_LOCAL_N8,              /* 139 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_REALW_SPOT_N2,                  /* 140 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_REALW_SPOT_N4,                  /* 141 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_REALW_SPOT_N8,                  /* 142 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_REALW_LOCAL_N2,                 /* 143 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_REALW_LOCAL_N4,                 /* 144 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_REALW_LOCAL_N8,                 /* 145 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_MULTITEXTURE_SPOT_N2,           /* 146 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_MULTITEXTURE_SPOT_N4,           /* 147 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_MULTITEXTURE_SPOT_N8,           /* 148 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_MULTITEXTURE_LOCAL_N2,          /* 149 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_MULTITEXTURE_LOCAL_N4,          /* 150 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_MULTITEXTURE_LOCAL_N8,          /* 151 */
 };
 
 /* EXACTLY ONE ENTRY PER VARIANT, checked by the compiler: a table one short
@@ -1549,22 +1408,6 @@ static void gl_EmitCullBlendState(GLcontext context, GLboolean smooth, GLboolean
  * or IndexedPrimList on the indexed path: the attribute-record and
  * shader-binding logic below is identical whatever the primitive shape.
  * `count` is the vertex count for the whole batch.
- *
- * use_clip_space: when GL_TRUE, the emitter reads `.bx/.by/.bz` (clip-space,
- * as produced by hclip.c's clip-plane interpolation) instead of `.v.x/y/z`
- * (raw object-space), and feeds an IDENTITY matrix instead of
- * context->CombinedMatrix -- the position is already transformed, so
- * transforming it again would double-apply the matrix. Used by
- * dh_DrawPoly/dh_DrawLine (hclip.c's clipped-primitive terminal calls) for
- * vertices that only exist as clip-space interpolation results and have no
- * object-space value to hand the shader otherwise. See this file's header
- * comment for the vertex pipeline background.
- *
- * A real per-vertex w reaches the shader only where the draw is also
- * combined or multitextured: those shapes declare a 4-component position
- * record and take a clip-space coordinate shader. A flat or smooth-only
- * clip-space draw packs 3 components, so the identity matrix leaves w at 1
- * and the vertex's real .bw is not used.
  */
 /* Draws per FRAGMENT shader slot, so a run says which shaders a game runs
  * rather than leaving it to inference from the hot-shader counters. Read and
@@ -2035,10 +1878,10 @@ int g_mglv3d_beswap = 0;
  * few shapes: gathering a draw that did not need it costs time, not gathering
  * one that did costs the frame.
  *
- * The emitter's two remaining terms are structural here rather than tested --
+ * The emitter's remaining term is structural here rather than tested --
  * mglv3d_direct_arrays requires a 3-component position, which forces
  * g_mglv3d_vb_gather to 1 so d_HasRealW never runs and needs_real_w stays
- * GL_FALSE; and d_DrawTrianglesLocked passes use_clip_space=GL_FALSE. */
+ * GL_FALSE. */
 int mglv3d_direct_shape(GLcontext context)
 {
 	volatile v_TexMatrix texmat;
@@ -2511,8 +2354,7 @@ static __attribute__((noinline)) void d_BuildShaderRecord(V3DContext* backend, v
 	 * shader) go to 4, since BOTH real-w shaders read the real w, and this
 	 * shifts every later attribute record's VPM offset by +1, matching
 	 * g_coordinate_shader_clipspace_assembly/
-	 * g_vertex_shader_smooth_textured_clipspace_assembly/
-	 * g_vertex_shader_multitexture_clipspace_assembly's own shifted
+	 * g_vertex_shader_smooth_textured_clipspace_assembly's own shifted
 	 * ldvpmv_in offsets (v3d_assembler.c). */
 	if (needs_real_w)
 	{
@@ -2661,7 +2503,7 @@ typedef struct
 
 /* The vertex and coordinate uniform blocks. Their 80 bytes are a function of
  * CombinedMatrix (tracked by g_mglv3d_combined_serial: m_CombineMatrices is
- * its only writer and bumps it), use_clip_space, sx, sy, sz, az and FPCR
+ * its only writer and bumps it), sx, sy, sz, az and FPCR
  * (sx*2.0f rounds only on overflow, but it is an FPU result).
  *
  * A LIT draw appends a uniform tail, so the key carries three more terms:
@@ -2683,7 +2525,7 @@ typedef struct
 	ULONG   serial, fpcr, sx, sy, sz, az;
 	ULONG   vu, cu;
 	ULONG   light_serial, light_mask;
-	int     clip, lit_key, valid;
+	int     lit_key, valid;
 } d_vu_memo;
 
 /* The ClipWindow rectangle and the viewport UWORDs: pure functions of these
@@ -3135,7 +2977,7 @@ static __attribute__((noinline)) ULONG d_SkinUniforms(GLcontext context, V3DCont
 	return (ULONG)u;
 }
 
-static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count, UBYTE primType, GLboolean use_clip_space, int chunk_size, const mglv3d_indexed_draw *ix)
+static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count, UBYTE primType, int chunk_size, const mglv3d_indexed_draw *ix)
 {
 	V3DContext* backend = &context->backend;
 	UWORD* idxbuf = NULL;
@@ -3229,8 +3071,6 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	GLboolean env_add;
 	GLboolean env_blend;
 	GLboolean env_decal;
-	GLboolean clipspace_combined;
-	GLboolean clipspace_multitextured;
 	GLboolean lit;
 	int lit_n;
 	int lit_spot;
@@ -3456,33 +3296,12 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	 * by the GPU, however correctly it is bound in GL state. */
 	combined = (smooth && textured && !multitextured && !smooth_alphatest) ? GL_TRUE : GL_FALSE;
 
-	/* Clip-space vertices (dh_DrawPoly/dh_DrawLine, use_clip_space==TRUE)
-	 * need a REAL per-vertex w (`.bw`) instead of every other variant's
-	 * hardcoded w=1.0 -- see this function's own header comment and
-	 * v3d_assembler.c's comments on g_coordinate_shader_clipspace_assembly/
-	 * g_vertex_shader_smooth_textured_clipspace_assembly for the design.
-	 * Only the combined (smooth+textured) shape takes that path here; the
-	 * multitextured one has its own flag just below. Any other
-	 * use_clip_space case -- flat, smooth-only, and smooth+textured with the
-	 * alpha test on -- falls back to the
-	 * w=1.0-hardcoded shaders below, which is correct as long as w really is
-	 * 1 -- it is, for a purely affine ModelView with no projective
-	 * transform. */
-	clipspace_combined = (use_clip_space && combined) ? GL_TRUE : GL_FALSE;
-
-	/* The same real-w path, for multitextured clip-space vertices -- see
-	 * g_vertex_shader_multitexture_clipspace_assembly's own comment
-	 * (v3d_assembler.c). Mutually exclusive with clipspace_combined by
-	 * construction, since `combined` excludes `multitextured` above. */
-	clipspace_multitextured = (use_clip_space && multitextured) ? GL_TRUE : GL_FALSE;
-
-	/* Real w for ordinary (non-clip-space) combined draws: an app that calls
+	/* Real w for combined draws: an app that calls
 	 * glVertex4f with a genuine w != 1.0 (GLVertex2f/GLVertex3fv always route
 	 * through GLVertex4f with a hardcoded 1.0f, so this is a
-	 * zero-false-positive signal -- see vertexbuffer_min.c) gets the same
-	 * real-w coordinate/vertex shader pair the clip-space path above uses,
-	 * verbatim; it is correct for any CombinedMatrix, not only an identity or
-	 * affine one. Recomputed fresh every draw call, with no cached or sticky
+	 * zero-false-positive signal -- see vertexbuffer_min.c) gets the
+	 * real-w coordinate/vertex shader pair (slots 13 and 14); it is correct
+	 * for any CombinedMatrix, not only an identity or affine one. Recomputed fresh every draw call, with no cached or sticky
 	 * flag -- the same "rebuild from real GL state" convention fog_Set uses.
 	 * Only `combined` and its `smooth_alphatest` refinement are covered;
 	 * every other shape hardcodes w=1.0.
@@ -3503,7 +3322,7 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	seq = (indices == s_seq);
 
 	draw_has_real_w = GL_FALSE;
-	if ((combined || smooth_alphatest) && !use_clip_space)
+	if (combined || smooth_alphatest)
 	{
 		/* One of three answers, and a scan only where a 4-component position
 		 * array leaves no other way -- see g_mglv3d_vb_gather above. */
@@ -3518,9 +3337,9 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	 * `|| smooth_alphatest`, any smooth+textured draw with GL_ALPHA_TEST
 	 * enabled would lose the real-w/q perspective mechanism entirely
 	 * (needs_real_w collapses to false) and fall back to affine mapping. */
-	real_w_combined = (!use_clip_space && (combined || smooth_alphatest) && draw_has_real_w) ? GL_TRUE : GL_FALSE;
+	real_w_combined = ((combined || smooth_alphatest) && draw_has_real_w) ? GL_TRUE : GL_FALSE;
 
-	needs_real_w = (clipspace_combined || clipspace_multitextured || real_w_combined) ? GL_TRUE : GL_FALSE;
+	needs_real_w = real_w_combined;
 
 	/* GL_FOG and GL_ALPHA_TEST. fog_Set's sync (fog.c) is done fresh here,
 	 * the same "rebuild from real GL state every draw call" pattern already
@@ -3681,14 +3500,13 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	 * discard, so what it needs is the smooth-shape shader family, not a lit
 	 * twin -- see lit_alphatest below.
 	 */
-	/* TWO EXCLUSIONS, both VERTEX-stage. Multitexture has its own vertex
+	/* ONE EXCLUSION, VERTEX-stage. Multitexture has its own vertex
 	 * shader AND its fragment shaders take a flat colour from uniforms with no
 	 * varying to put a lit one in, so that shape needs work on both stages.
-	 * Clip-space positions route to their own vertex shaders too.
 	 *
 	 * A REAL W IS NOT ONE: real_w_combined requires `combined` or
 	 * `smooth_alphatest`, both textured, and this predicate still excludes
-	 * multitextured and clip space -- so for a lit draw needs_real_w can only
+	 * multitextured -- so for a lit draw needs_real_w can only
 	 * mean that one shape, and VERTEX_LIT_REALW covers it. Its fragment side
 	 * needs nothing, a fragment shader seeing only interpolated varyings.
 	 *
@@ -3712,8 +3530,7 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	 * primary colour, but it is left out of the gate until decal exists rather
 	 * than special-cased. */
 	lit = (context->Lighting_State
-	       && (!multitextured || (!fog && multitex_env == 0))
-	       && !use_clip_space) ? GL_TRUE : GL_FALSE;
+	       && (!multitextured || (!fog && multitex_env == 0))) ? GL_TRUE : GL_FALSE;
 
 	/* GL_COLOR_MATERIAL only means anything on a draw that is actually lit, and
 	 * every lit shape has a colour-material twin, so there is no exclusion here
@@ -3756,7 +3573,7 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	 * records), a colour-material one's as cm (D_SR_VBOCOL). */
 	if (s_vbo)
 	{
-		if (use_clip_space || needs_real_w || ix != NULL || smooth_point || multitextured ||
+		if (needs_real_w || ix != NULL || smooth_point || multitextured ||
 		    (colormaterial && !s_vbo->cm) || (s_vbo->skin && lit) ||
 		    (!lit && smooth && !s_vbo->colour) || (lit && !smooth) ||
 		    (textured && !s_vbo->tex) ||
@@ -3780,7 +3597,7 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	 * cut-outs, has a shader with the colour and one without; the other
 	 * compare functions draw untested.
 	 *
-	 * GL_MODULATE on both units only, no fog, no clip space or real w: the
+	 * GL_MODULATE on both units only, no fog, no real w: the
 	 * colour shaders are the modulate combine, and the other shapes have
 	 * their own shaders without a colour input. A draw that is not
 	 * multitextured stops at the first test, one in another environment at
@@ -3790,7 +3607,7 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	mt_alphatest = GL_FALSE;
 	mt_bits = 0;
 	if (multitextured && context->TexEnv[0] == GL_MODULATE && context->TexEnv[1] == GL_MODULATE
-	    && !lit && !fog && !use_clip_space && !needs_real_w)
+	    && !lit && !fog && !needs_real_w)
 	{
 		mt_alphatest = (context->backend.alpha_test_enable == GL_TRUE &&
 		                context->backend.alpha_func == V3D_ALPHAFUNC_GREATER) ? GL_TRUE : GL_FALSE;
@@ -3808,10 +3625,9 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	{
 		s_lit_excl_said = 1;
 		D(("gl_EmitPrimitiveV3DEx: lighting is on but this draw renders UNLIT -- no "
-		   "lit variant exists for its shape. multitextured=%ld env=%ld fog=%ld "
-		   "clip_space=%ld. Said once per run.\n",
-		   (LONG)multitextured, (LONG)multitex_env, (LONG)fog,
-		   (LONG)use_clip_space));
+		   "lit variant exists for its shape. multitextured=%ld env=%ld fog=%ld. "
+		   "Said once per run.\n",
+		   (LONG)multitextured, (LONG)multitex_env, (LONG)fog));
 	}
 
 	/* THE LIT SHAPE'S ALPHA TEST. A lit draw's fragment stage is smooth
@@ -3989,9 +3805,9 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	 * the gather it skipped -- so NOTHING MAY BE ADDED HERE. A condition this
 	 * side knows and that side does not would decline a draw whose vertices
 	 * were never gathered, and the pack would run on whatever the previous draw
-	 * left behind. The two terms kept are the ones that side cannot see, and
-	 * both are structurally GL_FALSE on this path (see mglv3d_direct_shape). */
-	direct = (g_mglv3d_direct != 0) && !needs_real_w && !use_clip_space;
+	 * left behind. The term kept is the one that side cannot see, and it is
+	 * structurally GL_FALSE on this path (see mglv3d_direct_shape). */
+	direct = (g_mglv3d_direct != 0) && !needs_real_w;
 	direct_rec = direct;
 	/* A buffer-object draw (s_vbo), behind this one test so a draw without
 	 * buffers pays nothing more: in colour mode the direct path's records,
@@ -4079,16 +3895,11 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	}
 
 	/* Position attribute (attr0) -- raw object-space, from `.v.x/y/z`
-	 * (vertexbuffer_min.c's GLVertex4f), NOT `.bx/.by/.bz`, which is
-	 * clip-space. use_clip_space flips this to `.bx/.by/.bz` for
-	 * dh_DrawPoly/dh_DrawLine's clip-interpolated vertices -- see this
-	 * function's own header comment.
+	 * (vertexbuffer_min.c's GLVertex4f).
 	 *
 	 * needs_real_w widens posbuf to 4 real components (x,y,z,w) so the
 	 * real-w coordinate/vertex shaders can read a genuine w instead of the
-	 * hardcoded 1.0 every other variant's path relies on. Its three inputs
-	 * are mutually exclusive by construction, so this one check covers all
-	 * of them. */
+	 * hardcoded 1.0 every other variant's path relies on. */
 	/* Lock-aware draw: a later draw of the same lock reuses the positions the
 	 * first one packed (s_lockpos).
 	 *
@@ -4118,7 +3929,7 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 		                  (g_mglv3d_direct_base * context->ArrayPointer.vertexstride));
 		pos_cached = GL_TRUE;
 	}
-	else if (ix != NULL && !needs_real_w && !use_clip_space && !lit &&
+	else if (ix != NULL && !needs_real_w && !lit &&
 	    s_lockpos.buf != NULL &&
 	    s_lockpos.epoch == g_mglv3d_lock_epoch &&
 	    s_lockpos.gen == g_v3d_cl_generation &&
@@ -4182,11 +3993,11 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	 * one place. */
 	float real_w_scale = 1.0f;
 
-	if (!use_clip_space && !needs_real_w)
+	if (!needs_real_w)
 	{
 		/* The common case in its own loop: object-space x,y,z, exactly what
-		 * the loop below writes for it, without its per-vertex clip-space and
-		 * real-w tests or the q compare only the real-w path uses. */
+		 * the loop below writes for it, without its per-vertex real-w test or
+		 * the q compare only the real-w path uses. */
 		FLOAT* p = posbuf;
 
 		if (seq)
@@ -4208,109 +4019,89 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	{
 		MGLVertex* v = &vb[indices[i]];
 		float px, py, pz, pw;
-		if (use_clip_space)
+		/* Prefer `.q` (glTexCoord4f) over `.v.w` (glVertex4f) when
+		 * `.q` is real -- a caller that sets its perspective factor
+		 * with glTexCoord4f and then calls glVertex3f leaves `.v.w`
+		 * at 1.0, so `.q` is its only carrier. This is a per-VERTEX
+		 * choice, not a per-draw one, so a batch mixing
+		 * glVertex4f-real-w vertices with glTexCoord4f-real-q
+		 * vertices is handled correctly without a second flag family.
+		 *
+		 * `.q` is a RECIPROCAL depth (1/w), not w itself, unlike
+		 * glVertex4f's w, which IS true w and feeds this mechanism
+		 * as-is. Feeding q straight through would make w_s (the
+		 * shader's output w) equal q = 1/w, so `recip` = 1/w_s would
+		 * come out as w instead of 1/w -- perspective correction with
+		 * an inverted depth factor, which overshoots worse than no
+		 * correction at all. True w = 1/q is recovered here first. */
+		GLboolean w_from_q = (v->q != 1.0f) ? GL_TRUE : GL_FALSE;
+		float real_w = w_from_q ? (1.0f / v->q) : v->v.w;
+		px = v->v.x; py = v->v.y; pz = v->v.z; pw = real_w;
+		if (needs_real_w)
 		{
-			px = v->bx; py = v->by; pz = v->bz; pw = v->bw;
-			if (needs_real_w)
+			/* real_w_combined: the app supplied a genuine w via
+			 * glVertex4f or a genuine q via glTexCoord4f -- feed it
+			 * through. See this
+			 * function's own comment on draw_has_real_w/
+			 * real_w_combined for why this is correct for any
+			 * CombinedMatrix.
+			 *
+			 * A glVertex4f caller has already pre-multiplied x,y,z by
+			 * its own real w (that is what a homogeneous coordinate
+			 * is), so the `else` arm applies only real_w_scale to
+			 * them. A glTexCoord4f caller has NOT: it submits plain
+			 * x,y,z via glVertex3f, unrelated to q. Feeding the
+			 * recovered w through without also pre-multiplying x,y,z
+			 * would leave the matrix multiply's translation term
+			 * (glOrtho's non-zero M30, say) scaled by it instead of
+			 * held fixed, so screen_x would come out divided by an
+			 * extra factor. Multiplying x,y,z by the same w here
+			 * reconstructs a genuine homogeneous coordinate: the factor
+			 * cancels exactly in the position result, identical to the
+			 * w=1 case, while w_s stays proportional to it so recip
+			 * still drives texcoord perspective correction.
+			 *
+			 * real_w_scale multiplies the whole homogeneous coordinate
+			 * (x*k, y*k, z*k, w*k), which represents the same point for
+			 * any nonzero k -- both the perspective divide (z_s/w_s)
+			 * and the hardware's perspective-correct varying
+			 * interpolation, which uses the same 1/w_s factor in
+			 * numerator and denominator, cancel a uniform k exactly.
+			 * Shrinking k therefore shrinks every intermediate term of
+			 * the QPU's matrix multiply proportionally without changing
+			 * the mathematical result, which matters because float32
+			 * precision is relative to magnitude and the subtractions
+			 * inherent in a projection matrix's row-sum can leave a
+			 * large absolute error behind after cancellation. Applied
+			 * to BOTH branches uniformly: a caller's own
+			 * pre-multiplication is just as valid a homogeneous
+			 * coordinate to rescale further as this branch's. */
+			if (w_from_q)
 			{
-				swap_float32_into(&posbuf[i*4+0], v->bx);
-				swap_float32_into(&posbuf[i*4+1], v->by);
-				swap_float32_into(&posbuf[i*4+2], v->bz);
-				swap_float32_into(&posbuf[i*4+3], v->bw);
+				/* `(x * real_w_scale) / q` is mathematically
+				 * `x * (1/q) * real_w_scale`, but it reaches the
+				 * same result in two roundings per component instead
+				 * of three, by never materialising the separately
+				 * rounded reciprocal for this GPU-bound write. */
+				swap_float32_into(&posbuf[i*4+0], (v->v.x * real_w_scale) / v->q);
+				swap_float32_into(&posbuf[i*4+1], (v->v.y * real_w_scale) / v->q);
+				swap_float32_into(&posbuf[i*4+2], (v->v.z * real_w_scale) / v->q);
+				swap_float32_into(&posbuf[i*4+3], real_w_scale / v->q);
 			}
 			else
 			{
-				swap_float32_into(&posbuf[i*3+0], v->bx);
-				swap_float32_into(&posbuf[i*3+1], v->by);
-				swap_float32_into(&posbuf[i*3+2], v->bz);
+				swap_float32_into(&posbuf[i*4+0], v->v.x * real_w_scale);
+				swap_float32_into(&posbuf[i*4+1], v->v.y * real_w_scale);
+				swap_float32_into(&posbuf[i*4+2], v->v.z * real_w_scale);
+				swap_float32_into(&posbuf[i*4+3], real_w * real_w_scale);
 			}
+
 		}
 		else
 		{
-			/* Prefer `.q` (glTexCoord4f) over `.v.w` (glVertex4f) when
-			 * `.q` is real -- a caller that sets its perspective factor
-			 * with glTexCoord4f and then calls glVertex3f leaves `.v.w`
-			 * at 1.0, so `.q` is its only carrier. This is a per-VERTEX
-			 * choice, not a per-draw one, so a batch mixing
-			 * glVertex4f-real-w vertices with glTexCoord4f-real-q
-			 * vertices is handled correctly without a second flag family.
-			 *
-			 * `.q` is a RECIPROCAL depth (1/w), not w itself, unlike
-			 * glVertex4f's w, which IS true w and feeds this mechanism
-			 * as-is. Feeding q straight through would make w_s (the
-			 * shader's output w) equal q = 1/w, so `recip` = 1/w_s would
-			 * come out as w instead of 1/w -- perspective correction with
-			 * an inverted depth factor, which overshoots worse than no
-			 * correction at all. True w = 1/q is recovered here first. */
-			GLboolean w_from_q = (v->q != 1.0f) ? GL_TRUE : GL_FALSE;
-			float real_w = w_from_q ? (1.0f / v->q) : v->v.w;
-			px = v->v.x; py = v->v.y; pz = v->v.z; pw = real_w;
-			if (needs_real_w)
-			{
-				/* real_w_combined: the app supplied a genuine w via
-				 * glVertex4f or a genuine q via glTexCoord4f -- feed it
-				 * through, same as the clip-space branch above. See this
-				 * function's own comment on draw_has_real_w/
-				 * real_w_combined for why this is correct for any
-				 * CombinedMatrix.
-				 *
-				 * A glVertex4f caller has already pre-multiplied x,y,z by
-				 * its own real w (that is what a homogeneous coordinate
-				 * is), so the `else` arm applies only real_w_scale to
-				 * them. A glTexCoord4f caller has NOT: it submits plain
-				 * x,y,z via glVertex3f, unrelated to q. Feeding the
-				 * recovered w through without also pre-multiplying x,y,z
-				 * would leave the matrix multiply's translation term
-				 * (glOrtho's non-zero M30, say) scaled by it instead of
-				 * held fixed, so screen_x would come out divided by an
-				 * extra factor. Multiplying x,y,z by the same w here
-				 * reconstructs a genuine homogeneous coordinate: the factor
-				 * cancels exactly in the position result, identical to the
-				 * w=1 case, while w_s stays proportional to it so recip
-				 * still drives texcoord perspective correction.
-				 *
-				 * real_w_scale multiplies the whole homogeneous coordinate
-				 * (x*k, y*k, z*k, w*k), which represents the same point for
-				 * any nonzero k -- both the perspective divide (z_s/w_s)
-				 * and the hardware's perspective-correct varying
-				 * interpolation, which uses the same 1/w_s factor in
-				 * numerator and denominator, cancel a uniform k exactly.
-				 * Shrinking k therefore shrinks every intermediate term of
-				 * the QPU's matrix multiply proportionally without changing
-				 * the mathematical result, which matters because float32
-				 * precision is relative to magnitude and the subtractions
-				 * inherent in a projection matrix's row-sum can leave a
-				 * large absolute error behind after cancellation. Applied
-				 * to BOTH branches uniformly: a caller's own
-				 * pre-multiplication is just as valid a homogeneous
-				 * coordinate to rescale further as this branch's. */
-				if (w_from_q)
-				{
-					/* `(x * real_w_scale) / q` is mathematically
-					 * `x * (1/q) * real_w_scale`, but it reaches the
-					 * same result in two roundings per component instead
-					 * of three, by never materialising the separately
-					 * rounded reciprocal for this GPU-bound write. */
-					swap_float32_into(&posbuf[i*4+0], (v->v.x * real_w_scale) / v->q);
-					swap_float32_into(&posbuf[i*4+1], (v->v.y * real_w_scale) / v->q);
-					swap_float32_into(&posbuf[i*4+2], (v->v.z * real_w_scale) / v->q);
-					swap_float32_into(&posbuf[i*4+3], real_w_scale / v->q);
-				}
-				else
-				{
-					swap_float32_into(&posbuf[i*4+0], v->v.x * real_w_scale);
-					swap_float32_into(&posbuf[i*4+1], v->v.y * real_w_scale);
-					swap_float32_into(&posbuf[i*4+2], v->v.z * real_w_scale);
-					swap_float32_into(&posbuf[i*4+3], real_w * real_w_scale);
-				}
-
-			}
-			else
-			{
-				swap_float32_into(&posbuf[i*3+0], v->v.x);
-				swap_float32_into(&posbuf[i*3+1], v->v.y);
-				swap_float32_into(&posbuf[i*3+2], v->v.z);
-			}
+			swap_float32_into(&posbuf[i*3+0], v->v.x);
+			swap_float32_into(&posbuf[i*3+1], v->v.y);
+			swap_float32_into(&posbuf[i*3+2], v->v.z);
 		}
 
 	}
@@ -4320,7 +4111,7 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 
 	/* First indexed draw of a lock: keep what was just packed. Recorded after
 	 * the claim, so a grow inside it is already reflected in start/capacity. */
-	if (ix != NULL && !pos_cached && !needs_real_w && !use_clip_space)
+	if (ix != NULL && !pos_cached && !needs_real_w)
 	{
 		s_lockpos.buf      = posbuf;
 		s_lockpos.epoch    = g_mglv3d_lock_epoch;
@@ -5315,7 +5106,6 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	/* Both blocks are reused while every input is unchanged (s_vum). */
 	if (s_vum.valid && s_vum.gen == g_v3d_cl_generation && s_vum.sb_start == sb->start &&
 	    s_vum.serial == g_mglv3d_combined_serial && s_vum.fpcr == fpcr &&
-	    s_vum.clip == (int)use_clip_space &&
 	    s_vum.sx == d_Bits(&context->sx) && s_vum.sy == d_Bits(&context->sy) &&
 	    s_vum.sz == d_Bits(&context->sz) && s_vum.az == d_Bits(&context->az) &&
 	    s_vum.lit_key == lit_key &&
@@ -5353,30 +5143,14 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	unif_vex_address = (ULONG)vu;   /* from the claimed pointer -- see default_attr_values_address */
 	swap_float32_into(&vu->scale_p, scale_p);
 	swap_float32_into(&vu->scale_p_y, scale_p_y);
-	if (use_clip_space)
-	{
-		/* Identity -- position is already clip-space (post-transform),
-		 * see this function's header comment. */
-		swap_float32_into(&vu->M_00, 1.0f); swap_float32_into(&vu->M_10, 0.0f);
-		swap_float32_into(&vu->M_20, 0.0f); swap_float32_into(&vu->M_30, 0.0f);
-		swap_float32_into(&vu->M_01, 0.0f); swap_float32_into(&vu->M_11, 1.0f);
-		swap_float32_into(&vu->M_21, 0.0f); swap_float32_into(&vu->M_31, 0.0f);
-		swap_float32_into(&vu->M_02, 0.0f); swap_float32_into(&vu->M_12, 0.0f);
-		swap_float32_into(&vu->M_22, 1.0f); swap_float32_into(&vu->M_32, 0.0f);
-		swap_float32_into(&vu->M_03, 0.0f); swap_float32_into(&vu->M_13, 0.0f);
-		swap_float32_into(&vu->M_23, 0.0f); swap_float32_into(&vu->M_33, 1.0f);
-	}
-	else
-	{
-		swap_float32_into(&vu->M_00, context->CombinedMatrix.v[OF_11]); swap_float32_into(&vu->M_10, context->CombinedMatrix.v[OF_12]);
-		swap_float32_into(&vu->M_20, context->CombinedMatrix.v[OF_13]); swap_float32_into(&vu->M_30, context->CombinedMatrix.v[OF_14]);
-		swap_float32_into(&vu->M_01, context->CombinedMatrix.v[OF_21]); swap_float32_into(&vu->M_11, context->CombinedMatrix.v[OF_22]);
-		swap_float32_into(&vu->M_21, context->CombinedMatrix.v[OF_23]); swap_float32_into(&vu->M_31, context->CombinedMatrix.v[OF_24]);
-		swap_float32_into(&vu->M_02, context->CombinedMatrix.v[OF_31]); swap_float32_into(&vu->M_12, context->CombinedMatrix.v[OF_32]);
-		swap_float32_into(&vu->M_22, context->CombinedMatrix.v[OF_33]); swap_float32_into(&vu->M_32, context->CombinedMatrix.v[OF_34]);
-		swap_float32_into(&vu->M_03, context->CombinedMatrix.v[OF_41]); swap_float32_into(&vu->M_13, context->CombinedMatrix.v[OF_42]);
-		swap_float32_into(&vu->M_23, context->CombinedMatrix.v[OF_43]); swap_float32_into(&vu->M_33, context->CombinedMatrix.v[OF_44]);
-	}
+	swap_float32_into(&vu->M_00, context->CombinedMatrix.v[OF_11]); swap_float32_into(&vu->M_10, context->CombinedMatrix.v[OF_12]);
+	swap_float32_into(&vu->M_20, context->CombinedMatrix.v[OF_13]); swap_float32_into(&vu->M_30, context->CombinedMatrix.v[OF_14]);
+	swap_float32_into(&vu->M_01, context->CombinedMatrix.v[OF_21]); swap_float32_into(&vu->M_11, context->CombinedMatrix.v[OF_22]);
+	swap_float32_into(&vu->M_21, context->CombinedMatrix.v[OF_23]); swap_float32_into(&vu->M_31, context->CombinedMatrix.v[OF_24]);
+	swap_float32_into(&vu->M_02, context->CombinedMatrix.v[OF_31]); swap_float32_into(&vu->M_12, context->CombinedMatrix.v[OF_32]);
+	swap_float32_into(&vu->M_22, context->CombinedMatrix.v[OF_33]); swap_float32_into(&vu->M_32, context->CombinedMatrix.v[OF_34]);
+	swap_float32_into(&vu->M_03, context->CombinedMatrix.v[OF_41]); swap_float32_into(&vu->M_13, context->CombinedMatrix.v[OF_42]);
+	swap_float32_into(&vu->M_23, context->CombinedMatrix.v[OF_43]); swap_float32_into(&vu->M_33, context->CombinedMatrix.v[OF_44]);
 
 	/* glDepthRange. GLDepthRange (viewport.c) computes sz = (f-n)/2 and
 	 * az = (n+f)/2; the six render-pass vertex shaders read the pair from
@@ -5572,7 +5346,6 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 		s_vum.light_serial = context->LightSerial;
 		s_vum.light_mask   = context->LightMask;
 		s_vum.fpcr     = fpcr;
-		s_vum.clip     = (int)use_clip_space;
 		s_vum.sx       = d_Bits(&context->sx);
 		s_vum.sy       = d_Bits(&context->sy);
 		s_vum.sz       = d_Bits(&context->sz);
@@ -5632,12 +5405,10 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	 * ahead of alphatest/fog in frag_code_offset (FRAGMENT_MULTITEXTURE at
 	 * 13312).
 	 *
-	 * clipspace_combined/clipspace_multitextured are checked AHEAD of
-	 * combined/multitextured (each implies its own non-clipspace counterpart,
-	 * the same way combined implies smooth+textured): they route to the
-	 * real-w vertex shader, +16384 or +17408, instead of the normal combined
-	 * (+6144) or multitexture (+12288) one. frag_code_offset is UNCHANGED in
-	 * both cases -- a fragment shader only consumes already-interpolated
+	 * real_w_combined is checked AHEAD of combined (it implies combined or
+	 * smooth_alphatest): it routes to the real-w vertex shader, +16384,
+	 * instead of the normal combined (+6144) one. frag_code_offset is
+	 * UNCHANGED -- a fragment shader only consumes already-interpolated
 	 * varyings and is agnostic to how position was computed upstream.
 	 *
 	 * Both ternaries below must check `!multitextured` alongside raw
@@ -5647,7 +5418,7 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	 * (12288/13312), feeding multitextured attribute data to a shader
 	 * compiled for smooth's completely different varying semantics. */
 	/* LIT ARM FIRST. It is safe there precisely because the lit predicate above
-	 * excludes every shape the arms below claim -- clip space, real w and
+	 * excludes every shape the arms below claim -- real w and
 	 * multitexture among them -- so putting it first perturbs no existing arm
 	 * while guaranteeing a lit draw cannot be swallowed by one. */
 	/* A lit real-w draw is necessarily textured, so this arm needs no
@@ -5670,11 +5441,10 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	                                                     : (textured ? V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_N2 : V3D_SHADER_VARIANT_VERTEX_LIT_N2))
 	                                         + lit_ofs)
 	                                      : (textured ? (sepspec ? V3D_SLOT(V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_SEPSPEC) : 65) : 64))))) :
-	                  ((clipspace_combined || real_w_combined) ? 14 :
-	                   (clipspace_multitextured ? 15 :
+	                  (real_w_combined ? 14 :
 	                   ((combined || smooth_alphatest) ? (vbo_skin ? d_SKIN_SLOT(textured) : 5) :
 	                    ((smooth && !multitextured) ? (vbo_skin ? d_SKIN_SLOT(textured) : 3) :
-	                    (multitextured ? (mt_colour ? V3D_SLOT(V3D_SHADER_VARIANT_VERTEX_MULTITEXTURE_COLOUR) : 11) : 0)))));
+	                    (multitextured ? (mt_colour ? V3D_SLOT(V3D_SHADER_VARIANT_VERTEX_MULTITEXTURE_COLOUR) : 11) : 0))));
 	/* A skinned draw is unlit and smooth, so the chain reaches slot 5 or 3, and
 	 * those two arms give it their skinned twins (d_SKIN_SLOT): no other draw
 	 * tests vbo_skin here. */
@@ -6216,8 +5986,8 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
  *      included.
  * Culling already on picks the one pass it leaves; GL_FRONT_AND_BACK draws
  * nothing either way. GL_COLOR_MATERIAL follows its face. Points and lines
- * have no facing and keep the front material (GL's rule), clip-space draws are
- * never lit, and an unlit draw loses nothing: the two culled passes together
+ * have no facing and keep the front material (GL's rule), and an unlit draw
+ * loses nothing: the two culled passes together
  * are the whole draw. The cost is a second emit and two folds, for two-sided
  * draws only -- every game without GL_LIGHT_MODEL_TWO_SIDE takes the first
  * test out, and a draw the emitter renders unlit anyway is not split. Order:
@@ -6229,7 +5999,7 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
  * multitextured draw only without fog and with unit 1 in a modulating combine
  * (gl_EmitPrimitiveV3DExOne renders the others unlit, so two passes would
  * draw the same picture twice). The same texture tests as the emitter's
- * bound_tex/bound_tex2. Clip space is tested by the caller. */
+ * bound_tex/bound_tex2. */
 static GLboolean d_DrawIsLit(GLcontext context)
 {
 	V3DTexture *t0, *t1;
@@ -6266,7 +6036,7 @@ extern void mglv3d_ExtSkinNormal(GLcontext context, const MGLVertex *v, FLOAT *a
  * `skin`: a packed blended draw's passes (mglv3d_ExtEmitSkin); 0 when one
  * declined.
  */
-static __attribute__((noinline)) int d_EmitTwoSided(GLcontext context, int* indices, int count, UBYTE primType, GLboolean use_clip_space, int chunk_size, const mglv3d_indexed_draw *ix, int ext, const d_vbo_draw *skin)
+static __attribute__((noinline)) int d_EmitTwoSided(GLcontext context, int* indices, int count, UBYTE primType, int chunk_size, const mglv3d_indexed_draw *ix, int ext, const d_vbo_draw *skin)
 {
 	extern void light_Fold(GLcontext context);
 	extern int  light_FaceMask(GLenum face);
@@ -6304,7 +6074,7 @@ static __attribute__((noinline)) int d_EmitTwoSided(GLcontext context, int* indi
 			if (skin)
 				ok &= mglv3d_ExtEmitSkin(context, skin, primType, count, chunk_size) ? 1 : 0;
 			else if (!ext || !mglv3d_ExtEmit(context, indices, count, primType, chunk_size, ix, indices == s_seq))
-				gl_EmitPrimitiveV3DExOne(context, indices, count, primType, use_clip_space, chunk_size, ix);
+				gl_EmitPrimitiveV3DExOne(context, indices, count, primType, chunk_size, ix);
 			if (cm_off)
 			{
 				context->ColorMaterial_State = cm_on;
@@ -6328,7 +6098,7 @@ static __attribute__((noinline)) int d_EmitTwoSided(GLcontext context, int* indi
 			if (skin)
 				ok &= mglv3d_ExtEmitSkin(context, skin, primType, count, chunk_size) ? 1 : 0;
 			else if (!ext || !mglv3d_ExtEmit(context, indices, count, primType, chunk_size, ix, indices == s_seq))
-				gl_EmitPrimitiveV3DExOne(context, indices, count, primType, use_clip_space, chunk_size, ix);
+				gl_EmitPrimitiveV3DExOne(context, indices, count, primType, chunk_size, ix);
 
 			context->LitBackPass         = GL_FALSE;
 			context->Material            = front;
@@ -6348,7 +6118,7 @@ static __attribute__((noinline)) int d_EmitTwoSided(GLcontext context, int* indi
  * AN EXTENDED DRAW (context->ExtTexDraw: a texture unit above 1, GL_COMBINE on
  * one, or a clip plane), asked first by gl_EmitPrimitiveV3DEx. TRUE: done.
  * FALSE: nothing drawn, the variant path draws it, unclipped -- units 0 and 1,
- * GL_COMBINE as GL_MODULATE -- for a clip-space draw or one mglv3d_ExtEmit
+ * GL_COMBINE as GL_MODULATE -- for a draw mglv3d_ExtEmit
  * declines (nothing to sample and no plane, no program). drawext.c's: in this file
  * it would change how GCC compiles gl_EmitPrimitiveV3DExOne (see there).
  *
@@ -6356,7 +6126,7 @@ static __attribute__((noinline)) int d_EmitTwoSided(GLcontext context, int* indi
  * gather, which the extended path packs from -- unless it is skinned and
  * mglv3d_ExtEmitSkin draws it, skinned and clipped, from the buffers.
  */
-static __attribute__((noinline)) GLboolean d_ExtDraw(GLcontext context, int* indices, int count, UBYTE primType, GLboolean use_clip_space, int chunk_size, const mglv3d_indexed_draw *ix)
+static __attribute__((noinline)) GLboolean d_ExtDraw(GLcontext context, int* indices, int count, UBYTE primType, int chunk_size, const mglv3d_indexed_draw *ix)
 {
 	GLboolean saved[MAX_TEXUNIT];
 	int       u, masked = 0;
@@ -6367,9 +6137,6 @@ static __attribute__((noinline)) GLboolean d_ExtDraw(GLcontext context, int* ind
 			s_vbo->rejected = 1;
 		return GL_TRUE;
 	}
-	if (use_clip_space)
-		return GL_FALSE;
-
 	/* A unit with its cube map enabled is no 2D unit (GL 1.3 3.8.15): the
 	 * cube map takes precedence, and an incomplete one turns the unit off.
 	 * The extended path knows (texcube.c, tex_ExtUnitTexture); the variant
@@ -6390,12 +6157,12 @@ static __attribute__((noinline)) GLboolean d_ExtDraw(GLcontext context, int* ind
 	if (context->LightModelTwoSide && context->Lighting_State
 	    && (primType == V3D_PRIM_TRIANGLES || primType == V3D_PRIM_TRIANGLEFAN
 	        || primType == V3D_PRIM_TRIANGLESTRIP))
-		d_EmitTwoSided(context, indices, count, primType, use_clip_space, chunk_size, ix, 1, NULL);
+		d_EmitTwoSided(context, indices, count, primType, chunk_size, ix, 1, NULL);
 	else if (!mglv3d_ExtEmit(context, indices, count, primType, chunk_size, ix, indices == s_seq))
 	{
 		if (!masked)
 			return GL_FALSE;
-		gl_EmitPrimitiveV3DExOne(context, indices, count, primType, use_clip_space, chunk_size, ix);
+		gl_EmitPrimitiveV3DExOne(context, indices, count, primType, chunk_size, ix);
 	}
 
 	if (masked)
@@ -6404,93 +6171,26 @@ static __attribute__((noinline)) GLboolean d_ExtDraw(GLcontext context, int* ind
 	return GL_TRUE;
 }
 
-static void gl_EmitPrimitiveV3DEx(GLcontext context, int* indices, int count, UBYTE primType, GLboolean use_clip_space, int chunk_size, const mglv3d_indexed_draw *ix)
+static void gl_EmitPrimitiveV3DEx(GLcontext context, int* indices, int count, UBYTE primType, int chunk_size, const mglv3d_indexed_draw *ix)
 {
 	/* Units above 1 or GL_COMBINE: the generated shaders (d_ExtDraw). */
-	if (context->ExtTexDraw && d_ExtDraw(context, indices, count, primType, use_clip_space, chunk_size, ix))
+	if (context->ExtTexDraw && d_ExtDraw(context, indices, count, primType, chunk_size, ix))
 		return;
 
-	if (!(context->LightModelTwoSide && !use_clip_space
+	if (!(context->LightModelTwoSide
 	      && (primType == V3D_PRIM_TRIANGLES || primType == V3D_PRIM_TRIANGLEFAN
 	          || primType == V3D_PRIM_TRIANGLESTRIP)
 	      && d_DrawIsLit(context)))
 	{
-		gl_EmitPrimitiveV3DExOne(context, indices, count, primType, use_clip_space, chunk_size, ix);
+		gl_EmitPrimitiveV3DExOne(context, indices, count, primType, chunk_size, ix);
 		return;
 	}
-	d_EmitTwoSided(context, indices, count, primType, use_clip_space, chunk_size, ix, 0, NULL);
+	d_EmitTwoSided(context, indices, count, primType, chunk_size, ix, 0, NULL);
 }
 
-static void gl_EmitPrimitiveV3D(GLcontext context, int* indices, int count, UBYTE primType, GLboolean use_clip_space, int chunk_size)
+static void gl_EmitPrimitiveV3D(GLcontext context, int* indices, int count, UBYTE primType, int chunk_size)
 {
-	gl_EmitPrimitiveV3DEx(context, indices, count, primType, use_clip_space, chunk_size, NULL);
-}
-
-/*
- * Test-only entry point into gl_EmitPrimitiveV3D's use_clip_space=TRUE path
- * (real w preserved, see needs_real_w above). That path is only ever reached
- * internally, via dh_DrawPoly/dh_DrawLine -- there is no public GL call that
- * can request it, since it only happens as a side effect of real near-plane
- * clipping, so a caller driving the public API alone cannot exercise it.
- * Here the caller fills MGLVertex structs directly (bx/by/bz/bw +
- * v.u0/v0/u1/v1 + color.r/g/b/a); this writes them into
- * context->VertexBuffer and calls gl_EmitPrimitiveV3D with
- * use_clip_space=TRUE, including a real, non-1.0 w. Not part of the public
- * GL API; diagnostic use only, matching this project's existing
- * "test-only" precedent (see v3d_debug.h's E()/D() macros' own scope).
- */
-void mglv3d_test_emit_clipspace(GLcontext context, MGLVertex* verts, int count, UBYTE primType)
-{
-	int indices[16];
-	int i;
-
-	if (count > 16) count = 16; /* indices[] holds 16 */
-
-	for (i = 0; i < count; i++)
-	{
-		context->VertexBuffer[i] = verts[i];
-		indices[i] = i;
-	}
-
-	gl_EmitPrimitiveV3D(context, indices, count, primType, GL_TRUE, count);
-}
-
-/*
- * hclip.c's two terminal calls for clipped geometry. Both use
- * gl_EmitPrimitiveV3D's use_clip_space=GL_TRUE path, which reads the
- * clip-space fields: hc_ClipAndDrawPoly/Line's Sutherland-Hodgeman-ish
- * clipping reads and writes .bx/.by/.bz/.bw throughout, both for the
- * vertices it interpolates at a crossing and for the ones it carries
- * through unchanged. poly->verts[] already indexes into
- * context->VertexBuffer exactly like gl_EmitPrimitiveV3D's own `indices`
- * parameter expects -- no copy needed.
- */
-void dh_DrawPoly(GLcontext context, MGLPolygon *poly)
-{
-	D(("dh_DrawPoly: entry, numverts=%ld\n", (LONG)poly->numverts));
-
-	if (poly->numverts < 3)
-	{
-		D(("dh_DrawPoly: fewer than 3 vertices after clipping, dropping\n"));
-		return;
-	}
-
-	/* Clipped polygon IS a triangle fan once its vertices are in
-	 * perimeter order (Sutherland-Hodgeman clipping preserves perimeter
-	 * order) -- same reasoning as the GL_QUADS port, matching the
-	 * original's own W3D_DrawTriFanV(vertexcount=poly->numverts) call. */
-	gl_FrameBegin(context);
-	gl_EmitPrimitiveV3D(context, poly->verts, poly->numverts, V3D_PRIM_TRIANGLEFAN, GL_TRUE, poly->numverts);
-}
-
-/* Only poly->verts[0] and poly->verts[1] are read, whatever poly->numverts
- * says -- matching the original's own fixed-arity W3D_DrawLine call. */
-void dh_DrawLine(GLcontext context, MGLPolygon *poly)
-{
-	D(("dh_DrawLine: entry\n"));
-
-	gl_FrameBegin(context);
-	gl_EmitPrimitiveV3D(context, poly->verts, 2, V3D_PRIM_LINES, GL_TRUE, 2);
+	gl_EmitPrimitiveV3DEx(context, indices, count, primType, chunk_size, NULL);
 }
 
 /*
@@ -6695,9 +6395,9 @@ static GLboolean d_FlatHw(GLcontext context, UBYTE v3dprim, int *idx, int count,
 	g_mglv3d_flat_hw = 1;
 	s_flat_fs = 1;
 	if (ix != NULL)
-		gl_EmitPrimitiveV3DEx(context, idx, count, V3D_PRIM_TRIANGLES, GL_FALSE, count, ix);
+		gl_EmitPrimitiveV3DEx(context, idx, count, V3D_PRIM_TRIANGLES, count, ix);
 	else
-		gl_EmitPrimitiveV3D(context, idx, count, v3dprim, GL_FALSE, count);
+		gl_EmitPrimitiveV3D(context, idx, count, v3dprim, count);
 	g_mglv3d_flat_hw = 0;
 	context->ShadeModel = shade;
 	return GL_TRUE;
@@ -6791,7 +6491,7 @@ static int d_FlatSplit(GLcontext context, GLenum prim, int count, v3d_u32 *fixed
 		if (n > 0 && (!d_SameColour(pc, cur) || n + 3 > MGL_MAXVERTS))
 		{
 			context->backend.fixed_color = d_PackColour(cur);
-			gl_EmitPrimitiveV3D(context, batch, n, V3D_PRIM_TRIANGLES, GL_FALSE, n);
+			gl_EmitPrimitiveV3D(context, batch, n, V3D_PRIM_TRIANGLES, n);
 			n = 0;
 		}
 		cur = pc;
@@ -6800,7 +6500,7 @@ static int d_FlatSplit(GLcontext context, GLenum prim, int count, v3d_u32 *fixed
 		batch[n++] = c;
 	}
 	context->backend.fixed_color = d_PackColour(cur);
-	gl_EmitPrimitiveV3D(context, batch, n, V3D_PRIM_TRIANGLES, GL_FALSE, n);
+	gl_EmitPrimitiveV3D(context, batch, n, V3D_PRIM_TRIANGLES, n);
 	return 1;
 }
 
@@ -6886,7 +6586,7 @@ static GLboolean d_FlatDraw(GLcontext context, GLenum prim, int count, UBYTE v3d
 	if (!d_FlatSplit(context, prim, count, &f))
 	{
 		context->backend.fixed_color = f;
-		gl_EmitPrimitiveV3D(context, s_seq, count, v3dprim, GL_FALSE, count);
+		gl_EmitPrimitiveV3D(context, s_seq, count, v3dprim, count);
 	}
 	context->backend.fixed_color = keep;
 	return GL_TRUE;
@@ -6938,7 +6638,7 @@ static GLboolean d_FlatLocked(GLcontext context, int nverts, const mglv3d_indexe
 		sub.indices = d_IdxAt(ix, 3 * run);
 		sub.nidx    = 3 * (t - run);
 		context->backend.fixed_color = d_PackColour(cur);
-		gl_EmitPrimitiveV3DEx(context, s_seq, nverts, V3D_PRIM_TRIANGLES, GL_FALSE, nverts, &sub);
+		gl_EmitPrimitiveV3DEx(context, s_seq, nverts, V3D_PRIM_TRIANGLES, nverts, &sub);
 		run = t;
 		cur = pc;
 	}
@@ -6969,8 +6669,7 @@ void d_DrawTriangles(GLcontext context)
 	}
 
 	/* There is no CPU-side pre-filter: no per-vertex matrix multiply, no
-	 * outcode trivial-reject, no front-face pre-cull. Nothing in this
-	 * function reads bx/by/bz/bw at all; V3D does its own visibility
+	 * outcode trivial-reject, no front-face pre-cull. V3D does its own visibility
 	 * culling as part of tile binning, and CfgBits' effp/erfp/cp fields
 	 * configure real hardware face culling from this same GL cull state --
 	 * matching MESA's v3d gallium driver, whose draw path carries no
@@ -6982,9 +6681,8 @@ void d_DrawTriangles(GLcontext context)
 	 * whenever GL matrix state changed since the last draw, and it runs the
 	 * GL_TEXTURE_GEN_S/T (GL_SPHERE_MAP) generation when texgen is active
 	 * -- see its own comment. gl_EmitPrimitiveV3D reads CombinedMatrix
-	 * directly to build the GPU's transform uniform for every
-	 * use_clip_space=GL_FALSE draw, which is all of them here, so a scene
-	 * whose matrix changed since the last draw would otherwise be
+	 * directly to build the GPU's transform uniform for every draw, so a
+	 * scene whose matrix changed since the last draw would otherwise be
 	 * transformed with a stale matrix. The texgen step costs nothing when
 	 * texgen is not active, and the matrix refresh runs only when GL matrix
 	 * state has changed. */
@@ -7000,7 +6698,7 @@ void d_DrawTriangles(GLcontext context)
 	if (context->ShadeModel == GL_FLAT && d_FlatWanted(context)
 	    && d_FlatDraw(context, GL_TRIANGLES, count, V3D_PRIM_TRIANGLES))
 		return;
-	gl_EmitPrimitiveV3D(context, s_seq, count, V3D_PRIM_TRIANGLES, GL_FALSE, count);
+	gl_EmitPrimitiveV3D(context, s_seq, count, V3D_PRIM_TRIANGLES, count);
 }
 
 /*
@@ -7038,7 +6736,7 @@ void d_DrawTrianglesLocked(GLcontext context, int nidx, GLenum type, const GLvoi
 	    && (context->Lighting_State || (context->ClientState & GLCS_COLOR))
 	    && d_FlatLocked(context, nverts, &ix))
 		return;
-	gl_EmitPrimitiveV3DEx(context, s_seq, nverts, V3D_PRIM_TRIANGLES, GL_FALSE, nverts, &ix);
+	gl_EmitPrimitiveV3DEx(context, s_seq, nverts, V3D_PRIM_TRIANGLES, nverts, &ix);
 }
 
 /*
@@ -7277,7 +6975,7 @@ static int d_DirectEmit(GLcontext context, d_vbo_draw *d, UBYTE prim, GLsizei co
 	 * real-w scan (which would read the vertex buffer) is skipped. */
 	s_vbo = d;
 	g_mglv3d_vb_gather = 1;
-	gl_EmitPrimitiveV3DEx(context, s_seq, count, prim, GL_FALSE, count, NULL);
+	gl_EmitPrimitiveV3DEx(context, s_seq, count, prim, count, NULL);
 	g_mglv3d_vb_gather = 0;
 	s_vbo = NULL;
 	return d->rejected ? 0 : 1;
@@ -7637,7 +7335,7 @@ static int d_SkinEmitExt(GLcontext context, d_vbo_draw *d, UBYTE prim, int n)
 	context->ShadeModel = GL_SMOOTH;
 	g_mglv3d_flat_hw = (context->Lighting_State && shade == GL_FLAT) ? 1 : 0;
 	if (context->Lighting_State && context->LightModelTwoSide && prim == V3D_PRIM_TRIANGLES)
-		ok = d_EmitTwoSided(context, NULL, n, prim, GL_FALSE, n, NULL, 1, d);
+		ok = d_EmitTwoSided(context, NULL, n, prim, n, NULL, 1, d);
 	else
 		ok = mglv3d_ExtEmitSkin(context, d, prim, n, n) ? 1 : 0;
 	g_mglv3d_flat_hw = 0;
@@ -7913,7 +7611,7 @@ static GLboolean d_FlatPointsLines(GLcontext context, UBYTE v3dprim, int count)
 		return d_FlatHw(context, v3dprim, s_seq, count, NULL);
 	shade = context->ShadeModel;
 	context->ShadeModel = GL_SMOOTH;
-	gl_EmitPrimitiveV3D(context, s_seq, count, V3D_PRIM_POINTS, GL_FALSE, count);
+	gl_EmitPrimitiveV3D(context, s_seq, count, V3D_PRIM_POINTS, count);
 	context->ShadeModel = shade;
 	return GL_TRUE;
 }
@@ -7935,9 +7633,8 @@ void d_DrawPoints(GLcontext context)
 	if(context->CullFace_State == GL_TRUE && context->CurrentCullFace == GL_FRONT_AND_BACK)
 		return;
 
-	/* Every point goes straight to hardware; nothing in this function reads
-	 * bx/by/bz/bw. See d_DrawTriangles' own comment for what
-	 * v_EnsureTransformState covers. */
+	/* Every point goes straight to hardware. See d_DrawTriangles' own comment
+	 * for what v_EnsureTransformState covers. */
 	v_EnsureTransformState(context);
 
 	d_FrameBegin(context);
@@ -7947,7 +7644,7 @@ void d_DrawPoints(GLcontext context)
 	if (context->ShadeModel == GL_FLAT && d_FlatWanted(context)
 	    && d_FlatPointsLines(context, V3D_PRIM_POINTS, count))
 		return;
-	gl_EmitPrimitiveV3D(context, s_seq, count, V3D_PRIM_POINTS, GL_FALSE, count);
+	gl_EmitPrimitiveV3D(context, s_seq, count, V3D_PRIM_POINTS, count);
 }
 
 /*
@@ -7968,9 +7665,8 @@ void d_DrawLines(GLcontext context)
 	if(context->CullFace_State == GL_TRUE && context->CurrentCullFace == GL_FRONT_AND_BACK)
 		return;
 
-	/* Every line goes straight to hardware; nothing in this function reads
-	 * bx/by/bz/bw. See d_DrawTriangles' own comment for what
-	 * v_EnsureTransformState covers. */
+	/* Every line goes straight to hardware. See d_DrawTriangles' own comment
+	 * for what v_EnsureTransformState covers. */
 	v_EnsureTransformState(context);
 
 	d_FrameBegin(context);
@@ -7982,7 +7678,7 @@ void d_DrawLines(GLcontext context)
 	if (context->ShadeModel == GL_FLAT && d_FlatWanted(context)
 	    && d_FlatPointsLines(context, V3D_PRIM_LINES, count))
 		return;
-	gl_EmitPrimitiveV3D(context, s_seq, count, V3D_PRIM_LINES, GL_FALSE, count);
+	gl_EmitPrimitiveV3D(context, s_seq, count, V3D_PRIM_LINES, count);
 }
 
 /*
@@ -8412,12 +8108,12 @@ static void d_DrawWireframeLocked(GLcontext context, int nidx, GLenum type,
 	{
 		int np = d_WireEdgesToPoints(w * 2);
 		D(("d_DrawWireframeLocked: emitting %ld boundary points\n", (LONG)np));
-		gl_EmitPrimitiveV3D(context, s_wire, np, V3D_PRIM_POINTS, GL_FALSE, np);
+		gl_EmitPrimitiveV3D(context, s_wire, np, V3D_PRIM_POINTS, np);
 		return;
 	}
 
 	D(("d_DrawWireframeLocked: emitting %ld boundary edges\n", (LONG)w));
-	gl_EmitPrimitiveV3D(context, s_wire, w * 2, V3D_PRIM_LINES, GL_FALSE, w * 2);
+	gl_EmitPrimitiveV3D(context, s_wire, w * 2, V3D_PRIM_LINES, w * 2);
 }
 
 /* WIREFRAME_WANTED for the array paths (vertexarray.c, vertexelements.c),
@@ -8460,12 +8156,12 @@ void d_DrawWireframe(GLcontext context, int prim)
 	{
 		count = d_WireEdgesToPoints(count);
 		D(("d_DrawWireframe: emitting %ld boundary points\n", (LONG)count));
-		gl_EmitPrimitiveV3D(context, s_wire, count, V3D_PRIM_POINTS, GL_FALSE, count);
+		gl_EmitPrimitiveV3D(context, s_wire, count, V3D_PRIM_POINTS, count);
 		return;
 	}
 
 	D(("d_DrawWireframe: emitting %ld boundary edges\n", (LONG)(count/2)));
-	gl_EmitPrimitiveV3D(context, s_wire, count, V3D_PRIM_LINES, GL_FALSE, count);
+	gl_EmitPrimitiveV3D(context, s_wire, count, V3D_PRIM_LINES, count);
 }
 
 /*
@@ -8507,7 +8203,7 @@ void d_DrawLineStrip(GLcontext context)
 	if (context->ShadeModel == GL_FLAT && d_FlatWanted(context)
 	    && d_FlatPointsLines(context, V3D_PRIM_LINESTRIP, count))
 		return;
-	gl_EmitPrimitiveV3D(context, s_seq, count, V3D_PRIM_LINESTRIP, GL_FALSE, count);
+	gl_EmitPrimitiveV3D(context, s_seq, count, V3D_PRIM_LINESTRIP, count);
 }
 
 /*
@@ -8538,7 +8234,7 @@ void d_DrawLineLoop(GLcontext context)
 	if (context->ShadeModel == GL_FLAT && d_FlatWanted(context)
 	    && d_FlatPointsLines(context, V3D_PRIM_LINELOOP, count))
 		return;
-	gl_EmitPrimitiveV3D(context, s_seq, count, V3D_PRIM_LINELOOP, GL_FALSE, count);
+	gl_EmitPrimitiveV3D(context, s_seq, count, V3D_PRIM_LINELOOP, count);
 }
 
 /*
@@ -8582,8 +8278,8 @@ void d_DrawTriangleFan(GLcontext context)
 
 	/* MGL_FLATFAN gets identical treatment to GL_TRIANGLE_FAN/GL_POLYGON
 	 * here -- no special-casing, no window-space-pixel bypass, the same
-	 * use_clip_space=GL_FALSE emit below. See d_DrawTriangles' own comment
-	 * for what v_EnsureTransformState covers. */
+	 * emit below. See d_DrawTriangles' own comment for what
+	 * v_EnsureTransformState covers. */
 	v_EnsureTransformState(context);
 
 	/* GL_CULL_FACE: a whole fan submitted as ONE V3D_PRIM_TRIANGLEFAN call
@@ -8603,7 +8299,7 @@ void d_DrawTriangleFan(GLcontext context)
 	   (LONG)context->VertexBufferPointer, (LONG)context->Texture2D_State[0], (LONG)context->Texture2D_State[1],
 	   (LONG)context->ActiveTexture, (ULONG)context->CurrentBinding));
 
-	/* Per-vertex .bx/.by/.bz/.bw and unit-0 texcoords, bounded by the same
+	/* Per-vertex position and unit-0 texcoords, bounded by the same
 	 * `trace` (first 5 calls) guard already used above, not a per-frame
 	 * cost. */
 	if (trace)
@@ -8611,9 +8307,9 @@ void d_DrawTriangleFan(GLcontext context)
 		for (i = 0; i < context->VertexBufferPointer; i++)
 		{
 			MGLVertex *vv = &context->VertexBuffer[i];
-			D(("d_DrawTriangleFan: vert %ld bx=%ld by=%ld bz=%ld bw=%ld u=%ld v=%ld (x1000)\n",
-			   (LONG)i, (LONG)(vv->bx*1000.0f), (LONG)(vv->by*1000.0f),
-			   (LONG)(vv->bz*1000.0f), (LONG)(vv->bw*1000.0f),
+			D(("d_DrawTriangleFan: vert %ld x=%ld y=%ld z=%ld w=%ld u=%ld v=%ld (x1000)\n",
+			   (LONG)i, (LONG)(vv->v.x*1000.0f), (LONG)(vv->v.y*1000.0f),
+			   (LONG)(vv->v.z*1000.0f), (LONG)(vv->v.w*1000.0f),
 			   (LONG)(vv->v.u0*1000.0f), (LONG)(vv->v.v0*1000.0f)));
 		}
 	}
@@ -8625,7 +8321,7 @@ void d_DrawTriangleFan(GLcontext context)
 		    && d_FlatDraw(context, prim, count, V3D_PRIM_TRIANGLEFAN))
 			return;
 	}
-	gl_EmitPrimitiveV3D(context, s_seq, count, V3D_PRIM_TRIANGLEFAN, GL_FALSE, count);
+	gl_EmitPrimitiveV3D(context, s_seq, count, V3D_PRIM_TRIANGLEFAN, count);
 }
 
 /*
@@ -8652,8 +8348,8 @@ void d_DrawTriangleStrip(GLcontext context)
 
 	/* MGL_FLATSTRIP gets identical treatment to GL_TRIANGLE_STRIP here --
 	 * no window-space-bypass branch, same as MGL_FLATFAN in
-	 * d_DrawTriangleFan. Nothing in this function reads bx/by/bz/bw. See
-	 * d_DrawTriangles' own comment for what v_EnsureTransformState covers. */
+	 * d_DrawTriangleFan. See d_DrawTriangles' own comment for what
+	 * v_EnsureTransformState covers. */
 	v_EnsureTransformState(context);
 
 	/* GL_CULL_FACE: relies on V3D_PRIM_TRIANGLESTRIP's own hardware
@@ -8676,7 +8372,7 @@ void d_DrawTriangleStrip(GLcontext context)
 		    && d_FlatDraw(context, prim, count, V3D_PRIM_TRIANGLESTRIP))
 			return;
 	}
-	gl_EmitPrimitiveV3D(context, s_seq, count, V3D_PRIM_TRIANGLESTRIP, GL_FALSE, count);
+	gl_EmitPrimitiveV3D(context, s_seq, count, V3D_PRIM_TRIANGLESTRIP, count);
 }
 
 /*
@@ -8836,7 +8532,7 @@ void d_DrawQuads(GLcontext context)
 					D(("d_DrawQuads: color batch table full, flushing slot 0 (color %08lx, %ld quads) to make room\n",
 					   (ULONG)color_batch_color[0], (LONG)(color_batch_count[0]/4)));
 					context->backend.fixed_color = color_batch_color[0];
-					gl_EmitPrimitiveV3D(context, color_batch[0], color_batch_count[0], V3D_PRIM_TRIANGLEFAN, GL_FALSE, 4);
+					gl_EmitPrimitiveV3D(context, color_batch[0], color_batch_count[0], V3D_PRIM_TRIANGLEFAN, 4);
 					slot = 0;
 				}
 				color_batch_color[slot] = quadColor;
@@ -8848,7 +8544,7 @@ void d_DrawQuads(GLcontext context)
 			if (color_batch_count[slot] + 4 > MGL_MAXVERTS)
 			{
 				context->backend.fixed_color = color_batch_color[slot];
-				gl_EmitPrimitiveV3D(context, color_batch[slot], color_batch_count[slot], V3D_PRIM_TRIANGLEFAN, GL_FALSE, 4);
+				gl_EmitPrimitiveV3D(context, color_batch[slot], color_batch_count[slot], V3D_PRIM_TRIANGLEFAN, 4);
 				color_batch_count[slot] = 0;
 			}
 
@@ -8867,7 +8563,7 @@ void d_DrawQuads(GLcontext context)
 			D(("d_DrawQuads: emitting batch of %ld quads (color %08lx)\n",
 			   (LONG)(color_batch_count[k]/4), (ULONG)color_batch_color[k]));
 			context->backend.fixed_color = color_batch_color[k];
-			gl_EmitPrimitiveV3D(context, color_batch[k], color_batch_count[k], V3D_PRIM_TRIANGLEFAN, GL_FALSE, 4);
+			gl_EmitPrimitiveV3D(context, color_batch[k], color_batch_count[k], V3D_PRIM_TRIANGLEFAN, 4);
 		}
 	}
 	/* The batches set their own colours; later draws read the current one
@@ -8951,7 +8647,7 @@ void d_DrawQuadStrip(GLcontext context)
 		if (count >= 4)
 		{
 			D(("d_DrawQuadStrip: smooth, one TRIANGLESTRIP of %ld vertices\n", (LONG)count));
-			gl_EmitPrimitiveV3D(context, s_seq, count, V3D_PRIM_TRIANGLESTRIP, GL_FALSE, count);
+			gl_EmitPrimitiveV3D(context, s_seq, count, V3D_PRIM_TRIANGLESTRIP, count);
 		}
 		return;
 	}
@@ -9009,7 +8705,7 @@ void d_DrawQuadStrip(GLcontext context)
 					D(("d_DrawQuadStrip: color batch table full, flushing slot 0 (color %08lx, %ld quads) to make room\n",
 					   (ULONG)color_batch_color[0], (LONG)(color_batch_count[0]/4)));
 					context->backend.fixed_color = color_batch_color[0];
-					gl_EmitPrimitiveV3D(context, color_batch[0], color_batch_count[0], V3D_PRIM_TRIANGLEFAN, GL_FALSE, 4);
+					gl_EmitPrimitiveV3D(context, color_batch[0], color_batch_count[0], V3D_PRIM_TRIANGLEFAN, 4);
 					slot = 0;
 				}
 				color_batch_color[slot] = quadColor;
@@ -9027,7 +8723,7 @@ void d_DrawQuadStrip(GLcontext context)
 			if (color_batch_count[slot] + 4 > MGL_MAXVERTS)
 			{
 				context->backend.fixed_color = color_batch_color[slot];
-				gl_EmitPrimitiveV3D(context, color_batch[slot], color_batch_count[slot], V3D_PRIM_TRIANGLEFAN, GL_FALSE, 4);
+				gl_EmitPrimitiveV3D(context, color_batch[slot], color_batch_count[slot], V3D_PRIM_TRIANGLEFAN, 4);
 				color_batch_count[slot] = 0;
 			}
 
@@ -9046,7 +8742,7 @@ void d_DrawQuadStrip(GLcontext context)
 			D(("d_DrawQuadStrip: emitting batch of %ld quads (color %08lx)\n",
 			   (LONG)(color_batch_count[k]/4), (ULONG)color_batch_color[k]));
 			context->backend.fixed_color = color_batch_color[k];
-			gl_EmitPrimitiveV3D(context, color_batch[k], color_batch_count[k], V3D_PRIM_TRIANGLEFAN, GL_FALSE, 4);
+			gl_EmitPrimitiveV3D(context, color_batch[k], color_batch_count[k], V3D_PRIM_TRIANGLEFAN, 4);
 		}
 	}
 	context->backend.fixed_color = keep_fixed;     /* as d_DrawQuads */

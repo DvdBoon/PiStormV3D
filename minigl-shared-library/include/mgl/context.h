@@ -460,6 +460,8 @@ struct GLcontext_t
 	GLboolean   UpdateCurrentColor;
 
 	GLfloat     CurrentTexS, CurrentTexT, CurrentTexQ;
+	/* Nothing reads or writes CurrentTexQValid or CurrentCullSign (below);
+	 * both stay so the GLcontext layout does not move. */
 	GLboolean   CurrentTexQValid;
 	/*
 	** The flag indicates wether the combined matrix is valid or not.
@@ -488,11 +490,7 @@ struct GLcontext_t
 	GLenum      CurrentCullFace;
 	GLenum      CurrentFrontFace;
 
-	// Sign extracted from above
-	//  0 means no culling
-	//  1 means back + ccw or front + cw
-	// -1 means back + cw  or front + ccw
-
+	// Unused, see CurrentTexQValid
 	GLint	    CurrentCullSign;
 
 	// Pixel states
@@ -623,7 +621,9 @@ struct GLcontext_t
 	 */
 	/* Buffer count the application ASKED mglChooseNumberOfBuffers for, not the
 	 * count it got: windowed mode is always single-buffered, and fullscreen gives
-	 * 2 for a request of 2 and 3 for a request of 3 or more. glDrawBuffer/
+	 * 2 for a request of 2 and 3 for a request of 3 or more -- 1 without
+	 * VideoCore.card's vertical blank interrupt, and fewer when a buffer
+	 * cannot be allocated (context.c, vid_OpenDisplay). glDrawBuffer/
 	 * glReadBuffer validate the BACK names against this, so a program that
 	 * asked for double buffering may name the second buffer and one that never
 	 * asked gets GL 1.1's GL_INVALID_OPERATION. */
@@ -1139,15 +1139,15 @@ struct GLcontext_t
 	GLboolean   DepthTestEff;
 
 	/*
-	 * GL_NORMALIZE and GL_LINE_SMOOTH, state only. Normals are always
-	 * normalised by the lighting code and lines are never smoothed, so
-	 * nothing reads these to render; they exist so glEnable/glDisable succeed
-	 * and glIsEnabled/glGet answer what was set. Both start GL_FALSE (the
-	 * context is allocated cleared), as GL 1.1 says.
+	 * GL_NORMALIZE and GL_LINE_SMOOTH. Lighting normalises every normal
+	 * whatever Normalize_State says; the texgen of an extended or blended draw
+	 * reads it (drawext.c, texcube.c) to take the unit eye normal. Lines are
+	 * never smoothed, so LineSmooth_State is state only. Both start GL_FALSE
+	 * (the context is allocated cleared), as GL 1.1 says.
 	 */
 	GLboolean               Normalize_State;
 	GLboolean               LineSmooth_State;
-	GLboolean               RescaleNormal_State;   /* GL_RESCALE_NORMAL, the same: state only */
+	GLboolean               RescaleNormal_State;   /* GL_RESCALE_NORMAL, read with Normalize_State */
 
 	/* GL_UNPACK_SWAP_BYTES, read by the wide texel types' conversion and the
 	 * packed 8-8-8-8 types (texture.c, tex_WideToBytes, tex_UnpackType). Per

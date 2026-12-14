@@ -268,8 +268,9 @@ struct V3DContext {
      * draw_state_configured, so a run of clears at the top of a frame does
      * not split; a scissored clear draws a quad instead, gl_ClearViaQuad),
      * by MGLReadbackBegin, by GLFinish when the window's pass already holds
-     * geometry, and by tex_SyncBeforeModify (texture.c) when a texture
-     * already drawn in this pass must be modified and cannot be renamed.
+     * geometry, and by tex_SyncRename (texture.c: tex_SyncBeforeModify,
+     * tex_SyncForOverwrite, tex_PalExpand) when a texture already drawn in
+     * this pass must be modified and cannot be renamed.
      * gl_FrameBegin checks this when it would otherwise no-op
      * (frame_active already TRUE): it clears the flag and finalizes the
      * in-progress pass for real (a genuine extra gl_FramePresent call) so

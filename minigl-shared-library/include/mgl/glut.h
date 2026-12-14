@@ -3,8 +3,9 @@
  *
  * GLUT shim for MiniGLV3D. GLUT itself does not exist on this platform, so this
  * header declares the subset a GLUT application actually needs and
- * gl/src/glut.c and gl/src/glutshapes.c implement it over the real MGL* entry
- * points.
+ * gl/src/glut.c and gl/src/glutshapes.c implement it over the MGL* and gl*
+ * entry points, reading the drawable's size, depth bits and buffer count from
+ * the GLcontext directly.
  *
  * IT IS IN THE LIBRARY AND IN THE STATIC ARCHIVE. glut.o and glutshapes.o are
  * archive members, and all 22 GLUT entry points carry dispatch slots, so a

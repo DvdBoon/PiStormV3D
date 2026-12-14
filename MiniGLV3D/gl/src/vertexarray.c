@@ -842,7 +842,6 @@ static __attribute__((noinline)) void GatherVertexFromArray(GLcontext context, i
 		w = (context->ArrayPointer.vertexsize >= 4) ? v_LoadFloat(&vsrc[3], le) : 1.0f;
 	}
 
-	dst->bx = x; dst->by = y; dst->bz = z; dst->bw = w;
 	dst->v.x = x; dst->v.y = y; dst->v.z = z; dst->v.w = w;
 
 	/*
@@ -1007,9 +1006,8 @@ static __attribute__((noinline)) void GatherVertexFromArray(GLcontext context, i
  * copied as integers, w and q are 1.0f (0x3F800000), normal is the current
  * normal's index (read once, in gf_decode), and byte colours come from g_ub2f. The generic gather moves a float position through
  * the FPU, which differs from the raw copy only for a signalling NaN (quieted)
- * or, on an FPU that flushes to zero, a denormal. .bx/.by/.bz/.bw are not
- * written: the CPU clipping path (hclip.c/aclip.c, v_Transform) is what reads
- * them, so enabling it needs them back. Used here by GLDrawArrays and, from
+ * or, on an FPU that flushes to zero, a denormal. Used here by
+ * GLDrawArrays and, from
  * vertexelements.c, by
  * DrawLockedTriangles and the GLDrawElements GL_TRIANGLES loop.
  */

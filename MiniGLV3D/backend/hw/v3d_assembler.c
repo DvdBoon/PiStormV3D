@@ -1505,19 +1505,9 @@ static const char* g_coordinate_shader_beswap_assembly[] = {
  * Clip-space coordinate shader -- a COPY of g_coordinate_shader_assembly
  * above, with exactly one change: w_m is read as a REAL 4th VPM input word
  * (offset 3) instead of being hardcoded to 1.0. draw.c selects it for every
- * needs_real_w draw. One such case is dh_DrawPoly/dh_DrawLine's clip-space
- * vertices (draw.c's use_clip_space path):
- * those vertices are created by hclip.c's Sutherland-Hodgeman clipping,
- * which linearly interpolates x,y,z,w TOGETHER in clip-space; the
- * resulting w (`.bw`) is NOT generally 1.0 once a real (non-affine)
- * gluPerspective/glFrustum projection is in play, unlike an object-space
- * vertex fed through a ModelView matrix (the "w_m = 1.0" the other
- * coordinate/vertex shaders hardcode). Feeding the identity matrix (as
- * draw.c's use_clip_space path does) means every matrix coefficient
- * multiplying x/y/z into w_out is zero and only the w_in*M33 term
- * survives -- so a REAL w_in here passes straight through to a REAL
- * w_out, correctly feeding the perspective divide (`recip = 1/w_s`) that
- * follows.
+ * needs_real_w draw: a combined draw whose vertices carry a w (glVertex4f)
+ * or q (glTexCoord4f) other than 1, which the other coordinate/vertex
+ * shaders' hardcoded "w_m = 1.0" would lose.
  */
 static const char* g_coordinate_shader_clipspace_assembly[] = {
     "ldvpmv_in rf3, 3 ; nop", // w_m -- REAL clip-space w, not hardcoded 1.0
@@ -3386,10 +3376,9 @@ static const char* g_coordinate_shader_skin_assembly[] =
 
 /*
  * Combined (smooth+textured, GL_MODULATE) vertex shader for draws that
- * carry a real per-vertex w (draw.c's needs_real_w: the use_clip_space
- * path, and any combined or smooth_alphatest draw whose vertices have
- * w != 1) -- a COPY of g_vertex_shader_smooth_textured_
- * assembly above. Two differences only:
+ * carry a real per-vertex w (draw.c's needs_real_w: any combined or
+ * smooth_alphatest draw whose vertices have w != 1) -- a COPY of
+ * g_vertex_shader_smooth_textured_assembly above. Two differences only:
  *   1. w_m read as a REAL 4th VPM input word (offset 3) instead of
  *      hardcoded 1.0, for the same reason as
  *      g_coordinate_shader_clipspace_assembly above.
@@ -3397,10 +3386,7 @@ static const char* g_coordinate_shader_skin_assembly[] =
  *      color r/g/b/a: 5,6,7,8 -> 6,7,8,9) to make room for the real w_m at
  *      offset 3 -- position occupies offsets 0-3 (4 words), not 0-2.
  * The matrix-multiply core and every output slot are byte-for-byte
- * unchanged from the original -- with the identity matrix draw.c's
- * use_clip_space path feeds, a real w_in here survives to w_out (rf7) and
- * therefore to `recip = 1/w_s` (r4, stvpmv slot 3), so the perspective
- * divide is correct for clipped, perspective-projected primitives.
+ * unchanged from the original.
  *
  * Input word count is 10 (4 position + 2 texcoord + 4 color), one more
  * than the original's 9 -- per MESA's own sizing formula
@@ -3689,106 +3675,6 @@ static const char* g_vertex_shader_multitexture_colour_assembly[] =
     "fsub r0, r0, rf5 ; nop",
     "nop ; fmul r0, r0, r4",
     "nop ; fmul r0, r0, rf16", // scale_p_y, not the shared scale_p
-    "nop ; fmul rf9, r0, 0x43000000",
-    "ftoin rf8, rf8 ; nop",
-    "ftoin rf9, rf9 ; fmul rf13, rf6, r4",
-    /* The Z scale and offset come from the uniform stream
-     * (v3d_my_uniforms.z_scale / .z_offset, draw.c), APPENDED after the 16
-     * matrix values -- so these two reads must stay the LAST ldunif* in this
-     * shader. rf0/rf1 held x_m/y_m and are dead from the end of the matrix
-     * multiply above to the end of the shader, so no new register is needed.
-     * Two instructions of slack before first use; the matrix multiply above
-     * proves one is enough. */
-    "nop ; nop ; ldunifrf.rf0",          // viewport z scale  (context->sz)
-    "nop ; fmul rf13, rf13, rf0 ; ldunifrf.rf1",          // viewport z offset (context->az)
-    "fadd rf13, rf13, rf1 ; nop",
-
-    "stvpmv 0, rf8 ; nop",
-    "stvpmv 1, rf9 ; nop",
-    "stvpmv 2, rf13 ; nop",
-    "stvpmv 3, r4 ; nop",
-    "stvpmv 4, rf11 ; nop", // s0
-    "stvpmv 5, rf12 ; nop", // t0
-    "stvpmv 6, rf14 ; nop", // s1
-    "stvpmv 7, rf15 ; nop", // t1
-
-    "vpmwt -              ; nop",
-    "nop                  ; nop ; thrsw",
-    "nop                  ; nop",
-    "nop                  ; nop",
-};
-
-/*
- * Clip-space (real per-vertex w) counterpart to
- * g_vertex_shader_multitexture_assembly just above -- same change as
- * g_vertex_shader_smooth_textured_clipspace_assembly (see that array's own
- * comment for the Sutherland-Hodgeman/perspective-w rationale). Only 2
- * changes from the original: (1) w_m read as a REAL 4th VPM input word
- * (offset 3) instead of hardcoded 1.0; (2) s0/t0/s1/t1 VPM offsets shifted
- * by +1 (3,4,5,6 -> 4,5,6,7) to make room. Takes the SAME
- * g_coordinate_shader_clipspace_assembly as the smooth-textured clipspace
- * variant (position-only, generic across every variant, unchanged). Input
- * word count becomes 8 (4 position + 4 texcoord), output stays 8 (4
- * position/w + 4 texcoord) -- both still fit one 8-word VPM segment, so
- * vertex_shader_input/output_vpm_segment_size stay at 1/2, the same as the
- * original multitexture variant.
- */
-static const char* g_vertex_shader_multitexture_clipspace_assembly[] =
-{
-    "ldvpmv_in rf3, 3 ; nop", // w_m -- REAL clip-space w, not hardcoded 1.0
-
-    "nop ; nop ; ldunifrf.rf10", // scale_p
-
-    "nop ; nop ; ldunifrf.rf16", // scale_p_y
-
-    "ldvpmv_in rf0,  0 ; nop", // x_m
-    "ldvpmv_in rf1,  1 ; nop", // y_m
-    "ldvpmv_in rf2,  2 ; nop", // z_m
-
-    "ldvpmv_in rf11,  4 ; nop", // s0 (shifted: offset 3 in the original)
-    "ldvpmv_in rf12,  5 ; nop", // t0 (shifted: offset 4 in the original)
-    "ldvpmv_in rf14,  6 ; nop", // s1 (shifted: offset 5 in the original)
-    "ldvpmv_in rf15,  7 ; nop", // t1 (shifted: offset 6 in the original)
-
-    /* Matrix multiply -- byte-for-byte identical to g_vertex_shader_multitexture_assembly. */
-    "nop ; nop ; ldunif",
-    "nop ; fmul rf4, rf0, r5 ; ldunif",
-    "nop ; fmul r0, rf1, r5",
-    "fadd rf4, rf4, r0 ; nop ; ldunif",
-    "nop ; fmul r0, rf2, r5",
-    "fadd rf4, rf4, r0 ; nop ; ldunif",
-    "nop ; fmul r0, rf3, r5",
-    "fadd rf4, rf4, r0 ; nop ; ldunif",
-    "nop ; fmul rf5, rf0, r5 ; ldunif",
-    "nop ; fmul r0, rf1, r5",
-    "fadd rf5, rf5, r0 ; nop ; ldunif",
-    "nop ; fmul r0, rf2, r5",
-    "fadd rf5, rf5, r0 ; nop ; ldunif",
-    "nop ; fmul r0, rf3, r5",
-    "fadd rf5, rf5, r0 ; nop ; ldunif",
-    "nop ; fmul rf6, rf0, r5 ; ldunif",
-    "nop ; fmul r0, rf1, r5",
-    "fadd rf6, rf6, r0 ; nop ; ldunif",
-    "nop ; fmul r0, rf2, r5",
-    "fadd rf6, rf6, r0 ; nop ; ldunif",
-    "nop ; fmul r0, rf3, r5",
-    "fadd rf6, rf6, r0 ; nop ; ldunif",
-    "nop ; fmul rf7, rf0, r5 ; ldunif",
-    "nop ; fmul r0, rf1, r5",
-    "fadd rf7, rf7, r0 ; nop ; ldunif",
-    "nop ; fmul r0, rf2, r5",
-    "fadd rf7, rf7, r0 ; nop ; ldunif",
-    "nop ; fmul r0, rf3, r5",
-    "fadd recip, rf7, r0 ; nop",
-
-    "nop ; nop",
-    "nop ; fmul r0, rf4, r4",
-    "nop ; fmul r0, r0, rf10",
-    "nop ; fmul rf8, r0, 0x43000000",
-    "fsub r0, r0, r0 ; nop",
-    "fsub r0, r0, rf5 ; nop",
-    "nop ; fmul r0, r0, r4",
-    "nop ; fmul r0, r0, rf16",
     "nop ; fmul rf9, r0, 0x43000000",
     "ftoin rf8, rf8 ; nop",
     "ftoin rf9, rf9 ; fmul rf13, rf6, r4",
@@ -10141,27 +10027,22 @@ static const char* g_vertex_shader_lit_multitexture_assembly[] = {
 
     "ldvpmv_in rf11,  3 ; nop", // s
     "ldvpmv_in rf12,  4 ; nop",
-    /* UNIT 1's texcoord pair, read and written straight out. rf21 is
-     * the only register unused by this shader and every other free one
-     * is written before the position output, so there is nothing to
-     * hold these in; stvpmv addresses its slot, so writing 6 and 7 here
-     * and the rest below is committed together by the vpmwt. */
-    "ldvpmv_in rf21,  5 ; nop",
-    "stvpmv 6, rf21 ; nop",
-    "ldvpmv_in rf21,  6 ; nop",
-    "stvpmv 7, rf21 ; nop", // t
-
-    /* THE NORMAL, object space, in the registers that hold colour r/g/b,
-     * for the same reason as in the untextured variant above: the
-     * matrix-multiply section never touches them.
-     *
-     * VPM input words are 0-2 position + 3-4 s,t + 5-7 normal = EIGHT, one
-     * word fewer than the smooth textured shader, the colour record being
-     * dropped for a lit draw. Eight is exactly one sector; the field stays
-     * at the 2 the combined path already sets, which is harmless. */
+    /* THE NORMAL, object space, in the registers that hold colour r/g/b
+     * in the untextured variant: the matrix-multiply section never
+     * touches them. Input words: 0-2 position, 3-6 both units' s,t,
+     * 7-9 normal = TEN, two sectors (draw.c). */
     "ldvpmv_in rf14,  7 ; nop", // normal x
     "ldvpmv_in rf15,  8 ; nop", // normal y
     "ldvpmv_in rf16,  9 ; nop", // normal z
+
+    /* UNIT 1's s,t, out through rf21, the one register this shader leaves
+     * free. Input and output rows are SHARED (no separate-blocks flag), so
+     * each row is read before it is written: the normal above, then t
+     * (row 6) out to 7, then s (row 5) out to 6. */
+    "ldvpmv_in rf21,  6 ; nop",
+    "stvpmv 7, rf21 ; nop", // t
+    "ldvpmv_in rf21,  5 ; nop",
+    "stvpmv 6, rf21 ; nop", // s
 
     /* Alpha, constant 1.0. */
     "or rf17, 0x3f800000, 0x3f800000 ; nop", // a = 1.0
@@ -10458,27 +10339,22 @@ static const char* g_vertex_shader_lit_multitexture_colormaterial_assembly[] = {
 
     "ldvpmv_in rf11,  3 ; nop", // s
     "ldvpmv_in rf12,  4 ; nop",
-    /* UNIT 1's texcoord pair, read and written straight out. rf21 is
-     * the only register unused by this shader and every other free one
-     * is written before the position output, so there is nothing to
-     * hold these in; stvpmv addresses its slot, so writing 6 and 7 here
-     * and the rest below is committed together by the vpmwt. */
-    "ldvpmv_in rf21,  5 ; nop",
-    "stvpmv 6, rf21 ; nop",
-    "ldvpmv_in rf21,  6 ; nop",
-    "stvpmv 7, rf21 ; nop", // t
-
-    /* THE NORMAL, object space, in the registers that hold colour r/g/b,
-     * for the same reason as in the untextured variant above: the
-     * matrix-multiply section never touches them.
-     *
-     * VPM input words are 0-2 position + 3-4 s,t + 5-7 normal = EIGHT, one
-     * word fewer than the smooth textured shader, the colour record being
-     * dropped for a lit draw. Eight is exactly one sector; the field stays
-     * at the 2 the combined path already sets, which is harmless. */
+    /* THE NORMAL, object space, in the registers that hold colour r/g/b
+     * in the untextured variant: the matrix-multiply section never
+     * touches them. Input words: 0-2 position, 3-6 both units' s,t,
+     * 7-9 normal = TEN, two sectors (draw.c). */
     "ldvpmv_in rf14,  7 ; nop", // normal x
     "ldvpmv_in rf15,  8 ; nop", // normal y
     "ldvpmv_in rf16,  9 ; nop", // normal z
+
+    /* UNIT 1's s,t, out through rf21, the one register this shader leaves
+     * free. Input and output rows are SHARED (no separate-blocks flag), so
+     * each row is read before it is written: the normal above, then t
+     * (row 6) out to 7, then s (row 5) out to 6. */
+    "ldvpmv_in rf21,  6 ; nop",
+    "stvpmv 7, rf21 ; nop", // t
+    "ldvpmv_in rf21,  5 ; nop",
+    "stvpmv 6, rf21 ; nop", // s
 
     /* Alpha, constant 1.0. */
     "or rf17, 0x3f800000, 0x3f800000 ; nop", // a = 1.0
@@ -12754,11 +12630,6 @@ static int v3d_assemble_all(V3DDevice* device)
     if (!v3d_assemble_one_shader(&device->deviceInfo, "vertex_smooth_textured_clipspace",
                                   g_vertex_shader_smooth_textured_clipspace_assembly, V3D_ARRAY_SIZE(g_vertex_shader_smooth_textured_clipspace_assembly),
                                   &v3d_shader_variants[V3D_SHADER_VARIANT_VERTEX_SMOOTH_TEXTURED_CLIPSPACE]))
-        return FALSE;
-
-    if (!v3d_assemble_one_shader(&device->deviceInfo, "vertex_multitexture_clipspace",
-                                  g_vertex_shader_multitexture_clipspace_assembly, V3D_ARRAY_SIZE(g_vertex_shader_multitexture_clipspace_assembly),
-                                  &v3d_shader_variants[V3D_SHADER_VARIANT_VERTEX_MULTITEXTURE_CLIPSPACE]))
         return FALSE;
 
     if (!v3d_assemble_one_shader(&device->deviceInfo, "fragment_multitexture_decal",

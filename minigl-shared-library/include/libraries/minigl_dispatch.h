@@ -1260,17 +1260,29 @@ static __inline__ void MGLD_glRasterPos4iv(const GLint *v)    { MGLD_glRasterPos
 static __inline__ void MGLD_glRasterPos4sv(const GLshort *v)  { MGLD_glRasterPos4f((GLfloat)v[0], (GLfloat)v[1], (GLfloat)v[2], (GLfloat)v[3]); }
 static __inline__ void MGLD_glRasterPos4fv(const GLfloat *v)  { MGLD_glRasterPos4f(v[0], v[1], v[2], v[3]); }
 static __inline__ void MGLD_glRasterPos4dv(const GLdouble *v) { MGLD_glRasterPos4f((GLfloat)v[0], (GLfloat)v[1], (GLfloat)v[2], (GLfloat)v[3]); }
+#undef glRasterPos2iv
 #define glRasterPos2iv MGLD_glRasterPos2iv
+#undef glRasterPos2sv
 #define glRasterPos2sv MGLD_glRasterPos2sv
+#undef glRasterPos2fv
 #define glRasterPos2fv MGLD_glRasterPos2fv
+#undef glRasterPos2dv
 #define glRasterPos2dv MGLD_glRasterPos2dv
+#undef glRasterPos3iv
 #define glRasterPos3iv MGLD_glRasterPos3iv
+#undef glRasterPos3sv
 #define glRasterPos3sv MGLD_glRasterPos3sv
+#undef glRasterPos3fv
 #define glRasterPos3fv MGLD_glRasterPos3fv
+#undef glRasterPos3dv
 #define glRasterPos3dv MGLD_glRasterPos3dv
+#undef glRasterPos4iv
 #define glRasterPos4iv MGLD_glRasterPos4iv
+#undef glRasterPos4sv
 #define glRasterPos4sv MGLD_glRasterPos4sv
+#undef glRasterPos4fv
 #define glRasterPos4fv MGLD_glRasterPos4fv
+#undef glRasterPos4dv
 #define glRasterPos4dv MGLD_glRasterPos4dv
 
 static __inline__ void MGLD_glDrawPixels(GLsizei width, GLsizei height, GLenum format, GLenum type, const GLvoid *pixels)
@@ -2442,9 +2454,9 @@ static __inline__ void MGLD_gluDisk(GLUquadricObj *q, GLdouble inner, GLdouble o
  * combination of 1-4 components and d/f/i/s, each with a vector form, and a
  * program written against standard GL headers needs them all to compile.
  *
- * Pure aliases onto entry points that already exist, which is why they need no
+ * Pure aliases onto calls that already exist, which is why they need no
  * dispatch slot: 1-component texcoords default t to 0, 3-component ones default
- * q to 1, 2-component vertices go to the 2f entry point and 3-component ones
+ * q to 1, 2-component vertices go to glVertex2f and 3-component ones
  * default w to 1. Vector forms expand elementwise, there being no GL*4dv entry
  * point to call.
  */

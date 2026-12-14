@@ -2,9 +2,9 @@
 # minigl-shared-library links into minigl.library (installed there as
 # third_party/pistorm3d/libminiglv3d.a).
 #
-# This is MiniGLV3D/build_lib_gcc_nolog.sh as a Makefile: the same 34 sources,
+# This is MiniGLV3D/build_lib_gcc_nolog.sh as a Makefile: the same 33 sources,
 # the same flags per group, the same archive member order, the same toolchain.
-# The build reads 34 .c and 29 .h, the list gcc -MM gives for the script's own
+# The build reads 33 .c and 28 .h, the list gcc -MM gives for the script's own
 # compile commands; compat_strtod.c, gcc_hwtrig68k.s, extra.h and mglmacros.h
 # are in the tree but nothing compiles them.
 #
@@ -19,7 +19,7 @@
 # object's -o argument, VERBATIM, into the object as its HUNK_UNIT name (the
 # first bytes of the .o). build_lib_gcc_nolog.sh passes an ABSOLUTE -o,
 # /mnt/d/v3d_driver/MiniGLV3D/obj_lib_gcc_nolog/<f>.o, so its archive carries
-# that path 34 times, where this one carries obj_lib_gcc_nolog/<f>.o.
+# that path 33 times, where this one carries obj_lib_gcc_nolog/<f>.o.
 # Everything after the unit name is identical. To reproduce the script's
 # archive byte for byte, give it the script's object directory:
 #     make -C <this directory> -B OBJDIR=/mnt/d/v3d_driver/MiniGLV3D/obj_lib_gcc_nolog
@@ -63,7 +63,7 @@ INCFLAGS  := -Igl/include -Ibackend/include
 OBJDIR ?= obj_lib_gcc_nolog
 LIB    ?= libminiglv3d.a
 
-GL_SRC   := aclip buffer context dlist draw drawext fbo fog glu glut glutshapes hclip init \
+GL_SRC   := buffer context dlist draw drawext fbo fog glu glut glutshapes hclip init \
             light matrix others palette texture texcube vertexarray vertexbuffer_min vertexelements viewport
 HW_SRC   := v3d_assembler v3d_clbuf v3d_commands v3d_context v3d_device v3d_frame v3d_hw \
             v3d_mem_allocvec v3d_submit_timeout v3d_texture

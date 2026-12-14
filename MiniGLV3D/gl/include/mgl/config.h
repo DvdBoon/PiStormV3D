@@ -51,8 +51,8 @@
 
 #define NCGXDEBUG 1
 
-// Bounds a clip polygon (MGLPolygon.verts), draw.c's color-batch slots and
-// the chunk size of vertex-array draws (vertexarray.c, vertexelements.c)
+// Bounds draw.c's color-batch slots and the chunk size of vertex-array
+// draws (vertexarray.c, vertexelements.c)
 #define MGL_MAXVERTS 1024
 
 #endif

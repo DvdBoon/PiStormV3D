@@ -103,24 +103,20 @@ enum {
     V3D_SHADER_VARIANT_FRAGMENT_MULTITEXTURE,
 
     /* Variants that read a REAL per-vertex w instead of a hardcoded
-     * w=1.0: selected for clip-space (Sutherland-Hodgeman-generated)
-     * vertices, and for ordinary smooth+textured draws whose vertices
+     * w=1.0: selected for smooth+textured draws whose vertices
      * carry a real w or q (glVertex4f/glTexCoord4f) -- see
      * v3d_assembler.c's comments on g_coordinate_shader_clipspace_
      * assembly/g_vertex_shader_smooth_textured_clipspace_assembly for
      * the full design. Only the "combined" (smooth+textured) vertex
-     * shape is covered here (the multitextured one follows below);
-     * draw.c falls back to the w=1.0 shaders for any state these don't
-     * cover. */
+     * shape is covered; draw.c falls back to the w=1.0 shaders for any
+     * state these don't cover. */
     V3D_SHADER_VARIANT_COORDINATE_CLIPSPACE,
     V3D_SHADER_VARIANT_VERTEX_SMOOTH_TEXTURED_CLIPSPACE,
 
-    /* Same real-w handling, for multitextured+clip-space (see
-     * v3d_assembler.c's comment on
-     * g_vertex_shader_multitexture_clipspace_assembly). Reuses
-     * COORDINATE_CLIPSPACE unchanged -- position-only, generic across
-     * every variant. */
-    V3D_SHADER_VARIANT_VERTEX_MULTITEXTURE_CLIPSPACE,
+    /* The skinned draws' coordinate shader (see VERTEX_SMOOTH_SKIN below).
+     * Selected by name only, so it can hold this slot without moving the
+     * literal slot numbers draw.c selects the shaders after it by. */
+    V3D_SHADER_VARIANT_COORDINATE_SKIN,
 
     /* GL_DECAL/GL_REPLACE combine modes for multitexture -- see
      * v3d_assembler.c's comments on g_fragment_shader_multitexture_
@@ -330,9 +326,10 @@ enum {
     /* GL_BLEND and GL_ADD on unit 0, for the two base textured shapes.
      * The other modes need no shader here: GL_MODULATE is the combine these
      * hosts already compute, REPLACE (and DECAL on a texture without alpha)
-     * is faked by feeding white as the primary colour (draw.c,
-     * replace_white), and DECAL on a texture with alpha has the ENVDECAL
-     * pair below. */
+     * is done by feeding the modulate a primary colour (draw.c,
+     * replace_white): white, (1,1,1,Af) for a texture without alpha, or
+     * (Cf,1) for an ALPHA texture under REPLACE. DECAL on a texture with
+     * alpha has the ENVDECAL pair below. */
     V3D_SHADER_VARIANT_FRAGMENT_TEXTURED_COLORMOD_ENVADD,
     V3D_SHADER_VARIANT_FRAGMENT_TEXTURED_COLORMOD_ENVBLEND,
     V3D_SHADER_VARIANT_FRAGMENT_TEXTURED_SMOOTH_ENVADD,
@@ -409,10 +406,10 @@ enum {
     V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_SPOT_N8,
 
     /* The skinned shaders (GL_ARB_vertex_blend / GL_ARB_matrix_palette):
-     * smooth, smooth textured, and their coordinate shader. */
+     * smooth and smooth textured. Their coordinate shader is
+     * COORDINATE_SKIN, above. */
     V3D_SHADER_VARIANT_VERTEX_SMOOTH_SKIN,
     V3D_SHADER_VARIANT_VERTEX_SMOOTH_TEXTURED_SKIN,
-    V3D_SHADER_VARIANT_COORDINATE_SKIN,
 
     /* The multi-light shaders' local-viewer twins, for a draw under
      * GL_LIGHT_MODEL_LOCAL_VIEWER: the spot splice with the view direction

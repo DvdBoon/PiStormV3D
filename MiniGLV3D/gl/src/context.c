@@ -5028,7 +5028,6 @@ GLboolean MGLInitContext(GLcontext context)
 
 	context->CurrentTexS = context->CurrentTexT = 0.0;
 	context->CurrentTexQ = 1.0;
-	context->CurrentTexQValid = GL_FALSE;
 
 	context->PackAlign = context->UnpackAlign = 4;
 
@@ -5118,7 +5117,6 @@ GLboolean MGLInitContext(GLcontext context)
 
 	context->CurrentCullFace    = GL_BACK;
 	context->CurrentFrontFace   = GL_CCW;
-	context->CurrentCullSign    = 1;
 
 	/* Surgeon: the current-colour defaults and UpdateCurrentColor below
 	 * (MiniGL source). */

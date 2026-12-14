@@ -15,19 +15,15 @@
 /*
  * MGLVertex_t is built around V3DVertex (backend/include/v3d_vertex.h).
  * The clip outcode, bx/by/bz/bw, the texture Q and the normal-buffer
- * index are MGLVertex_t's own fields, outside V3DVertex. The generic
- * vertex-array gathers store the same position in bx/by/bz/bw as in
- * v.x/y/z/w; GLVertex4f and the specialised GL_TRIANGLES gathers leave
- * them unwritten. aclip.c and hclip.c clip bx/by/bz/bw as clip-space
- * coordinates.
+ * index are MGLVertex_t's own fields, outside V3DVertex. Nothing reads
+ * or writes bx/by/bz/bw; they stay so the vertex layout does not move.
  *
  * Texture unit 0's coordinates are v.u0/v.v0 and unit 1's are v.u1/v.v1,
  * matching V3D_MAX_TEXUNIT == MAX_TEXUNIT == 2.
  *
  * color is the vertex color as floats; draw.c builds the color
  * attributes from it, and V3DVertex's own packed-UBYTE r/g/b/a are not
- * used. hclip.c's clip routines interpolate color as floats at every
- * clip plane (GL_SMOOTH).
+ * used.
  */
 
 #ifndef __VERTEXBUFFER_H

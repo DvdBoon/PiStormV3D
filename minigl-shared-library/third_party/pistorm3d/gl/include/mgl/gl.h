@@ -520,9 +520,9 @@ typedef unsigned int    GLenum;
  * MORE LEGAL GL 1.1 CAPABILITIES, AND THE COLOUR MATERIAL QUERIES.
  *
  * Implemented: GL_COLOR_MATERIAL (GL_COLOR_MATERIAL_FACE and _PARAMETER are
- * its glGet names) and GL_TEXTURE_GEN_R. Stored and answered, state only:
- * GL_LINE_SMOOTH, GL_NORMALIZE, and GL_STENCIL_TEST, whose test passes with
- * no stencil buffer.
+ * its glGet names), GL_TEXTURE_GEN_R, and GL_NORMALIZE as described at
+ * GL_RESCALE_NORMAL below. Stored and answered, state only: GL_LINE_SMOOTH,
+ * and GL_STENCIL_TEST, whose test passes with no stencil buffer.
  *
  * NOT IMPLEMENTED: GL_LINE_STIPPLE, GL_POLYGON_SMOOTH, GL_LOGIC_OP
  * (GL_INDEX_LOGIC_OP), GL_TEXTURE_GEN_Q, GL_AUTO_NORMAL, GL_TEXTURE_1D and the
@@ -662,7 +662,6 @@ typedef struct MGLNormal_t
 
 #include "mgl/vertexbuffer.h"
 #include "mgl/context.h"
-#include "mgl/clip.h"
 #include "mgl/modes.h"
 
 /*
@@ -1113,11 +1112,12 @@ void        GLCallList(GLcontext context, GLuint list);
 #define GL_SHININESS                0x1601
 #define GL_AMBIENT_AND_DIFFUSE      0x1602
 
-/* GL_NORMALIZE (above) is state only: glEnable/glDisable store it and
- * glIsEnabled/glGet answer it, but the lit shaders transform every normal
- * into eye space and renormalise it whatever the flag says, so normalisation
- * is always on. Sphere-map texgen does not renormalise, flag or not.
- * GL_RESCALE_NORMAL (GL_EXT_rescale_normal, GL 1.2) is accepted the same way:
+/* GL_NORMALIZE (above): the lit shaders transform every normal into eye
+ * space and renormalise it whatever the flag says. The texture coordinate
+ * generation of an extended or blended draw from the normal (sphere,
+ * reflection and normal maps) takes the unit eye normal only while it is
+ * enabled; the base path's sphere map takes the normal as it is, flag or not.
+ * GL_RESCALE_NORMAL (GL_EXT_rescale_normal, GL 1.2) acts the same way:
  * renormalising does what rescaling does for the unit normals it is meant for. */
 #define GL_RESCALE_NORMAL                0x803A
 #define GL_RESCALE_NORMAL_EXT            0x803A
