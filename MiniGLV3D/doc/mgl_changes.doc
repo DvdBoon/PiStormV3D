@@ -22,7 +22,7 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
-	1.30 (20261213) - 16 AREAS, one revision for the day.
+	1.30 (20261213) - 20 AREAS, one revision for the day.
 
 	                  EVERY BLENDED DRAW BLENDS EXCEPT THOSE glVertexBlendARB LISTS: immediate mode,
 	                  display lists, client arrays, any weight or index type and every primitive go
@@ -78,6 +78,20 @@ mgl.lib/--changelog--
 	                  mglWriteShotPPM READS THE BUFFER ON DISPLAY WITH 3 BUFFERS TOO, the frame before
 	                  the last switch's, instead of buffer 1 minus the one being drawn, which with three
 	                  can be -1.
+
+	                  glLoadMatrixf AND glLoadMatrixd TAG A MATRIX BY ITS 4TH ROW: one whose 4th row is
+	                  0 0 0 1 takes the cheaper concatenation paths, and one whose 4th column is 0 0 0 1
+	                  but whose 4th row is not is multiplied correctly afterwards.
+
+	                  THE FIRST RESHAPE GETS THE WINDOW'S WIDTH AND HEIGHT, as
+	                  glutGet(GLUT_WINDOW_WIDTH) answers them, even after a glutInitWindowSize called
+	                  after glutCreateWindow.
+
+	                  glutInit RESETS THE WINDOW POSITION: glutGet(GLUT_INIT_WINDOW_X) and _Y answer -1
+	                  until the program sets one, whatever an earlier program set.
+
+	                  <mgl/gl.h> DEFINES GL_TEXTURE_COORD_ARRAY_POINTER AS 0x8092 ITSELF; glcopTexEnvi
+	                  and GL_TEXTURE_DOOR_ARRAY_POINTER are gone.
 
 	                  mgl.doc AND THE SDK HEADERS DESCRIBE THE LIBRARY AS IT IS: the passages that no
 	                  longer matched it are corrected -- among them debug messages the shipped library

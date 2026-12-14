@@ -4170,12 +4170,11 @@ mgl.lib/glLoadMatrixf
 		NOTES
 		Fully implemented, for every matrix mode.
 
-		A loaded matrix whose last four values, m[12] to m[15], are 0, 0, 0 and
-		1 is tagged so that the concatenation code takes a cheaper path with it
-		afterwards; any other is tagged as a general matrix. glRotatef,
+		A loaded matrix whose 4th row, m[3], m[7], m[11] and m[15], is 0, 0, 0
+		and 1 is tagged so that the concatenation code takes a cheaper path with
+		it afterwards; any other is tagged as a general matrix. glRotatef,
 		glScalef, glTranslatef, glOrtho and glFrustum each tag the exact shape
-		they built, so building a transform out of those calls is faster than
-		loading the finished matrix.
+		they built.
 
 		Called between glBegin and glEnd the call is refused with
 		GL_INVALID_OPERATION and has no effect.
@@ -11348,11 +11347,11 @@ mgl.lib/glutInit
 		
 		The GLUT layer's state is reset here, because minigl.library stays
 		resident after its last client closes it and a second program would
-		otherwise inherit the previous one's window and context flags. Three
-		things carry over: the position given to glutInitWindowPosition, the
-		glutSolid* shapes' shared quadric, and a timer device left open by a
-		program whose glutMainLoop did not return, which is reused, so
-		glutGet(GLUT_ELAPSED_TIME) counts from that program's glutInit.
+		otherwise inherit the previous one's window and context flags. Two
+		things carry over: the glutSolid* shapes' shared quadric, and a timer
+		device left open by a program whose glutMainLoop did not return, which
+		is reused, so glutGet(GLUT_ELAPSED_TIME) counts from that program's
+		glutInit.
 		
 		THE NOTABLE ABSENCES, stated once for the whole GLUT surface. There are
 		22 entry points and this is what is not among them: no glutMouseFunc,
@@ -11467,10 +11466,11 @@ mgl.lib/glutInitWindowSize
 		A non-positive value is discarded and the previous value kept,
 		with no error.
 		
-		The size is used only at creation time. There is no
-		glutReshapeWindow, and the display cannot be resized afterwards,
-		so the reshape callback is delivered exactly once with these
-		dimensions.
+		The size is used only at creation time. There is no glutReshapeWindow,
+		and the display cannot be resized afterwards, so the reshape callback is
+		delivered exactly once, with the dimensions the window was created at; a
+		call after glutCreateWindow changes only what
+		glutGet(GLUT_INIT_WINDOW_WIDTH) and _HEIGHT answer.
 		
 		In fullscreen (game mode) a geometry given to glutGameModeString
 		OVERRIDES this, and the driver needs a screen mode of exactly that
@@ -11766,11 +11766,12 @@ mgl.lib/glutReshapeFunc
 		
 		NOTES
 		IT IS CALLED EXACTLY ONCE, on glutMainLoop's first iteration, with the
-		glutInitWindowSize values current when the loop starts: the size the
-		window or screen was created at, unless glutInitWindowSize was called
-		again after creation. Nothing can resize the display afterwards -- there
-		is no glutReshapeWindow, no user-driven window resizing on a backdrop
-		window, and no resize event path -- so there is never a second call.
+		drawable's width and height, as glutGet(GLUT_WINDOW_WIDTH) and
+		GLUT_WINDOW_HEIGHT answer them: the size the window or screen was
+		created at, whatever glutInitWindowSize is called with afterwards.
+		Nothing can resize the display afterwards -- there is no
+		glutReshapeWindow, no user-driven window resizing on a backdrop window,
+		and no resize event path -- so there is never a second call.
 		
 		It is not called from glutCreateWindow. The canonical GLUT order
 		registers this callback after the window exists, so a call during
