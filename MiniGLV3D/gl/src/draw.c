@@ -661,6 +661,30 @@ static const UBYTE g_shader_variant[] =
 	V3D_SHADER_VARIANT_VERTEX_LIT_MULTITEXTURE_LOCAL_N2,          /* 149 */
 	V3D_SHADER_VARIANT_VERTEX_LIT_MULTITEXTURE_LOCAL_N4,          /* 150 */
 	V3D_SHADER_VARIANT_VERTEX_LIT_MULTITEXTURE_LOCAL_N8,          /* 151 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_COLORMATERIAL_SPOT_N2,          /* 152 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_COLORMATERIAL_SPOT_N4,          /* 153 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_COLORMATERIAL_SPOT_N8,          /* 154 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_COLORMATERIAL_LOCAL_N2,         /* 155 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_COLORMATERIAL_LOCAL_N4,         /* 156 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_COLORMATERIAL_LOCAL_N8,         /* 157 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_COLORMATERIAL_SPOT_N2, /* 158 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_COLORMATERIAL_SPOT_N4, /* 159 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_COLORMATERIAL_SPOT_N8, /* 160 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_COLORMATERIAL_LOCAL_N2,/* 161 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_COLORMATERIAL_LOCAL_N4,/* 162 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_TEXTURED_COLORMATERIAL_LOCAL_N8,/* 163 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_REALW_COLORMATERIAL_SPOT_N2,    /* 164 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_REALW_COLORMATERIAL_SPOT_N4,    /* 165 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_REALW_COLORMATERIAL_SPOT_N8,    /* 166 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_REALW_COLORMATERIAL_LOCAL_N2,   /* 167 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_REALW_COLORMATERIAL_LOCAL_N4,   /* 168 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_REALW_COLORMATERIAL_LOCAL_N8,   /* 169 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_MULTITEXTURE_COLORMATERIAL_SPOT_N2,/* 170 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_MULTITEXTURE_COLORMATERIAL_SPOT_N4,/* 171 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_MULTITEXTURE_COLORMATERIAL_SPOT_N8,/* 172 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_MULTITEXTURE_COLORMATERIAL_LOCAL_N2,/* 173 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_MULTITEXTURE_COLORMATERIAL_LOCAL_N4,/* 174 */
+	V3D_SHADER_VARIANT_VERTEX_LIT_MULTITEXTURE_COLORMATERIAL_LOCAL_N8,/* 175 */
 };
 
 /* EXACTLY ONE ENTRY PER VARIANT, checked by the compiler: a table one short
@@ -2076,6 +2100,12 @@ static int s_lit_excl_said;
  * plain tail are untouched. */
 #define D_LIT_CM_TAIL_FLOATS 45
 #define D_LIT_CM_TAIL_BYTES  (D_LIT_CM_TAIL_FLOATS * sizeof(float))
+/* Colour material on the multi-light tiers (its twins take the spot and
+ * local-viewer blocks): the spot tail, nine more words a light -- its K1
+ * ambient, diffuse and specular, r g b each -- and four after the last: the
+ * base colour's K1 half and alpha's. */
+#define D_LIT_CM_S_TAIL_FLOATS(n) (30 + 29 * (n))
+#define D_LIT_CM_S_TAIL_BYTES(n)  (D_LIT_CM_S_TAIL_FLOATS(n) * sizeof(float))
 
 /* The template patch below relies on this layout: a 36-byte record whose
  * per-draw addresses are the whole words at 8, 16, 24 and 32, then 16-byte
@@ -2824,15 +2854,19 @@ static void d_LitTailSpot(FLOAT* t, const MGLLight* L)
  * with k = (1,0,0) -- the shader has no branch, and GL ignores attenuation at
  * w = 0 -- exactly as the one-light shader takes it. NULL: an unused slot,
  * padded with a far point and zero products (never at the origin, which would
- * be rsqrt(0) in the shader).
+ * be rsqrt(0) in the shader). cm, the colour-material twins: the ambient
+ * product leaves out a tracked material ambient, and the light's K1 halves
+ * follow -- ambient, diffuse, specular (light.c), nine words.
  */
-static void d_LitTailLight(GLcontext context, FLOAT* t, const MGLLight* L, int li, int spot)
+static void d_LitTailLight(GLcontext context, FLOAT* t, const MGLLight* L, int li, int spot, int cm)
 {
 	const GLfloat K = 100000000.0f;
 	GLfloat px = 0.0f, py = 0.0f, pz = K;
 	GLfloat k0 = 1.0f, k1 = 0.0f, k2 = 0.0f;
 	int ko = spot ? 6 : 3;          /* where k0 k1 k2 go */
 	int po = spot ? 11 : 6;         /* where the three products go */
+	GLenum md = context->ColorMaterialMode;
+	int tA = cm && (md == GL_AMBIENT || md == GL_AMBIENT_AND_DIFFUSE);
 	int c;
 
 	if (L != NULL)
@@ -2888,10 +2922,35 @@ static void d_LitTailLight(GLcontext context, FLOAT* t, const MGLLight* L, int l
 		/* GL attenuates a light's ambient term (and the spot factor scales
 		 * it too), so it is here per light and not in the base colour (see
 		 * the caller). */
-		swap_float32_into(&t[po + c],     L ? L->Ambient[c] * context->Material.Ambient[c] : 0.0f);
+		swap_float32_into(&t[po + c],     L ? L->Ambient[c] * (tA ? 0.0f : context->Material.Ambient[c]) : 0.0f);
 		swap_float32_into(&t[po + 3 + c], L ? context->LitDiffuse[li][c] : 0.0f);
 		swap_float32_into(&t[po + 6 + c], L ? context->LitSpecular[li][c] : 0.0f);
+		if (cm)
+		{
+			swap_float32_into(&t[po + 9 + c],  (L && tA) ? L->Ambient[c] : 0.0f);
+			swap_float32_into(&t[po + 12 + c], L ? context->LitDiffuseC[li][c] : 0.0f);
+			swap_float32_into(&t[po + 15 + c], L ? context->LitSpecularC[li][c] : 0.0f);
+		}
 	}
+}
+
+/* The colour-material twins' base colour: its K0 half at b (three words),
+ * leaving out a tracked emission or material ambient, and after the lights
+ * at e the base's K1 half and alpha's (four). Each light's own ambient is
+ * in that light's words, attenuated (light.c folds it into LitBase). */
+static void d_LitTailCmBase(GLcontext context, FLOAT* b, FLOAT* e)
+{
+	GLenum md = context->ColorMaterialMode;
+	int tE = (md == GL_EMISSION), tA = (md == GL_AMBIENT || md == GL_AMBIENT_AND_DIFFUSE);
+	int c;
+
+	for (c = 0; c < 3; c++)
+	{
+		swap_float32_into(&b[c], (tE ? 0.0f : context->Material.Emission[c])
+		                         + context->LightModelAmbient[c] * (tA ? 0.0f : context->Material.Ambient[c]));
+		swap_float32_into(&e[c], (tE ? 1.0f : 0.0f) + (tA ? context->LightModelAmbient[c] : 0.0f));
+	}
+	swap_float32_into(&e[3], context->LitBaseC[3]);
 }
 
 /*
@@ -3544,19 +3603,19 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	 * among them their spot twins, lit_spot; under a local viewer their
 	 * local-viewer twins, lit_local). They exist for the plain untextured and
 	 * textured shapes, two-unit multitexture and a real w (the real-w ones
-	 * light from the position divided by w). The last two have only spot and
-	 * local-viewer twins, so they take the spot twins' words. Colour material
-	 * keeps the one-light shaders, which light the first enabled light.
+	 * light from the position divided by w). The last two, and colour
+	 * material on every shape, have only spot and local-viewer twins, so they
+	 * take the spot twins' words.
 	 * Everything past the three stores is inside the lit test: an unlit draw
 	 * pays those and that test, nothing more. lit_key is the uniform cache's
 	 * key for all three (s_vum): lit alone for a draw outside the block. */
 	lit_spot = 0;
 	lit_n = 0;
 	lit_key = (int)lit;
-	if (lit && !colormaterial)
+	if (lit)
 	{
 		lit_n = d_LitTier(context, &lit_spot, &lit_local, needs_real_w && !multitextured);
-		if (lit_n && (multitextured || needs_real_w))
+		if (lit_n && (multitextured || needs_real_w || colormaterial))
 			lit_spot = 1;
 		lit_ofs = (lit_n == 4) ? 1 : ((lit_n == 8) ? 2 : 0);   /* N2, N4, N8 are consecutive */
 		lit_key = 1 | (lit_n << 1) | (lit_spot << 5);
@@ -5135,7 +5194,7 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	 * block while unif_vex_address still points at the old. Unlit claims 80. */
 	vu = (v3d_my_uniforms*)v3d_cl_claim_fast(&context->device, sm, sb,
 	                                          sizeof(v3d_my_uniforms)
-	                                            + (lit ? (colormaterial ? D_LIT_CM_TAIL_BYTES
+	                                            + (lit ? (colormaterial ? (lit_n ? D_LIT_CM_S_TAIL_BYTES(lit_n) : D_LIT_CM_TAIL_BYTES)
 	                                                                    : (lit_n ? (lit_spot ? D_LIT_S_TAIL_BYTES(lit_n)
 	                                                                                         : D_LIT_N_TAIL_BYTES(lit_n))
 	                                                                             : D_LIT_TAIL_BYTES)) : 0),
@@ -5271,22 +5330,26 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 			 * base colour (emission + the global ambient on the material; each
 			 * light's ambient goes with that light, attenuated) and alpha, then
 			 * every enabled light in light order, the remaining slots padded:
-			 * 15 words a light, 20 for the spot twins. */
+			 * 15 words a light, 20 for the spot twins, 29 for the colour-material
+			 * ones, which end with the base's and alpha's K1 halves. */
 			int slot = 0;
-			int per = lit_spot ? 20 : 15;
+			int per = (lit_spot ? 20 : 15) + (colormaterial ? 9 : 0);
 
 			swap_float32_into(&tail[21], context->Material.Shininess);
-			for (k = 0; k < 3; k++)
-				swap_float32_into(&tail[22 + k], context->Material.Emission[k]
-				                                 + context->LightModelAmbient[k] * context->Material.Ambient[k]);
-			swap_float32_into(&tail[25], context->Material.Diffuse[3]);
+			if (colormaterial)
+				d_LitTailCmBase(context, &tail[22], &tail[26 + per * lit_n]);
+			else
+				for (k = 0; k < 3; k++)
+					swap_float32_into(&tail[22 + k], context->Material.Emission[k]
+					                                 + context->LightModelAmbient[k] * context->Material.Ambient[k]);
+			swap_float32_into(&tail[25], colormaterial ? context->LitBase[3] : context->Material.Diffuse[3]);
 			for (k = 0; k < MGL_MAX_LIGHTS && slot < lit_n; k++)
 			{
 				if (context->LightMask & (1U << k))
-					d_LitTailLight(context, &tail[26 + per * slot++], &context->Light[k], k, lit_spot);
+					d_LitTailLight(context, &tail[26 + per * slot++], &context->Light[k], k, lit_spot, colormaterial);
 			}
 			while (slot < lit_n)
-				d_LitTailLight(context, &tail[26 + per * slot++], NULL, 0, lit_spot);
+				d_LitTailLight(context, &tail[26 + per * slot++], NULL, 0, lit_spot, colormaterial);
 		}
 		else
 		{
@@ -5426,10 +5489,15 @@ static void gl_EmitPrimitiveV3DExOne(GLcontext context, int* indices, int count,
 	/* COLOUR MATERIAL FIRST INSIDE THE LIT ARM: it is a twin of each shape
 	 * below, not a shape of its own, so it has to be tested before the shape
 	 * it twins. 87..90 are the colour-material versions of 64, 65, 84 and 85,
-	 * in that order. */
+	 * in that order; with the multi-light tiers, the twins from
+	 * VERTEX_LIT_COLORMATERIAL_SPOT_N2 on, six a shape in that order (spot,
+	 * then local-viewer, 2, 4, 8). */
 	vex_code_offset = lit ? (colormaterial
-	                           ? (multitextured ? 90 :
-	                              (needs_real_w ? 89 : (textured ? 88 : 87)))
+	                           ? (lit_n ? (V3D_SHADER_VARIANT_VERTEX_LIT_COLORMATERIAL_SPOT_N2
+	                                       + 6 * (multitextured ? 3 : (needs_real_w ? 2 : (textured ? 1 : 0)))
+	                                       + (lit_local ? 3 : 0) + lit_ofs)
+	                                    : (multitextured ? 90 :
+	                                       (needs_real_w ? 89 : (textured ? 88 : 87))))
 	                           : (multitextured ? (lit_n ? (lit_local ? V3D_SHADER_VARIANT_VERTEX_LIT_MULTITEXTURE_LOCAL_N2
 	                                                                  : V3D_SHADER_VARIANT_VERTEX_LIT_MULTITEXTURE_SPOT_N2) + lit_ofs
 	                                                     : 85) :

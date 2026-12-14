@@ -11973,6 +11973,68 @@ static const char* g_lit_n_textured_epilogue_assembly[] = {
 
 
 /*
+ * COLOUR MATERIAL ON THE MULTI-LIGHT TIERS: each light's terms are K0 + K1 * C (light.c), so after each
+ * light block g_lit_n_cm_light_assembly adds att x (K1 ambient + K1 diffuse x NL + K1 specular x s) x C,
+ * the block leaving att in r3, NL in rf22 and s in r4; g_lit_n_cm_end_assembly then adds the base colour's
+ * and alpha's K1 halves x C. No register is free across the blocks, so C is read from the VPM each time
+ * (rf19-21, rf23), from rows only the epilogue writes: the shape's g_lit_n_cm_colour array. Uniforms: nine
+ * after each light's (K1 ambient, diffuse, specular, r g b each), four after the last (base r g b, alpha).
+ */
+static const char* g_lit_n_cm_colour_c6[] = {
+    "ldvpmv_in rf19, 6 ; nop",
+    "ldvpmv_in rf20, 7 ; nop",
+    "ldvpmv_in rf21, 8 ; nop",
+    "ldvpmv_in rf23, 9 ; nop",
+};
+static const char* g_lit_n_cm_colour_c8[] = {
+    "ldvpmv_in rf19, 8 ; nop",
+    "ldvpmv_in rf20, 9 ; nop",
+    "ldvpmv_in rf21, 10 ; nop",
+    "ldvpmv_in rf23, 11 ; nop",
+};
+static const char* g_lit_n_cm_colour_c9[] = {
+    "ldvpmv_in rf19, 9 ; nop",
+    "ldvpmv_in rf20, 10 ; nop",
+    "ldvpmv_in rf21, 11 ; nop",
+    "ldvpmv_in rf23, 12 ; nop",
+};
+static const char* g_lit_n_cm_colour_c10[] = {
+    "ldvpmv_in rf19, 10 ; nop",
+    "ldvpmv_in rf20, 11 ; nop",
+    "ldvpmv_in rf21, 12 ; nop",
+    "ldvpmv_in rf23, 13 ; nop",
+};
+static const char* g_lit_n_cm_light_assembly[] = {
+    "nop ; nop ; ldunif", /* r5 <- K1 ambient r */
+    "or rf0, r5, r5 ; nop ; ldunif", /* r5 <- K1 ambient g */
+    "or rf1, r5, r5 ; nop ; ldunif", /* r5 <- K1 ambient b */
+    "or rf2, r5, r5 ; nop ; ldunif", /* r5 <- K1 diffuse r */
+    "nop ; fmul r0, r5, rf22 ; ldunif", /* r5 <- K1 diffuse g */
+    "fadd rf0, rf0, r0 ; fmul r1, r5, rf22 ; ldunif", /* r5 <- K1 diffuse b */
+    "fadd rf1, rf1, r1 ; fmul r2, r5, rf22 ; ldunif", /* r5 <- K1 specular r */
+    "fadd rf2, rf2, r2 ; fmul r0, r5, r4 ; ldunif", /* r5 <- K1 specular g */
+    "fadd rf0, rf0, r0 ; fmul r1, r5, r4 ; ldunif", /* r5 <- K1 specular b */
+    "fadd rf1, rf1, r1 ; fmul r2, r5, r4",
+    "fadd rf2, rf2, r2 ; fmul r0, rf0, r3", /* att x K1 r */
+    "nop ; fmul r0, r0, rf19", /* x C r */
+    "fadd rf29, rf29, r0 ; fmul r1, rf1, r3",
+    "nop ; fmul r1, r1, rf20",
+    "fadd rf30, rf30, r1 ; fmul r2, rf2, r3",
+    "nop ; fmul r2, r2, rf21",
+    "fadd rf31, rf31, r2 ; nop",
+};
+
+static const char* g_lit_n_cm_end_assembly[] = {
+    "nop ; nop ; ldunif", /* r5 <- K1 base r */
+    "nop ; fmul r0, r5, rf19 ; ldunif", /* r5 <- K1 base g */
+    "fadd rf29, rf29, r0 ; fmul r1, r5, rf20 ; ldunif", /* r5 <- K1 base b */
+    "fadd rf30, rf30, r1 ; fmul r2, r5, rf21 ; ldunif", /* r5 <- K1 alpha */
+    "fadd rf31, rf31, r2 ; fmul r0, r5, rf23",
+    "fadd rf17, rf17, r0 ; nop",
+};
+
+
+/*
  * MiniGLV3D orchestrator, replacing rpiv3d.library's v3d_assemble():
  * same per-instruction assemble/pack loop then whole-sequence validate,
  * adapted to write into a caller-provided V3DAssembledShader* instead of
@@ -12338,7 +12400,8 @@ int v3d_assemble_shader(V3DDevice* device, const char* name,
  * it is taken from; if it is not there, the shader fails loudly at init.
  * `kind` picks the tail and light block: 0 the plain ones, 1 the spot ones, 2
  * the local-viewer ones. v3d_assemble_multilight_pre puts `pre` between the
- * base's part and the tail.
+ * base's part and the tail and, given `cm` (a g_lit_n_cm_colour array),
+ * colour material's K1 half after each light block and its end after the last.
  */
 static const char* s_splice[V3D_SHADER_MAX_INSTRUCTIONS];
 
@@ -12353,7 +12416,7 @@ static int v3d_assemble_multilight_pre(struct v3d_device_info* devinfo, const ch
                                        const char** base, int nbase, const char* stop,
                                        const char** pre, int npre,
                                        const char** epi, int nepi, int lights, int kind,
-                                       V3DAssembledShader* out)
+                                       const char** cm, V3DAssembledShader* out)
 {
     const char** tail = (kind == 2) ? g_lit_n_local_tail_assembly
                                     : (kind ? g_lit_n_spot_tail_assembly : g_lit_n_tail_assembly);
@@ -12363,12 +12426,14 @@ static int v3d_assemble_multilight_pre(struct v3d_device_info* devinfo, const ch
                             : (kind ? (int)V3D_ARRAY_SIZE(g_lit_n_spot_tail_assembly) : (int)V3D_ARRAY_SIZE(g_lit_n_tail_assembly));
     int nblock = (kind == 2) ? (int)V3D_ARRAY_SIZE(g_lit_n_local_light_assembly)
                              : (kind ? (int)V3D_ARRAY_SIZE(g_lit_n_spot_light_assembly) : (int)V3D_ARRAY_SIZE(g_lit_n_light_assembly));
+    int ncm = cm ? 3 + (int)V3D_ARRAY_SIZE(g_lit_n_cm_light_assembly) : 0;
+    int nend = cm ? 4 + (int)V3D_ARRAY_SIZE(g_lit_n_cm_end_assembly) : 0;
     int at, n = 0, i, k;
 
     for (at = 0; at < nbase; at++)
         if (v3d_same_line(base[at], stop))
             break;
-    if (at == nbase || at + npre + ntail + lights * nblock + nepi > V3D_SHADER_MAX_INSTRUCTIONS)
+    if (at == nbase || at + npre + ntail + lights * (nblock + ncm) + nend + nepi > V3D_SHADER_MAX_INSTRUCTIONS)
     {
         D(("v3d_assemble_multilight: %s: no '%s' in its base shader, or too long\n", name, stop));
         NOTE_FAILURE(name, "the base shader's lighting start was not found, or the shader is too long", stop, at);
@@ -12385,8 +12450,18 @@ static int v3d_assemble_multilight_pre(struct v3d_device_info* devinfo, const ch
     for (i = 0; i < ntail; i++)
         s_splice[n++] = tail[i];
     for (k = 0; k < lights; k++)
+    {
         for (i = 0; i < nblock; i++)
             s_splice[n++] = block[i];
+        for (i = 0; cm && i < 3; i++)
+            s_splice[n++] = cm[i];
+        for (i = 0; cm && i < (int)V3D_ARRAY_SIZE(g_lit_n_cm_light_assembly); i++)
+            s_splice[n++] = g_lit_n_cm_light_assembly[i];
+    }
+    for (i = 0; cm && i < 4; i++)
+        s_splice[n++] = cm[i];
+    for (i = 0; cm && i < (int)V3D_ARRAY_SIZE(g_lit_n_cm_end_assembly); i++)
+        s_splice[n++] = g_lit_n_cm_end_assembly[i];
     for (i = 0; i < nepi; i++)
         s_splice[n++] = epi[i];
     return v3d_assemble_one_shader(devinfo, name, s_splice, n, out);
@@ -12397,7 +12472,7 @@ static int v3d_assemble_multilight(struct v3d_device_info* devinfo, const char* 
                                    const char** epi, int nepi, int lights, int kind,
                                    V3DAssembledShader* out)
 {
-    return v3d_assemble_multilight_pre(devinfo, name, base, nbase, stop, NULL, 0, epi, nepi, lights, kind, out);
+    return v3d_assemble_multilight_pre(devinfo, name, base, nbase, stop, NULL, 0, epi, nepi, lights, kind, NULL, out);
 }
 
 /* Where each variant's code is in the pool, and how long it is -- see
@@ -13134,8 +13209,56 @@ static int v3d_assemble_all(V3DDevice* device)
                                              mt ? g_lit_n_multitexture_epilogue_assembly : g_lit_n_textured_epilogue_assembly,
                                              mt ? (int)V3D_ARRAY_SIZE(g_lit_n_multitexture_epilogue_assembly)
                                                 : (int)V3D_ARRAY_SIZE(g_lit_n_textured_epilogue_assembly),
-                                             2 << (v % 3), ((v % 6) < 3) ? 1 : 2,
+                                             2 << (v % 3), ((v % 6) < 3) ? 1 : 2, NULL,
                                              &v3d_shader_variants[V3D_SHADER_VARIANT_VERTEX_LIT_REALW_SPOT_N2 + v]))
+                return FALSE;
+        }
+    }
+
+    /* The colour-material twins (VERTEX_LIT_COLORMATERIAL_SPOT_N2 ..
+     * _MULTITEXTURE_COLORMATERIAL_LOCAL_N8), in enum order: the untextured,
+     * textured, real-w and two-unit shapes' spot then local-viewer shaders, the
+     * colour read from the shape's rows. Spot blocks only, as for the table
+     * above: they light a light that is not a spot as the plain ones do. */
+    {
+        static const char* const names[24] = {
+            "vertex_lit_colormaterial_spot_n2", "vertex_lit_colormaterial_spot_n4", "vertex_lit_colormaterial_spot_n8",
+            "vertex_lit_colormaterial_local_n2", "vertex_lit_colormaterial_local_n4", "vertex_lit_colormaterial_local_n8",
+            "vertex_lit_textured_colormaterial_spot_n2", "vertex_lit_textured_colormaterial_spot_n4", "vertex_lit_textured_colormaterial_spot_n8",
+            "vertex_lit_textured_colormaterial_local_n2", "vertex_lit_textured_colormaterial_local_n4", "vertex_lit_textured_colormaterial_local_n8",
+            "vertex_lit_realw_colormaterial_spot_n2", "vertex_lit_realw_colormaterial_spot_n4", "vertex_lit_realw_colormaterial_spot_n8",
+            "vertex_lit_realw_colormaterial_local_n2", "vertex_lit_realw_colormaterial_local_n4", "vertex_lit_realw_colormaterial_local_n8",
+            "vertex_lit_multitexture_colormaterial_spot_n2", "vertex_lit_multitexture_colormaterial_spot_n4", "vertex_lit_multitexture_colormaterial_spot_n8",
+            "vertex_lit_multitexture_colormaterial_local_n2", "vertex_lit_multitexture_colormaterial_local_n4", "vertex_lit_multitexture_colormaterial_local_n8"
+        };
+        static const char** const bases[4] = {
+            g_vertex_shader_lit_assembly, g_vertex_shader_lit_textured_assembly,
+            g_vertex_shader_lit_realw_assembly, g_vertex_shader_lit_multitexture_assembly
+        };
+        static const int nbases[4] = {
+            (int)V3D_ARRAY_SIZE(g_vertex_shader_lit_assembly), (int)V3D_ARRAY_SIZE(g_vertex_shader_lit_textured_assembly),
+            (int)V3D_ARRAY_SIZE(g_vertex_shader_lit_realw_assembly), (int)V3D_ARRAY_SIZE(g_vertex_shader_lit_multitexture_assembly)
+        };
+        static const char** const cols[4] = {
+            g_lit_n_cm_colour_c6, g_lit_n_cm_colour_c8, g_lit_n_cm_colour_c9, g_lit_n_cm_colour_c10
+        };
+        int v;
+
+        for (v = 0; v < 24; v++)
+        {
+            int sh = v / 6;
+            const char** epi = (sh == 0) ? g_lit_n_epilogue_assembly
+                             : ((sh == 3) ? g_lit_n_multitexture_epilogue_assembly : g_lit_n_textured_epilogue_assembly);
+            int nepi = (sh == 0) ? (int)V3D_ARRAY_SIZE(g_lit_n_epilogue_assembly)
+                     : ((sh == 3) ? (int)V3D_ARRAY_SIZE(g_lit_n_multitexture_epilogue_assembly)
+                                  : (int)V3D_ARRAY_SIZE(g_lit_n_textured_epilogue_assembly));
+
+            if (!v3d_assemble_multilight_pre(&device->deviceInfo, names[v], bases[sh], nbases[sh],
+                                             sh ? "fsub rf22, rf3, rf3 ; nop" : "fsub rf18, rf3, rf3 ; nop",
+                                             (sh == 2) ? g_lit_n_realw_pre_assembly : NULL,
+                                             (sh == 2) ? (int)V3D_ARRAY_SIZE(g_lit_n_realw_pre_assembly) : 0,
+                                             epi, nepi, 2 << (v % 3), ((v % 6) < 3) ? 1 : 2, cols[sh],
+                                             &v3d_shader_variants[V3D_SHADER_VARIANT_VERTEX_LIT_COLORMATERIAL_SPOT_N2 + v]))
                 return FALSE;
         }
     }
@@ -14195,8 +14318,8 @@ static void gen_lit_line(v3d_gen* g, const char* s, int n2, int pos, int* found)
  * colour-material or separate-specular twin, as the variant path picks --
  * or up to its lighting and then the multi-light tail, k->lit light blocks
  * (plain, spot or local-viewer; a real w takes the spot ones, after the
- * divide by w) and the textured epilogue: the splice v3d_assemble_multilight
- * makes. Each line through gen_lit_line. */
+ * divide by w), colour material's K1 halves and the textured epilogue: the
+ * splice v3d_assemble_multilight makes. VPM lines through gen_lit_line. */
 static void gen_vertex_lit(v3d_gen* g, const V3DGenKey* k, int nunits)
 {
     int cm = (k->flags & V3D_GEN_F_COLMAT) != 0, sep = (k->flags & V3D_GEN_F_SEPSPEC) != 0;
@@ -14211,23 +14334,25 @@ static void gen_vertex_lit(v3d_gen* g, const V3DGenKey* k, int nunits)
     int nblock = (kind == 2) ? (int)V3D_ARRAY_SIZE(g_lit_n_local_light_assembly)
                              : (kind ? (int)V3D_ARRAY_SIZE(g_lit_n_spot_light_assembly) : (int)V3D_ARRAY_SIZE(g_lit_n_light_assembly));
     int n2 = gen_coord_words(k), pos = k->real_w ? 4 : 3, nbase, stop, i, l;
+    int cm1 = cm && k->lit == 1;
+    const char** col = k->real_w ? g_lit_n_cm_colour_c9 : g_lit_n_cm_colour_c8;
     int found[5] = { 0, 0, 0, 0, 0 };
 
     (void)nunits;
 
     if ((k->lit != 1 && k->lit != 2 && k->lit != 4 && k->lit != 8) || (k->local && k->lit == 1) ||
-        ((cm || sep) && k->lit != 1) || (sep && (cm || k->real_w)) || (k->flags & V3D_GEN_F_SKIN))
+        (sep && k->lit != 1) || (sep && (cm || k->real_w)) || (k->flags & V3D_GEN_F_SKIN))
     {
         g->fail = 1;
         return;
     }
     if (k->real_w)
     {
-        base  = cm ? g_vertex_shader_lit_realw_colormaterial_assembly : g_vertex_shader_lit_realw_assembly;
-        nbase = cm ? (int)V3D_ARRAY_SIZE(g_vertex_shader_lit_realw_colormaterial_assembly)
-                   : (int)V3D_ARRAY_SIZE(g_vertex_shader_lit_realw_assembly);
+        base  = cm1 ? g_vertex_shader_lit_realw_colormaterial_assembly : g_vertex_shader_lit_realw_assembly;
+        nbase = cm1 ? (int)V3D_ARRAY_SIZE(g_vertex_shader_lit_realw_colormaterial_assembly)
+                    : (int)V3D_ARRAY_SIZE(g_vertex_shader_lit_realw_assembly);
     }
-    else if (cm)
+    else if (cm1)
     {
         base  = g_vertex_shader_lit_textured_colormaterial_assembly;
         nbase = (int)V3D_ARRAY_SIZE(g_vertex_shader_lit_textured_colormaterial_assembly);
@@ -14264,8 +14389,18 @@ static void gen_vertex_lit(v3d_gen* g, const V3DGenKey* k, int nunits)
         for (i = 0; i < ntail; i++)
             gen_line(g, tail[i]);
         for (l = 0; l < k->lit; l++)
+        {
             for (i = 0; i < nblock; i++)
                 gen_line(g, block[i]);
+            for (i = 0; cm && i < 3; i++)
+                gen_lit_line(g, col[i], n2, pos, found);
+            for (i = 0; cm && i < (int)V3D_ARRAY_SIZE(g_lit_n_cm_light_assembly); i++)
+                gen_line(g, g_lit_n_cm_light_assembly[i]);
+        }
+        for (i = 0; cm && i < 4; i++)
+            gen_lit_line(g, col[i], n2, pos, found);
+        for (i = 0; cm && i < (int)V3D_ARRAY_SIZE(g_lit_n_cm_end_assembly); i++)
+            gen_line(g, g_lit_n_cm_end_assembly[i]);
         for (i = 0; i < (int)V3D_ARRAY_SIZE(g_lit_n_textured_epilogue_assembly); i++)
             gen_lit_line(g, g_lit_n_textured_epilogue_assembly[i], n2, pos, found);
     }
@@ -14505,9 +14640,10 @@ static void gen_vertex_skin_eye(v3d_gen* g, const V3DGenKey* k)
                             : (kind ? (int)V3D_ARRAY_SIZE(g_lit_n_spot_tail_assembly) : (int)V3D_ARRAY_SIZE(g_lit_n_tail_assembly));
     int nblock = (kind == 2) ? (int)V3D_ARRAY_SIZE(g_lit_n_local_light_assembly)
                              : (kind ? (int)V3D_ARRAY_SIZE(g_lit_n_spot_light_assembly) : (int)V3D_ARRAY_SIZE(g_lit_n_light_assembly));
-    const char** base = cm ? g_vertex_shader_lit_textured_colormaterial_assembly
+    int cm1 = cm && k->lit == 1;
+    const char** base = cm1 ? g_vertex_shader_lit_textured_colormaterial_assembly
                       : (sep ? g_vertex_shader_lit_textured_sepspec_assembly : g_vertex_shader_lit_textured_assembly);
-    int nbase = cm ? (int)V3D_ARRAY_SIZE(g_vertex_shader_lit_textured_colormaterial_assembly)
+    int nbase = cm1 ? (int)V3D_ARRAY_SIZE(g_vertex_shader_lit_textured_colormaterial_assembly)
                    : (sep ? (int)V3D_ARRAY_SIZE(g_vertex_shader_lit_textured_sepspec_assembly)
                           : (int)V3D_ARRAY_SIZE(g_vertex_shader_lit_textured_assembly));
     int n2 = gen_coord_words(k), rw = (k->real_w != 0), p = rw ? 4 : 3;
@@ -14518,7 +14654,7 @@ static void gen_vertex_skin_eye(v3d_gen* g, const V3DGenKey* k)
 
     if (k->colour != V3D_GEN_COLOUR_VARYING || n2 > (int)V3D_ARRAY_SIZE(gen_skin_lit_cr) ||
         (lit && ((k->lit != 1 && k->lit != 2 && k->lit != 4 && k->lit != 8) || (k->local && k->lit == 1) ||
-                 ((cm || sep) && k->lit != 1) || (sep && cm) ||
+                 (sep && k->lit != 1) || (sep && cm) ||
                  nbase < 11 || !v3d_same_line(base[0], "or rf3, 0x3f800000, 0x3f800000 ; nop") ||
                  !v3d_same_line(base[1], "nop ; nop ; ldunifrf.rf10") ||
                  !v3d_same_line(base[2], "nop ; nop ; ldunifrf.rf18"))) ||
@@ -14687,8 +14823,18 @@ static void gen_vertex_skin_eye(v3d_gen* g, const V3DGenKey* k)
         for (i = 0; i < ntail; i++)
             gen_line(g, tail[i]);
         for (l = 0; l < k->lit; l++)
+        {
             for (i = 0; i < nblock; i++)
                 gen_line(g, block[i]);
+            for (i = 0; cm && i < 3; i++)
+                gen_skin_base_line(g, g_lit_n_cm_colour_c8[i], n2, rw, found);
+            for (i = 0; cm && i < (int)V3D_ARRAY_SIZE(g_lit_n_cm_light_assembly); i++)
+                gen_line(g, g_lit_n_cm_light_assembly[i]);
+        }
+        for (i = 0; cm && i < 4; i++)
+            gen_skin_base_line(g, g_lit_n_cm_colour_c8[i], n2, rw, found);
+        for (i = 0; cm && i < (int)V3D_ARRAY_SIZE(g_lit_n_cm_end_assembly); i++)
+            gen_line(g, g_lit_n_cm_end_assembly[i]);
         for (i = 0; i < (int)V3D_ARRAY_SIZE(g_lit_n_textured_epilogue_assembly); i++)
             gen_skin_base_line(g, g_lit_n_textured_epilogue_assembly[i], n2, rw, found);
     }

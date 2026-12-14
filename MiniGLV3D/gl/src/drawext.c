@@ -38,8 +38,8 @@
  * display-list GPU-copy draws (s_vbo) are rejected so they gather (draw.c,
  * d_ExtDraw). Units 2 and 3 take their coordinates from glMultiTexCoord2fARB
  * (immediate mode, vb_ExtTexFill) or, for an array draw, the current
- * coordinate. A lit extended draw ignores GL_COLOR_MATERIAL and a real w
- * (the lit shaders' plain shape).
+ * coordinate. A lit extended draw takes the variant path's lit choice,
+ * colour material and a real w included (d_ExtLitTier).
  *
  * CUBE MAPS AND TEXGEN (texcube.c). A unit with GL_TEXTURE_CUBE_MAP
  * enabled samples its cube map, complete or not at all (tex_ExtUnitTexture),
@@ -105,6 +105,7 @@ typedef struct
 #define D_LIT_N_TAIL_BYTES(n)   ((26 + 15 * (n)) * sizeof(float))
 #define D_LIT_L_TAIL_BYTES(n)   ((26 + 20 * (n)) * sizeof(float))
 #define D_LIT_CM_TAIL_BYTES     (45 * sizeof(float))
+#define D_LIT_CM_L_TAIL_BYTES(n) ((30 + 29 * (n)) * sizeof(float))   /* draw.c's D_LIT_CM_S_TAIL_FLOATS */
 
 /* draw.c's lock-aware index list (DrawLockedTriangles), the same layout. */
 typedef struct mglv3d_indexed_draw
@@ -803,14 +804,17 @@ static void d_ExtLitTailSpot(FLOAT* t, const MGLLight* L)
 }
 
 /* One light's 15 words of the multi-light tail, 20 with spot set (the
- * local-viewer blocks): draw.c's d_LitTailLight. */
-static void d_ExtLitTailLight(GLcontext context, FLOAT* t, const MGLLight* L, int li, int spot)
+ * local-viewer blocks), and cm the colour-material twins' nine more:
+ * draw.c's d_LitTailLight. */
+static void d_ExtLitTailLight(GLcontext context, FLOAT* t, const MGLLight* L, int li, int spot, int cm)
 {
 	const GLfloat K = 100000000.0f;
 	GLfloat px = 0.0f, py = 0.0f, pz = K;
 	GLfloat k0 = 1.0f, k1 = 0.0f, k2 = 0.0f;
 	int ko = spot ? 6 : 3;          /* where k0 k1 k2 go */
 	int po = spot ? 11 : 6;         /* where the three products go */
+	GLenum md = context->ColorMaterialMode;
+	int tA = cm && (md == GL_AMBIENT || md == GL_AMBIENT_AND_DIFFUSE);
 	int c;
 
 	if (L != NULL)
@@ -865,10 +869,33 @@ static void d_ExtLitTailLight(GLcontext context, FLOAT* t, const MGLLight* L, in
 	{
 		/* GL attenuates a light's ambient term, so it is here per light and
 		 * not in the base colour (see the caller). */
-		swap_float32_into(&t[po + c],     L ? L->Ambient[c] * context->Material.Ambient[c] : 0.0f);
+		swap_float32_into(&t[po + c],     L ? L->Ambient[c] * (tA ? 0.0f : context->Material.Ambient[c]) : 0.0f);
 		swap_float32_into(&t[po + 3 + c], L ? context->LitDiffuse[li][c] : 0.0f);
 		swap_float32_into(&t[po + 6 + c], L ? context->LitSpecular[li][c] : 0.0f);
+		if (cm)
+		{
+			swap_float32_into(&t[po + 9 + c],  (L && tA) ? L->Ambient[c] : 0.0f);
+			swap_float32_into(&t[po + 12 + c], L ? context->LitDiffuseC[li][c] : 0.0f);
+			swap_float32_into(&t[po + 15 + c], L ? context->LitSpecularC[li][c] : 0.0f);
+		}
 	}
+}
+
+/* The colour-material twins' base colour, K0 at b and after the lights the
+ * base's and alpha's K1 halves at e: draw.c's d_LitTailCmBase. */
+static void d_ExtLitTailCmBase(GLcontext context, FLOAT* b, FLOAT* e)
+{
+	GLenum md = context->ColorMaterialMode;
+	int tE = (md == GL_EMISSION), tA = (md == GL_AMBIENT || md == GL_AMBIENT_AND_DIFFUSE);
+	int c;
+
+	for (c = 0; c < 3; c++)
+	{
+		swap_float32_into(&b[c], (tE ? 0.0f : context->Material.Emission[c])
+		                         + context->LightModelAmbient[c] * (tA ? 0.0f : context->Material.Ambient[c]));
+		swap_float32_into(&e[c], (tE ? 1.0f : 0.0f) + (tA ? context->LightModelAmbient[c] : 0.0f));
+	}
+	swap_float32_into(&e[3], context->LitBaseC[3]);
 }
 
 /*
@@ -948,18 +975,21 @@ static void d_ExtLitTail(GLcontext context, FLOAT* tail, int lit_n, int lit_spot
 		if (lit_n)
 		{
 			int slot = 0;
-			int per = lit_spot ? 20 : 15;
+			int per = (lit_spot ? 20 : 15) + (colmat ? 9 : 0);
 
 			swap_float32_into(&tail[21], context->Material.Shininess);
-			for (k = 0; k < 3; k++)
-				swap_float32_into(&tail[22 + k], context->Material.Emission[k]
-				                                 + context->LightModelAmbient[k] * context->Material.Ambient[k]);
-			swap_float32_into(&tail[25], context->Material.Diffuse[3]);
+			if (colmat)
+				d_ExtLitTailCmBase(context, &tail[22], &tail[26 + per * lit_n]);
+			else
+				for (k = 0; k < 3; k++)
+					swap_float32_into(&tail[22 + k], context->Material.Emission[k]
+					                                 + context->LightModelAmbient[k] * context->Material.Ambient[k]);
+			swap_float32_into(&tail[25], colmat ? context->LitBase[3] : context->Material.Diffuse[3]);
 			for (k = 0; k < MGL_MAX_LIGHTS && slot < lit_n; k++)
 				if (context->LightMask & (1U << k))
-					d_ExtLitTailLight(context, &tail[26 + per * slot++], &context->Light[k], k, lit_spot);
+					d_ExtLitTailLight(context, &tail[26 + per * slot++], &context->Light[k], k, lit_spot, colmat);
 			while (slot < lit_n)
-				d_ExtLitTailLight(context, &tail[26 + per * slot++], NULL, 0, lit_spot);
+				d_ExtLitTailLight(context, &tail[26 + per * slot++], NULL, 0, lit_spot, colmat);
 		}
 		else
 		{
@@ -1012,8 +1042,8 @@ static void d_ExtVertexUniforms(GLcontext context, v3d_my_uniforms* vu, int lit,
 		d_ExtLitTail(context, (FLOAT*)(vu + 1), lit_n, lit_spot, colmat, 0);
 }
 
-/* The multi-light tier of a lit draw without colour material (mglv3d_ExtEmit's
- * choice, below): left 0 for the one-light shader. */
+/* The multi-light tier of a lit draw (mglv3d_ExtEmit's choice, below): left
+ * 0 for the one-light shader. */
 static void d_ExtLitTier(GLcontext context, int real_w, int* lit_n, int* lit_local, int* lit_spot)
 {
 	const MGLLight* one = NULL;
@@ -1293,17 +1323,18 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 	}
 
 	/* draw.c's lit choice (gl_EmitPrimitiveV3DExOne, d_LitTier), written out
-	 * in d_ExtLitTier: colour material keeps the one-light shader; else a local viewer,
-	 * more than one light, a spot light or distance attenuation (with a real
-	 * w, any point light) takes the multi-light tier -- its local-viewer
-	 * blocks, or the spot twins' for a spot light or a real w, else the plain
-	 * ones. */
+	 * in d_ExtLitTier: a local viewer, more than one light, a spot light or
+	 * distance attenuation (with a real w, any point light) takes the
+	 * multi-light tier -- its local-viewer blocks, or the spot twins' for a
+	 * spot light, a real w or colour material, else the plain ones. */
 	colmat = (lit && context->ColorMaterial_State) ? 1 : 0;
 	lit_n  = 0;
 	lit_local = 0;
 	lit_spot = 0;
-	if (lit && !colmat)
+	if (lit)
 		d_ExtLitTier(context, real_w, &lit_n, &lit_local, &lit_spot);
+	if (colmat && lit_n)
+		lit_spot = 1;
 
 	/* The variant path's two fragment twins (draw.c): a smooth point's disc,
 	 * not with fog, the alpha test or a second unit; the secondary colour
@@ -1611,7 +1642,8 @@ GLboolean mglv3d_ExtEmit(GLcontext context, int* indices, int count, UBYTE primT
 	{
 		FLOAT* vbase = (FLOAT*)v3d_cl_claim_fast(&context->device, sm, sb,
 		                                          (ULONG)nclip * 4 * sizeof(float) + sizeof(v3d_my_uniforms)
-		                                            + (lit ? (lit_n ? (lit_spot ? D_LIT_L_TAIL_BYTES(lit_n) : D_LIT_N_TAIL_BYTES(lit_n))
+		                                            + (lit ? (lit_n ? (colmat ? D_LIT_CM_L_TAIL_BYTES(lit_n)
+		                                                            : (lit_spot ? D_LIT_L_TAIL_BYTES(lit_n) : D_LIT_N_TAIL_BYTES(lit_n)))
 		                                                            : (colmat ? D_LIT_CM_TAIL_BYTES : D_LIT_TAIL_BYTES)) : 0),
 		                                          &backend->frame);
 
@@ -1825,7 +1857,8 @@ static ULONG d_ExtSkinUniforms(GLcontext context, const d_vbo_draw* d, v3d_mem* 
 	int i, r, k, n = context->ActiveVertexUnits, ws = d->wsize, nt = d_ExtSkinTgWords(context, key, NULL), pb;
 	int count = context->MatrixPalette_State ? MGL_MAX_PALETTE_MATRICES : MGL_MAX_VERTEX_UNITS;
 
-	tail = !lit ? 0 : (lit_n ? (lit_spot ? D_LIT_L_TAIL_BYTES(lit_n) : D_LIT_N_TAIL_BYTES(lit_n))
+	tail = !lit ? 0 : (lit_n ? (colmat ? D_LIT_CM_L_TAIL_BYTES(lit_n)
+	                                  : (lit_spot ? D_LIT_L_TAIL_BYTES(lit_n) : D_LIT_N_TAIL_BYTES(lit_n)))
 	                         : (colmat ? D_LIT_CM_TAIL_BYTES : D_LIT_TAIL_BYTES));
 	raw = (UBYTE *)v3d_cl_claim_fast(&context->device, sm, sb,
 	                                 MGL_MAX_PALETTE_MATRICES * (nn ? 96 : 48) + 16, &backend->frame);
@@ -2178,11 +2211,14 @@ GLboolean mglv3d_ExtEmitSkin(GLcontext context, const d_vbo_draw* d, UBYTE primT
 	}
 	/* Lit: mglv3d_ExtEmit's tiers and secondary colour, no real w (the
 	 * shader divides the blended position by w itself); colour material
-	 * when d_SkinDraw packed its colour. */
+	 * when d_SkinDraw packed its colour, the spot twins' words on the
+	 * multi-light tier. */
 	lit    = context->Lighting_State ? 1 : 0;
 	colmat = (lit && context->ColorMaterial_State && d->ext_cm) ? 1 : 0;
-	if (lit && !colmat)
+	if (lit)
 		d_ExtLitTier(context, 0, &lit_n, &lit_local, &lit_spot);
+	if (colmat && lit_n)
+		lit_spot = 1;
 	/* A smooth point's disc as mglv3d_ExtEmit's: not with fog, the alpha
 	 * test or a second unit, which keep it square. */
 	point = (primType == V3D_PRIM_POINTS && context->PointSmooth_State == GL_TRUE && !backend->fog_enable &&
