@@ -294,7 +294,7 @@ mgl.lib/glutSolidDodecahedron
 
 mgl.lib/--info--
 
-	$VER: 1.29 (20261212)
+	$VER: 1.30 (20261213)
 
 	THE CHANGELOG IS NOT HERE. It is mgl.lib/--changelog-- in doc/mgl_changes.doc, its
 	own AutoDoc.
@@ -5942,12 +5942,13 @@ mgl.lib/glCallList
 		
 		NOTES
 		A LIST IS CAPTURED VERTEX BATCHES AND A FEW CALLS, NOT A FULL COMMAND
-		STREAM: its blocks, and the glColor, glNormal3f, glBindTexture,
-		glCallList, glRasterPos, glPixelZoom, glBitmap, glDrawPixels and
-		glPolygonStipple calls made outside them, replay in order. Any other
-		call made between glNewList and glEndList executed immediately and is
-		NOT replayed, so a list whose effect depends on a glMatrixMode or
-		glEnable inside it will not reproduce that; see glNewList.
+		STREAM: its blocks, and the glColor, glNormal3f, glWeight,
+		glMatrixIndex, glBindTexture, glCallList, glRasterPos, glPixelZoom,
+		glBitmap, glDrawPixels and glPolygonStipple calls made outside them,
+		replay in order. Any other call made between glNewList and glEndList
+		executed immediately and is NOT replayed, so a list whose effect depends
+		on a glMatrixMode or glEnable inside it will not reproduce that; see
+		glNewList.
 		
 		An undefined or zero name is silently ignored, which is what GL says.
 		
@@ -5958,6 +5959,11 @@ mgl.lib/glCallList
 		current one. Its last colour is current after it. Normals the same
 		way: the vertices before a block's first glNormal take the normal
 		current at execution, and its last normal is current after it.
+		
+		WEIGHTS AND MATRIX INDICES THE SAME WAY: the vertices before a block's
+		first glWeight or glMatrixIndex take the ones current at execution, and
+		its last ones are current after it. GL_WEIGHT_SUM_UNITY_ARB applies as
+		it is at execution.
 		
 		glCallLists and glListBase do not exist. There is no way to call a
 		list by offset from a base, and no way to call several names in one
@@ -7529,16 +7535,17 @@ mgl.lib/glNewList
 		mode - GL_COMPILE or GL_COMPILE_AND_EXECUTE
 		
 		NOTES
-		WHAT IS RECORDED: glBegin/glEnd geometry, and, outside a block,
-		glColor, glNormal3f, glBindTexture, glCallList, glRasterPos,
-		glPixelZoom, glBitmap, glDrawPixels and glPolygonStipple, replayed in
-		the order they were made. glBitmap, glDrawPixels and glPolygonStipple
-		keep a copy of their image, read with the glPixelStorei state of the
-		moment, as GL reads it. Every other GL call between here and glEndList
-		EXECUTES IMMEDIATELY and is not replayed -- glEnable, the matrix
-		calls, glMaterial, a glTexCoord outside a block; real GL records most
-		of them. A block without a glTexCoord of its own keeps the coordinate
-		current when it was compiled.
+		WHAT IS RECORDED: glBegin/glEnd geometry, and, outside a block, glColor,
+		glNormal3f, glWeight, glMatrixIndex, glBindTexture, glCallList,
+		glRasterPos, glPixelZoom, glBitmap, glDrawPixels and glPolygonStipple,
+		replayed in the order they were made. Inside a block, a glWeight or
+		glMatrixIndex is kept with its vertices, as a glColor is. glBitmap,
+		glDrawPixels and glPolygonStipple keep a copy of their image, read with
+		the glPixelStorei state of the moment, as GL reads it. Every other GL
+		call between here and glEndList EXECUTES IMMEDIATELY and is not replayed
+		-- glEnable, the matrix calls, glMaterial, a glTexCoord outside a block;
+		real GL records most of them. A block without a glTexCoord of its own
+		keeps the coordinate current when it was compiled.
 		
 		UNDER GL_COMPILE the recorded calls are not run, and glEndList puts
 		back the colour, the normal and all four units' 2D, cube map and
@@ -9372,11 +9379,10 @@ mgl.lib/glWeightfvARB
 		A size outside that range or a NULL pointer records GL_INVALID_VALUE
 		and changes nothing.
 
-		THE CURRENT WEIGHTS ARE EVERY VERTEX'S WEIGHTS WHILE THE WEIGHT
-		ARRAY IS DISABLED: a call between glBegin and glEnd applies from the
-		next vertex on, and a display list's vertices take the weights
-		current when it is called. glGetFloatv(GL_CURRENT_WEIGHT_ARB) reads
-		all four back.
+		THE CURRENT WEIGHTS ARE EVERY VERTEX'S WEIGHTS WHILE THE WEIGHT ARRAY IS
+		DISABLED: a call between glBegin and glEnd applies from the next vertex
+		on. A display list records the call; see glCallList.
+		glGetFloatv(GL_CURRENT_WEIGHT_ARB) reads all four back.
 
 		The weights start as 1, 0, 0, 0.
 
@@ -9654,12 +9660,12 @@ mgl.lib/glMatrixIndexubvARB
 		A size outside 1 to 4 or a NULL pointer records GL_INVALID_VALUE and
 		changes nothing. An index of 64 or more is stored as 0.
 
-		glGetFloatv(GL_CURRENT_MATRIX_INDEX_ARB) reads all four back; they
-		start as 0. A blended draw takes its indices from the index array, and
-		these current indices for the units the array does not give, or for
-		all four while the array is disabled; see glMatrixIndexPointerARB. A
-		call between glBegin and glEnd applies from the next vertex on, and a
-		display list's vertices take the indices current when it is called.
+		glGetFloatv(GL_CURRENT_MATRIX_INDEX_ARB) reads all four back; they start
+		as 0. A blended draw takes its indices from the index array, and these
+		current indices for the units the array does not give, or for all four
+		while the array is disabled; see glMatrixIndexPointerARB. A call between
+		glBegin and glEnd applies from the next vertex on. A display list
+		records the call; see glCallList.
 
 		SEEALSO
 		glMatrixIndexPointerARB(), glCurrentPaletteMatrixARB()

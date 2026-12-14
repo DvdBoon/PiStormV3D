@@ -22,7 +22,7 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
-	1.30 (20261213) - 24 AREAS, one revision for the day.
+	1.30 (20261213) - 25 AREAS, one revision for the day.
 
 	                  EVERY BLENDED DRAW BLENDS EXCEPT THOSE glVertexBlendARB LISTS: immediate mode,
 	                  display lists, client arrays, any weight or index type and every primitive go
@@ -107,6 +107,10 @@ mgl.lib/--changelog--
 
 	                  MGLPrintMatrix PRINTS IN THOUSANDTHS in a DEBUG build: kprintf has no float
 	                  conversion.
+
+	                  DISPLAY LISTS RECORD glWeight AND glMatrixIndex: a list replays the weights and
+	                  matrix indices it was compiled with, inside its blocks and outside them, and
+	                  leaves its last ones current; GL_COMPILE leaves the current ones alone.
 
 	                  mgl.doc AND THE SDK HEADERS DESCRIBE THE LIBRARY AS IT IS: the passages that no
 	                  longer matched it are corrected -- among them debug messages the shipped library
