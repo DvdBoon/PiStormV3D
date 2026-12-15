@@ -294,7 +294,7 @@ mgl.lib/glutSolidDodecahedron
 
 mgl.lib/--info--
 
-	$VER: 1.30 (20261213)
+	$VER: 1.31 (20261216)
 
 	THE CHANGELOG IS NOT HERE. It is mgl.lib/--changelog-- in doc/mgl_changes.doc, its
 	own AutoDoc.
@@ -5907,6 +5907,13 @@ mgl.lib/glCallList
 		and a GL_QUAD_STRIP not under GL_SMOOTH; its copy holds two triangles
 		a quad, split as the ordinary path splits it.
 		
+		A batch with texgen is drawn from its copy too when it is unlit, sets
+		no colour of its own or one before its first vertex, and generates
+		unit 0's S and T, each GL_EYE_LINEAR or GL_SPHERE_MAP: the GPU makes
+		the coordinates, a sphere map from the copy's normals, and applies the
+		texture matrix. A batch whose first vertices take the current normal
+		is drawn so only while that normal is the one its copy was made with.
+		
 		Any other glVertex batch is drawn by pointing the context's vertex and
 		normal buffers at the captured arrays and running the ordinary glEnd
 		draw path, then restoring the buffers; nothing is copied per replay. A
@@ -8326,18 +8333,22 @@ mgl.lib/glBufferData
 		WHICH DRAWS READ THE COPY, with no work per vertex: glDrawArrays, and
 		glDrawElements with its indices in a GL_ELEMENT_ARRAY_BUFFER, when the
 		position is 3 floats from a buffer, the primitive is a point, line,
-		line strip, triangle, strip, fan or polygon, and no texgen, texture
-		matrix, wireframe or second texture unit is in play and the draw is
-		not an extended one (see glTexEnvi), a blended one that only a clip
-		plane, the logic op or the stipple makes extended excepted (see
-		glVertexBlendARB). A lit draw
-		needs GL_SMOOTH and its normals as 3 floats from a buffer, and under
-		GL_COLOR_MATERIAL its colour as RGBA GL_UNSIGNED_BYTE from a buffer;
-		a textured one its s,t as 2 floats from a buffer. An unlit
-		GL_SMOOTH draw takes its colour as RGBA GL_UNSIGNED_BYTE from a
-		buffer, or the current colour with no colour array, and when textured
-		not under GL_REPLACE or GL_DECAL; an unlit GL_FLAT draw has no colour
-		array. Every other draw is gathered, as glDrawArrays describes.
+		line strip, triangle, strip, fan or polygon, no wireframe or second
+		texture unit is in play, no texgen or texture matrix but as below, and
+		the draw is not an extended one (see glTexEnvi), a blended one that
+		only a clip plane, the logic op or the stipple makes extended excepted
+		(see glVertexBlendARB). A lit draw needs GL_SMOOTH and its normals as
+		3 floats from a buffer, and under GL_COLOR_MATERIAL its colour as RGBA
+		GL_UNSIGNED_BYTE from a buffer; a textured one its s,t as 2 floats
+		from a buffer. An unlit GL_SMOOTH draw takes its colour as RGBA
+		GL_UNSIGNED_BYTE from a buffer, or the current colour with no colour
+		array, and when textured not under GL_REPLACE or GL_DECAL; an unlit
+		GL_FLAT draw has no colour array. A draw that generates unit 0's S and
+		T, each GL_EYE_LINEAR or GL_SPHERE_MAP, unlit and blended or not,
+		reads the copy too: the GPU makes the coordinates and applies the
+		texture matrix, so no s,t array is read; a sphere map takes its
+		normals as 3 floats from a buffer, and under GL_FLAT the draw has no
+		colour array. Every other draw is gathered, as glDrawArrays describes.
 		
 		A store that MOVES re-points every vertex array reading this buffer, so
 		arrays set before the call stay valid.
@@ -9568,11 +9579,14 @@ mgl.lib/glVertexBlendARB
 		object -- positions as three floats, colours as RGBA bytes, unit 0's
 		texture coordinates as two floats, weights as floats, indices as
 		unsigned bytes at an offset and stride that are multiples of 4 -- are
-		read by the GPU from the buffers. Every other blended draw is copied
-		first, each primitive as independent points, lines or triangles in
-		GL's order; under GL_FLAT its vertices take the provoking colour, and
-		lit, each primitive is cut to end in its provoking vertex, whose lit
-		colour it takes whole.
+		read by the GPU from the buffers. So is such a draw that generates
+		unit 0's S and T, each GL_EYE_LINEAR or GL_SPHERE_MAP: it reads no
+		texture coordinates, a sphere map takes its normals as three floats
+		from a buffer, and under GL_FLAT it has no colour array. Every other
+		blended draw is copied first, each primitive as independent points,
+		lines or triangles in GL's order; under GL_FLAT its vertices take the
+		provoking colour, and lit, each primitive is cut to end in its
+		provoking vertex, whose lit colour it takes whole.
 
 		GL_EXTENSIONS names GL_ARB_vertex_blend and GL_ARB_matrix_palette;
 		the draws above are the exceptions.

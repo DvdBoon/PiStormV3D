@@ -22,6 +22,14 @@ mgl.lib/--changelog--
 	2 October's four entries were merged into 1.13, the highest it had reached,
 	instead of back into 1.10.
 
+	1.31 (20261216) - TEXGEN ON THE GPU, one revision for the day.
+
+	                  UNLIT TEXGEN DRAWS FROM BUFFERS AND DISPLAY LISTS READ THEIR GPU COPIES: a
+	                  buffer-object draw, blended or not, and a display-list batch in one colour,
+	                  generating unit 0's S and T each as GL_EYE_LINEAR or GL_SPHERE_MAP, are
+	                  drawn from the copy, the coordinates made on the GPU (glBufferData,
+	                  glCallList, glVertexBlendARB).
+
 	1.30 (20261213) - 27 AREAS, one revision for the day.
 
 	                  EVERY BLENDED DRAW BLENDS EXCEPT THOSE glVertexBlendARB LISTS: immediate mode,
