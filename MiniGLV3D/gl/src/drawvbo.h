@@ -55,6 +55,12 @@ typedef struct
 	ULONG  ext_nrm_stride;
 	int    ext_cm;
 	int    realw;
+	/* A draw from buffers or a display list's GPU copy with texgen: drawn by
+	 * the generated program alone (d_DirectEmit), which makes unit 0's s and
+	 * t on the GPU; ext_nrm the normals when there are any. unblend: not a
+	 * blended draw, the modelview the program's matrix at weight 1. */
+	int    tg;
+	int    unblend;
 	int    rejected;
 } d_vbo_draw;
 

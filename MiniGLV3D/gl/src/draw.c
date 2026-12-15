@@ -6853,10 +6853,16 @@ static int d_DirectArrays(GLcontext context, d_vbo_draw *d, GLint first)
 	                        context->textureObjects[context->CurrentBinding]->width != 0);
 	const GLubyte *p;
 	ULONG n, nmax;
-	int colour;
+	int colour, tg;
 
-	if (WIREFRAME_WANTED(context) || v_TexGenActive(context))
+	/* Texgen only on an unlit draw, blended or not, whose coordinates the
+	 * generated program makes on the GPU (d_DirectEmit); its unit 0 then
+	 * needs no texcoord array. A lit draw's texgen is the gathers'. */
+	tg = v_TexGenActive(context) ? 1 : 0;
+	if (WIREFRAME_WANTED(context) || (tg && lit_wanted))
 		return 0;
+	if (tg)
+		tex_wanted = GL_FALSE;
 	/* Positions: 3 floats from a buffer. */
 	if (!context->ArrayBufferOf[0] || context->ArrayPointer.vertexsize != 3 ||
 	    (context->ArrayPointer.state & AP_FIXPOINT))
@@ -6866,10 +6872,13 @@ static int d_DirectArrays(GLcontext context, d_vbo_draw *d, GLint first)
 	 * buffer. An unlit GL_FLAT draw with a colour array takes the gathers
 	 * (d_FlatLocked); a lit draw reads it only under colour material,
 	 * below. */
-	colour = (!lit_wanted && context->ShadeModel == GL_SMOOTH);
+	colour = (!lit_wanted && (context->ShadeModel == GL_SMOOTH ||
+	                           (tg && !(context->ClientState & GLCS_COLOR))));
 	if (colour)
 	{
-		if (!mglv3d_direct_shape(context))
+		/* The variant path's shapes; a texgen draw is the generated program's,
+		 * which checks its own (mglv3d_ExtEmitSkin). */
+		if (!tg && !mglv3d_direct_shape(context))
 			return 0;
 		if ((context->ClientState & GLCS_COLOR) &&
 		    (!context->ArrayBufferOf[1] || context->ArrayPointer.colormode != MGLA_COLOR_UBYTE_RGBA))
@@ -6887,6 +6896,22 @@ static int d_DirectArrays(GLcontext context, d_vbo_draw *d, GLint first)
 	d->pos = (FLOAT *)(p + first * context->ArrayPointer.vertexstride);
 	d->pos_stride = context->ArrayPointer.vertexstride;
 	nmax = vbo_SlotVertices(context, 0, d->pos_stride, 12);
+	/* A texgen draw's normals, for the modes that read them (without them
+	 * mglv3d_ExtEmitSkin declines such a mode and the draw is gathered). */
+	d->tg = tg;
+	d->unblend = (tg && !context->VertexBlend_State) ? 1 : 0;
+	if (tg && (context->ClientState & GLCS_NORMAL) && context->ArrayBufferOf[4] &&
+	    context->NormalArrayType == GL_FLOAT)
+	{
+		p = vbo_GpuSlot(context, 4);
+		if (!p)
+			return 0;
+		d->ext_nrm = (FLOAT *)(p + first * context->NormalArrayStep);
+		d->ext_nrm_stride = context->NormalArrayStep;
+		n = vbo_SlotVertices(context, 4, d->ext_nrm_stride, 12);
+		if (n < nmax)
+			nmax = n;
+	}
 
 	d->colour = colour;
 	if (colour && (context->ClientState & GLCS_COLOR))
@@ -7007,10 +7032,12 @@ static int d_DirectEmit(GLcontext context, d_vbo_draw *d, UBYTE prim, GLsizei co
 /*
  * A display-list batch straight from its GPU copy (dlist.c): 8 floats a
  * vertex -- position, normal, s,t -- so every shape the
- * direct path takes finds its attributes there. 0 sends the replay through
- * the gathers.
+ * direct path takes finds its attributes there. With texgen, an unlit
+ * batch in one colour (uniform: the fixed colour) goes to the generated
+ * program, its coordinates made from the copy's normals. 0 sends the
+ * replay through the gathers.
  */
-int d_DrawBatchDirect(GLcontext context, GLenum mode, GLuint nverts, const GLubyte *gpu)
+int d_DrawBatchDirect(GLcontext context, GLenum mode, GLuint nverts, const GLubyte *gpu, int uniform)
 {
 	d_vbo_draw d;
 	UBYTE prim;
@@ -7020,14 +7047,24 @@ int d_DrawBatchDirect(GLcontext context, GLenum mode, GLuint nverts, const GLuby
 		prim = V3D_PRIM_LINELOOP;
 	else if (!d_DirectPrim(mode, &count, &prim))
 		return 0;
-	if (count <= 0 || WIREFRAME_WANTED(context) || v_TexGenActive(context))
+	if (count <= 0 || WIREFRAME_WANTED(context))
 		return 0;
 	memset(&d, 0, sizeof(d));
+	d.tg = v_TexGenActive(context) ? 1 : 0;
+	if (d.tg && (context->Lighting_State || !uniform))
+		return 0;
 	d.pos  = (FLOAT *)gpu;
 	d.norm = (FLOAT *)(gpu + 12);
 	d.tex  = (FLOAT *)(gpu + 24);
 	d.pos_stride = d.norm_stride = d.tex_stride = 32;
 	d.max_index = nverts - 1;
+	if (d.tg)
+	{
+		d.unblend = 1;
+		d.colour = 1;
+		d.ext_nrm = d.norm;
+		d.ext_nrm_stride = 32;
+	}
 	return d_DirectEmit(context, &d, prim, count);
 }
 
@@ -7038,6 +7075,10 @@ static int d_DirectEmit(GLcontext context, d_vbo_draw *d, UBYTE prim, GLsizei co
 
 	v_EnsureTransformState(context);   /* the combined matrix; no texgen here */
 	d_FrameBegin(context);
+	/* Texgen: the generated program alone makes it, blended or not; a draw
+	 * it declines is gathered. */
+	if (d->tg)
+		return mglv3d_ExtEmitSkin(context, d, prim, count, count) ? 1 : 0;
 
 	/* g_mglv3d_vb_gather = 1: positions have 3 components, so w is 1 and the
 	 * real-w scan (which would read the vertex buffer) is skipped. */

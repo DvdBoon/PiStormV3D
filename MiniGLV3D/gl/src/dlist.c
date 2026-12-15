@@ -224,7 +224,8 @@ extern void MGLFlushPendingRender(GLcontext context);   /* context.c */
 extern void gl_ParkListFull(GLcontext context);         /* context.c */
 extern int d_SkinDraw(GLcontext context, GLenum mode, int n, int (*fetch)(GLcontext, int, int, void *),
                       void *u, int log);   /* draw.c */
-extern int  d_DrawBatchDirect(GLcontext context, GLenum mode, GLuint nverts, const GLubyte *gpu);   /* draw.c */
+extern int  d_DrawBatchDirect(GLcontext context, GLenum mode, GLuint nverts, const GLubyte *gpu,
+                              int uniform);   /* draw.c */
 
 static void dl_FreeGpu(dl_batch *b, GLboolean gpu_idle)
 {
@@ -1301,12 +1302,13 @@ static void dl_ReplayBatch(GLcontext context, dl_batch *b)
      * A quad strip's copy holds per-quad fans, d_DrawQuadStrip's GL_FLAT
      * drawing; under GL_SMOOTH it draws one triangle strip instead, whose
      * quads split along the other diagonal. Such a replay takes the gathers. */
-    /* A lit batch whose prefix takes the current normal goes direct only
+    /* A lit or texgen batch whose prefix takes the current normal goes direct only
      * while that is the normal its GPU copy baked in (or no copy exists yet:
      * it is made now, with this one); otherwise through the gathers. Compared
      * as bytes, which keeps float code out of GLCallList. */
     if (!context->VertexBlend_State && b->direct_ok
-        && !(b->norm_prefix > 0 && context->Lighting_State && b->gpu.hostptr
+        && !(b->norm_prefix > 0 && b->gpu.hostptr
+             && (context->Lighting_State || context->TextureGenS_State || context->TextureGenT_State)
              && memcmp(&b->gpu_n0, &b->norms[0], sizeof(MGLNormal)) != 0)
         && (b->colour_agnostic || b->own_uniform || context->ShadeModel != GL_FLAT)
         && !(b->primitive == GL_QUAD_STRIP && context->ShadeModel == GL_SMOOTH))
@@ -1322,12 +1324,12 @@ static void dl_ReplayBatch(GLcontext context, dl_batch *b)
             int     done;
 
             context->backend.fixed_color = dl_PackColour(&b->verts[0].color);
-            done = d_DrawBatchDirect(context, prim, count, g);
+            done = d_DrawBatchDirect(context, prim, count, g, 1);
             context->backend.fixed_color = keep;
             if (done)
                 return;
         }
-        else if (g && d_DrawBatchDirect(context, prim, count, g))
+        else if (g && d_DrawBatchDirect(context, prim, count, g, b->colour_agnostic))
             return;
     }
 
