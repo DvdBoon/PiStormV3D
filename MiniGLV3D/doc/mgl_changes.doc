@@ -55,8 +55,8 @@ mgl.lib/--changelog--
 	                  culled on the GPU, other polygons as their boundary edges culled by their blended
 	                  positions.
 
-	                  POINTS AND LINES ARE NOT CULLED: under glCullFace(GL_FRONT) they are drawn, blended
-	                  or not.
+	                  POINTS AND LINES ARE NEVER CULLED, as GL culls polygons alone:
+	                  glCullFace(GL_FRONT) discarded them, blended or not.
 
 	                  GL_EXTENSIONS NAMES GL_ARB_vertex_blend AND GL_ARB_matrix_palette.
 
@@ -126,9 +126,9 @@ mgl.lib/--changelog--
 	                  does not print, a token enum <mgl/gl.h> does not have, GLUT_DOUBLE in game mode,
 	                  three buffers, the lighting of multitextured draws, what glutInit resets,
 	                  glGetBooleanv's exceptions, the unsynced flip without the display's plane, the
-	                  library's defaults restored only on its first open and the colour-table calls
-	                  missing from the gaps -- and the history, comparisons and maintainer notes are
-	                  gone from both.
+	                  library's defaults restored only on its first open, the colour-table calls missing
+	                  from the gaps and the removed clipper's cull sign -- and the history, comparisons
+	                  and maintainer notes are gone from both.
 
 	1.29 (20261212) - 10 AREAS, one revision for the day.
 	

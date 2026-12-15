@@ -2960,10 +2960,6 @@ mgl.lib/glCullFace
 		draws keep forward-facing primitives enabled, without which the
 		hardware discards them.
 
-		The call also maintains a cull SIGN derived from mode and the current
-		front face, used by the clipper. glCullFace and glFrontFace each
-		recompute it, so either may be called first.
-
 		An illegal mode records GL_INVALID_ENUM and leaves the mode alone.
 
 		SEEALSO
@@ -3455,9 +3451,6 @@ mgl.lib/glFrontFace
 		packet's clockwise-primitives bit. Note that the hardware's sense of
 		that bit is inverted with respect to the API -- the bit is set when the
 		API's front face is GL_CCW.
-
-		The call also recomputes the clipper's cull sign from the current
-		glCullFace mode, so the two calls may be made in either order.
 
 		An illegal mode records GL_INVALID_ENUM and leaves the state alone.
 
@@ -5055,11 +5048,11 @@ mgl.lib/glShadeModel
 		A draw whose provoking colours are all one goes out as one draw in that
 		colour: a block without per-vertex colours costs a compare per triangle,
 		a polygon one compare, and an array draw without a colour array none.
-		One with several goes out once with the colour varyings flat in the hardware
-		(FLAT_SHADE_FLAGS), the hardware's provoking vertex being GL's; polygons
-		and quads are reindexed to end each triangle in theirs. A lit block too
-		big to index (more than MGL_MAXVERTS / 6 quads) is drawn smooth. The
-		clipper also reads the mode, so a clipped primitive keeps flat shading.
+		One with several goes out once with the colour varyings flat in the
+		hardware (FLAT_SHADE_FLAGS), the hardware's provoking vertex being GL's;
+		polygons and quads are reindexed to end each triangle in theirs. A lit
+		block too big to index (more than MGL_MAXVERTS / 6 quads) is drawn
+		smooth.
 
 		The mode is NOT VALIDATED: a value that is neither GL_FLAT nor
 		GL_SMOOTH is stored and treated as flat by the draw path, and no
